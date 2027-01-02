@@ -115,8 +115,8 @@ pub(crate) fn went_before_it_came(from: &str, id: &str) -> bool {
 /// The agent of pane `from` is in pane `to` now, or still in `from` when the two are one: `queued`, and what `from` held for
 /// it if it left, goes into the agent's draft and into the message box of `to`, which may be open and then reads no draft.
 /// A held message the draft can't take stays held in `from`: it is stored there, and the box may be closed. That is so as well
-/// for one `from` was sending just then, which is in `queued` and still held: the two are one message. Whether all of `queued` went.
-pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: &Broker, agent_id: &str, from: &str, to: &str, mut queued: Vec<Typed>) -> bool {
+/// for one `from` was sending just then, which is in `queued` and still held: the two are one message. Which of `queued` stayed, by their ids there.
+pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: &Broker, agent_id: &str, from: &str, to: &str, mut queued: Vec<Typed>) -> Vec<String> {
     // Sent while the held ones were taken along.
     queued.retain(|q| !q.held_id.as_deref().is_some_and(|id| went_before_it_came(from, id)));
     let mut held = mstore.get::<Block>(from).ok().flatten().map(|block| held_input::held_typed(&block.meta)).unwrap_or_default();
@@ -135,12 +135,12 @@ pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: 
     // All in one write: a box that opens in between would read some of them there, and be told all of them.
     let (messages, rows): (Vec<Typed>, Vec<Option<Typed>>) = waiting.into_iter().unzip();
     let saved = save(mstore, agent_id, &messages, "");
-    let (mut told, mut went, mut all_went, mut in_draft) = (Vec::new(), Vec::new(), true, true);
+    let (mut told, mut went, mut stayed, mut in_draft) = (Vec::new(), Vec::new(), Vec::new(), true);
     for (at, (message, row)) in messages.into_iter().zip(rows).enumerate() {
         // A message of files only is there with its files.
         let there = saved.words[at] && !(message.text.is_empty() && (!saved.files || message.lost_files));
         if row.is_some() && !there {
-            all_went &= at >= sent;
+            stayed.extend(row.and_then(|row| row.held_id).filter(|_| at < sent));
             continue;
         }
         in_draft &= saved.words[at];
@@ -154,7 +154,7 @@ pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: 
     }
     held_input::take_held(mstore, event_bus, from, went, |_| true);
     if told.is_empty() {
-        return all_went;
+        return stayed;
     }
     // A file that was gone before is in neither.
     let gone = told.iter().any(|(m, _)| m.lost_files);
@@ -165,6 +165,7 @@ pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: 
         agent_id: agent_id.to_string(),
         in_draft: in_draft && (saved.files || gone),
         draft_saved_at: saved.returned.saved_at,
+        still_held: Vec::new(),
         messages: told.into_iter().map(|(m, held)| ReturnedMessage { held, text: m.text, files: m.files }).collect(),
     };
     let mut scopes = vec![format!("block:{from}")];
@@ -172,7 +173,18 @@ pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: 
         scopes.push(format!("block:{to}"));
     }
     broker.publish_event::<AgentWordsReturned>(&event, scopes, 0);
-    all_went
+    stayed
+}
+
+/// Tell the window of pane `from`, whose sends of these held messages srv had taken, that they stay held there after all. Untold, it
+/// would show them as on their way and then say that they may have gone.
+pub(crate) fn tell_still_held(broker: &Broker, agent_id: &str, from: &str, to: &str, still_held: Vec<String>) {
+    if still_held.is_empty() {
+        return;
+    }
+    tracing::info!(from, to, messages = still_held.len(), "held messages had no room in the agent's draft: they stay held");
+    let event = WordsReturnedEvent { from_block: from.to_string(), to_block: to.to_string(), agent_id: agent_id.to_string(), messages: Vec::new(), in_draft: true, draft_saved_at: None, still_held };
+    broker.publish_event::<AgentWordsReturned>(&event, vec![format!("block:{from}")], 0);
 }
 
 /// The order typed: what srv queued was sent before what the pane holds for an outage. Of a queued message the list of

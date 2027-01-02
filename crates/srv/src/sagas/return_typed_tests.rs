@@ -244,6 +244,7 @@ async fn an_agent_that_changes_panes_takes_what_waited_and_what_was_held_along_o
         messages: vec![message("first", vec![], false), message("look", vec![a.clone()], false), message("held", vec![b.clone()], true)],
         in_draft: true,
         draft_saved_at: Some(saved_at),
+        still_held: Vec::new(),
     };
     assert_eq!(*told.lock().unwrap(), [(event, vec![format!("block:{from}"), "block:pane-to".to_string()])]);
     assert_eq!(stored, "half typed\n\nfirst\n\nlook\n\nheld");
@@ -264,7 +265,7 @@ async fn what_waited_and_what_was_held_come_into_the_draft_in_one_write() {
     let held = serde_json::json!([{ "id": "m1", "text": long, "heldAt": 1 }, { "id": "m2", "text": "held", "heldAt": 2 }]);
     let from = block_holding(&state, held);
     let queued = ["first", "second"].map(|text| Typed { text: text.into(), ..Default::default() }).to_vec();
-    assert!(hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, "pane-to", queued));
+    assert_eq!(hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, "pane-to", queued), [""; 0]);
     let conn = state.mstore.conn().lock().unwrap();
     let seen: Vec<String> = conn.prepare("SELECT text FROM draft_writes").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
     assert_eq!(seen, ["first\n\nsecond\n\nheld"]);
@@ -353,10 +354,10 @@ async fn a_held_message_its_pane_was_sending_goes_once_and_is_held_no_more() {
         }
         let count = queued.len();
         let to = if moved { "pane-to" } else { from.as_str() };
-        let went = hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, to, queued);
+        let stayed = hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, to, queued);
         let case = format!("long {long}, queued too {queued_too}, moved {moved}");
         let still_held = held_input::held_typed(&state.mstore.get::<Block>(&from).unwrap().unwrap().meta).len();
-        assert_eq!((went, still_held), (!long, usize::from(long)), "{case}");
+        assert_eq!((stayed, still_held), (if long { vec!["held-1".to_string()] } else { vec![] }, usize::from(long)), "{case}");
         let flags: Vec<bool> = told.lock().unwrap().iter().flat_map(|(e, _)| e.messages.iter().map(|m| m.held)).collect();
         let wanted = [(queued_too, false), (!long, true)].into_iter().filter(|(told, _)| *told).map(|(_, held)| held);
         assert_eq!(flags, wanted.collect::<Vec<_>>(), "{case}");

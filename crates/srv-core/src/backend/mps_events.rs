@@ -946,6 +946,11 @@ pub struct WordsReturnedEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub draft_saved_at: Option<i64>,
+    /// Held messages `from_block` was sending just then that had no room there, by their id in its held list: that send is
+    /// over, and they are still held.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub still_held: Vec<String>,
 }
 
 /// `schema()` and `per_id_schema()` as the JSON the event-schema export writes: one row per event,
