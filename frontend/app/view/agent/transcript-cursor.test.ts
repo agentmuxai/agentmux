@@ -542,6 +542,47 @@ describe("a transcript that srv rewrote", () => {
         expect(h.cursor.stats.linesSkipped).toBe(1);
     });
 
+    // The pieces of a reply of an ACP agent are numbered lines, which a rewrite joins: an event then brings more records
+    // than it has lines in the file. Line 0 is "hello"; lines 1, 2 of g1 are one line in g2.
+    const piece = (text: string) => `{"params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"${text}"}}}}`;
+    const joinedTwo = (line: number) => (line >= 3 ? line - 1 : Math.min(line, 1));
+
+    it("loses no line behind an event whose records were joined", async () => {
+        const h = harness({ lines: ["hello", piece("one two"), "tool", "next"], gen: "g2" });
+        h.disk.was.g1 = joinedTwo;
+        h.cursor.settle({ stream: G, gen: "g1", next: 1 });
+        h.cursor.observeCount(1, G, "g2"); // the pane is in g2 when the event of g1 comes
+        h.cursor.push(append([piece("one "), piece("two"), "tool"], [[G, 1]], "g1"));
+        h.cursor.push(append(["next"], [[G, 3]], "g2"));
+        await flush();
+        expect(h.delivered).toEqual([piece("one two"), "tool", "next"]);
+        expect(h.positions).toEqual([1, 2, 3]);
+    });
+
+    it("loses no line behind an event whose records were joined while the gap before it was read", async () => {
+        const h = harness({ lines: ["hello", "gap", piece("one "), piece("two"), "tool"] });
+        h.cursor.settle({ stream: G, gen: "g1", next: 1 });
+        const release = h.holdReads();
+        h.cursor.push(append([piece("one "), piece("two"), "tool"], [[G, 2]]));
+        h.cursor.push(append(["next"], [[G, 4]], "g2"));
+        Object.assign(h.disk, { gen: "g2", lines: ["hello", "gap", piece("one two"), "tool", "next"], was: { g1: (line: number) => (line >= 4 ? line - 1 : Math.min(line, 2)) } });
+        release();
+        await flush();
+        expect(h.delivered).toEqual(["gap", piece("one two"), "tool", "next"]);
+        expect(h.positions).toEqual([1, 2, 3, 4]);
+    });
+
+    it("shows a joined reply whole when an event has only its last piece, with as many records as lines", async () => {
+        const h = harness({ lines: ["hello", "gap", piece("one "), piece("two"), "tool"] });
+        h.cursor.settle({ stream: G, gen: "g1", next: 1 });
+        const release = h.holdReads();
+        h.cursor.push(append([piece("two"), "tool"], [[G, 3]]));
+        Object.assign(h.disk, { gen: "g2", lines: ["hello", "gap", piece("one two"), "tool"], was: { g1: (line: number) => (line >= 4 ? line - 1 : Math.min(line, 2)) } });
+        release();
+        await flush();
+        expect(h.delivered).toEqual(["gap", piece("one two"), "tool"]);
+    });
+
     it("is asked for again after a read that failed", async () => {
         const h = rewritten(3);
         const deps = (h.cursor as any).deps, read = deps.readRange;

@@ -124,6 +124,9 @@ type Item =
 /** A line number, and the generation it counts in. */
 type Place = { gen: string; line: number };
 
+/** An event's place. `rewritten`: the file was rewritten after the event, so its lines there may not be the event's records. */
+type EventPlace = StreamPos & { rewritten?: boolean };
+
 /**
  * What the cursor knows before its first positioned event, when the history
  * load didn't name a position: `empty` — history showed nothing, so a first
@@ -382,17 +385,26 @@ export class TranscriptCursor {
     }
 
     /** Puts the event's records where `p` says, in the pinned generation: after the lines missing before them. */
-    private place(ev: TranscriptFileEvent, p: StreamPos): Promise<void> | void {
+    private place(ev: TranscriptFileEvent, p: EventPlace): Promise<void> | void {
         const pin = this.pin;
         if (!pin) return;
         if (p.lines <= pin.next) {
             this.stats.duplicates++;
             return;
         }
-        if (p.line > pin.next) {
-            return this.fill(pin.next, p.line).then((line) => this.apply(ev, { ...p, gen: this.pin?.gen ?? p.gen, line, lines: line + p.lines - p.line }));
-        }
+        // An echo is the person's own message, which a rewrite keeps as it is; read, it could be drawn a second time.
+        if (p.rewritten && !ev.echo) return this.fill(pin.next, p.lines);
+        if (p.line > pin.next) return this.fill(pin.next, p.line).then(() => this.applyAfterFill(ev, p));
         this.apply(ev, p);
+    }
+
+    /** The event's own turn, once the lines before it are read. The file may have been rewritten meanwhile. */
+    private async applyAfterFill(ev: TranscriptFileEvent, p: StreamPos): Promise<void> {
+        if (this.disposed || !this.pin) return;
+        if (this.pin.gen === p.gen) return this.apply(ev, p);
+        // When its place can't be read, its lines come with the next gap.
+        const met = await this.meet(p).catch(() => null);
+        if (met) await this.place(ev, met);
     }
 
     /**
@@ -423,19 +435,26 @@ export class TranscriptCursor {
 
     /**
      * The event's place `p` is in another generation than the pin: both are looked up in the file as it is now, and the
-     * pin goes there. Answers the event's place there, or null when it is not to be placed.
+     * pin goes there. Answers the event's place there, or null when it is not to be placed. Its end is looked up too: a
+     * rewrite can have dropped or joined some of its records.
      */
-    private async meet(p: StreamPos): Promise<StreamPos | null> {
+    private async meet(p: StreamPos): Promise<EventPlace | null> {
         // Looked up again when the file is rewritten between the two reads.
         for (let tries = 0; tries < 3; tries++) {
             const pin = this.pin!;
-            const [mine, its] = await Promise.all([this.pinNow(pin), this.whereNow({ gen: p.gen, line: p.line })]);
+            const [mine, start, end] = await Promise.all([
+                this.pinNow(pin),
+                this.whereNow({ gen: p.gen, line: p.line }),
+                this.whereNow({ gen: p.gen, line: p.lines }),
+            ]);
             if (this.disposed || this.pin !== pin) return null;
             if (!mine) break;
             if (mine.gen !== pin.gen) this.follow(mine);
-            if (its?.gen === mine.gen) return { ...p, gen: its.gen, line: its.line, lines: its.line + p.lines - p.line };
             // The pin is in the file as it is, so the event is of an older one: its line is read with the next gap.
-            if (!its) return null;
+            if (!start || !end) return null;
+            if (start.gen === mine.gen && end.gen === mine.gen) {
+                return { ...p, gen: mine.gen, line: start.line, lines: end.line, rewritten: mine.gen !== p.gen };
+            }
         }
         return this.join(p);
     }
@@ -466,7 +485,7 @@ export class TranscriptCursor {
         if (!pin || item.stream !== pin.stream) return;
         if (item.gen !== pin.gen) return this.countOfAnother(pin, item);
         if (item.count <= pin.next) return;
-        return this.fill(pin.next, item.count).then(() => {});
+        return this.fill(pin.next, item.count);
     }
 
     /** A count in another generation: of the same transcript rewritten, which is followed, or of another file, which the next event joins. */
@@ -541,11 +560,8 @@ export class TranscriptCursor {
         this.deliver(text, { stream: p.stream, gen: p.gen, line: firstLine });
     }
 
-    /**
-     * Reads and delivers lines `[from, to)` of the pinned generation. Answers where `to` is when it is done: another
-     * number when the file was rewritten meanwhile.
-     */
-    private async fill(from: number, to: number): Promise<number> {
+    /** Reads and delivers lines `[from, to)` of the pinned generation, and follows the file when it is rewritten meanwhile. */
+    private async fill(from: number, to: number): Promise<void> {
         const pin = this.pin!;
         const { stream, gen } = pin;
         const skip = (why: string) => {
@@ -558,7 +574,7 @@ export class TranscriptCursor {
         };
         if (to - from > GAP_FILL_MAX_LINES) {
             skip(`gap of ${to - from} lines is over ${GAP_FILL_MAX_LINES}`);
-            return to;
+            return;
         }
         let at = from;
         let filled = 0;
@@ -568,24 +584,25 @@ export class TranscriptCursor {
                 res = await this.deps.readRange(at, Math.min(GAP_FILL_CHUNK_LINES, to - at), gen);
             } catch (err: any) {
                 skip(`read failed: ${err?.message ?? String(err)}`);
-                return to;
+                return;
             }
-            if (this.disposed || this.pin !== pin) return to;
+            if (this.disposed || this.pin !== pin) return;
             if (res.genMismatch && !this.placeUnsure) {
                 const [mine, end] = await Promise.all([this.pinNow(pin), this.whereNow({ gen, line: to })]).catch(() => [null, null]);
-                if (this.disposed || this.pin !== pin) return to;
+                if (this.disposed || this.pin !== pin) return;
                 if (mine && mine.gen === end?.gen) {
                     this.follow(mine);
-                    return end.line > mine.line ? this.fill(mine.line, end.line) : end.line;
+                    if (end.line > mine.line) await this.fill(mine.line, end.line);
+                    return;
                 }
             }
             if (res.genMismatch || res.stream !== stream || res.gen !== gen) {
                 skip(`read served ${res.stream ?? "?"}/${res.gen ?? "?"}${res.genMismatch ? " (generation gone)" : ""}`);
-                return to;
+                return;
             }
             if (res.lines.length === 0) {
                 skip("read returned no lines");
-                return to;
+                return;
             }
             // Each kept line with its own number: dropping an echo would
             // otherwise shift the numbers of every line after it.
@@ -608,7 +625,6 @@ export class TranscriptCursor {
         }
         this.stats.gapsFilled++;
         this.stats.gapLinesFilled += filled;
-        return to;
     }
 
     private deliver(text: string, from?: { stream: string; gen: string; line: number }): void {

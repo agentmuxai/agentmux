@@ -1318,6 +1318,22 @@ fn a_streamed_acp_reply_becomes_one_line_with_the_exact_text_and_everything_else
 }
 
 #[test]
+fn a_place_in_a_reply_right_behind_a_thought_is_the_replys_line_and_not_the_thoughts() {
+    // Line 0 is the question, 1 to 3 the thought's pieces, 4 to 13 the reply's, 14 the tool call.
+    let fs = store(&acp_turn(0, 10, true));
+    let before = gen(&fs);
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let map: Value = serde_json::from_str(text(&fs, CONSOL).lines().next().unwrap()).unwrap();
+    assert_eq!(map["runs"], json!([[1, 3, 1], [4, 10, 1]]));
+    let (all, after) = (crate::backend::transcript::consol::maps(&fs, ZONE), gen(&fs));
+    let now = |line: u64| crate::backend::transcript::consol::translate_line(&all, &before, &after, line).unwrap();
+    assert_eq!([1, 2, 3].map(now), [1, 1, 1], "in the thought");
+    assert_eq!(now(4), 2, "right behind the whole thought");
+    assert_eq!([5, 9, 13].map(now), [2, 2, 2], "in the reply");
+    assert_eq!(now(14), 3, "behind the reply");
+}
+
+#[test]
 fn a_pass_joins_only_the_chunks_appended_since_the_last_one_and_leaves_the_rest_of_the_file_alone() {
     let first: Vec<String> = (0..3).flat_map(|n| acp_turn(n, 30, true)).collect();
     let fs = store(&first);
