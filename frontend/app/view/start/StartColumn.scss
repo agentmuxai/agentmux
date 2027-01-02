@@ -49,6 +49,11 @@
     color: var(--secondary-text-color);
 }
 
+// Only for what it says: its lines stand in the column as if it were not there.
+.start-state {
+    display: contents;
+}
+
 .start-lead {
     font-size: var(--text-lg);
 }

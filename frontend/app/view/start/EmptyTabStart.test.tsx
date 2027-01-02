@@ -15,6 +15,7 @@ const hub = vi.hoisted(() => ({
     noForeman: false,
     panes: [] as string[],
     screenOn: true,
+    row: undefined as { provider: string; detail: string } | undefined,
 }));
 
 vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: async () => "b" }));
@@ -35,7 +36,7 @@ vi.mock("./empty-tab", () => ({
     goToForeman: async () => undefined,
     loadForeman: async () => {},
     openWidget: async () => {},
-    runtimeOf: () => undefined,
+    runtimeOf: () => hub.row,
     signInForeman: async () => {},
 }));
 vi.mock("./PickUp", () => ({ PickUp: () => <button data-testid="row">Nora</button> }));
@@ -55,6 +56,7 @@ afterEach(() => {
     hub.noForeman = false;
     hub.panes = [];
     hub.screenOn = true;
+    hub.row = undefined;
 });
 
 describe("the start screen", () => {
@@ -143,5 +145,13 @@ describe("the start screen", () => {
         expect(document.activeElement).toBe(box());
         typing.end();
         name.remove();
+    });
+
+    it("tells a screen reader, with the box and as it changes, why Enter does nothing", () => {
+        hub.row = { provider: "claude", detail: "usage_limit" };
+        mount();
+        const why = document.getElementById(box().getAttribute("aria-describedby") ?? "");
+        expect(why?.textContent).toContain("Your Claude limit is used up.");
+        expect(why?.getAttribute("role")).toBe("status");
     });
 });

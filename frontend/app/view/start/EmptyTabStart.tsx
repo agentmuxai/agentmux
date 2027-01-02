@@ -6,7 +6,7 @@
  * (SPEC_FRIENDLY_START_2026_12_31.md §2, §2.1, §3). The words are the person's own: the foreman's pane sends them.
  */
 
-import { createEffect, createSignal, For, type JSX, Match, onCleanup, Show, Switch } from "solid-js";
+import { createEffect, createSignal, createUniqueId, For, type JSX, Match, onCleanup, Show, Switch } from "solid-js";
 
 import { Button, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -73,8 +73,10 @@ function sayKept(words: string, off: boolean): void {
  *  itself: the caret stays there. Not for a tab they just asked for. */
 const typingElsewhere = (): boolean => caretInEditableOutsidePanes() && !catchingTyping();
 
-/** Why the foreman can't answer now, and the ways out. */
+/** Why the foreman can't answer now, and the ways out. Said to a screen reader as it changes, and with the box (`id`):
+ *  Enter does nothing while the limit is used up. */
 function AiState(props: {
+    id: string;
     who: Foreman;
     provider: string;
     signedOut: boolean;
@@ -82,7 +84,7 @@ function AiState(props: {
     resetsAt?: number;
 }): JSX.Element {
     return (
-        <>
+        <div class="start-state" id={props.id} role="status">
             <Show when={props.signedOut}>
                 <p class="start-muted">{t("emptyTab.signedOut", { provider: props.provider })}</p>
                 <div class="start-links">
@@ -100,7 +102,7 @@ function AiState(props: {
                     {t("emptyTab.useAnother")}
                 </Button>
             </Show>
-        </>
+        </div>
     );
 }
 
@@ -108,6 +110,7 @@ function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
     const words = () => draftOf(props.tabId);
     const [busy, setBusy] = createSignal(false);
     let sending: string | undefined;
+    const stateId = createUniqueId();
     const [failed, setFailed] = createSignal(false);
     const row = () => runtimeOf(props.who.agent_id);
     const provider = () => CHOICES.find((c) => c.id === row()?.provider)?.name ?? row()?.provider ?? "";
@@ -163,6 +166,7 @@ function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
                     onInput={(e) => typed(e.currentTarget.value)}
                     placeholder={t("emptyTab.placeholder")}
                     aria-label={t("emptyTab.placeholder")}
+                    aria-describedby={stateId}
                     data-testid="empty-tab-box"
                     ref={(el: HTMLInputElement) => (box = el)}
                     onFocus={endTyping}
@@ -172,6 +176,7 @@ function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
                 </Button>
             </form>
             <AiState
+                id={stateId}
                 who={props.who}
                 provider={provider()}
                 signedOut={signedOut()}
