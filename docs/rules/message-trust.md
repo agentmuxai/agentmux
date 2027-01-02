@@ -192,7 +192,7 @@ A message whose host check failed is sensitive.
 - **Why:** A check that failed is a warning, and something else than no check.
 - **Without it:** A message with a false sender would arrive as ordinary work.
 - **Place:** `crates/srv-core/src/backend/reactive/deliver_steps.rs::decide_tier`
-- **Evidence:** `crates/srv-core/src/backend/reactive/tests.rs::test_handler_inject_sig_verified_false_forces_sensitive_and_unverified_trust`
+- **Evidence:** `crates/srv-core/src/backend/reactive/tests.rs::test_handler_inject_sig_verified_false_forces_sensitive_and_unverified_trust`, `crates/srv-core/src/backend/reactive/tests.rs::test_a_services_message_with_a_failed_check_is_sensitive`
 
 ### TRUST-21
 

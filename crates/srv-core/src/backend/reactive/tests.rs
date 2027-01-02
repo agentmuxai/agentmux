@@ -4271,6 +4271,27 @@ fn test_a_service_the_registry_admitted_is_marked_service_verified_with_its_name
     assert_eq!(decided(Tier::Sensitive, "passed"), ("sensitive", true));
 }
 
+#[test]
+fn test_a_services_message_with_a_failed_check_is_sensitive() {
+    use crate::backend::jekt_v2::Delivery;
+    use crate::backend::reactive::types::InjectionRequest;
+    use jekt_core::envelope::Tier;
+    use jekt_core::service::Admitted;
+    let admitted = Admitted { name: "ci".into(), tier: Tier::Info };
+    let v2 = Delivery { chain: None, due: None, quote: None, kind: "status", reply: "none", priority: "normal", expires: None, order: None, service: Some(Box::new(admitted)) };
+    let failed = [
+        ("host", InjectionRequest { sig_verified: Some(false), ..Default::default() }),
+        ("lan", InjectionRequest { lan_verified: Some(false), ..Default::default() }),
+        ("wan", InjectionRequest { wan_verified: Some(false), ..Default::default() }),
+        ("wan", InjectionRequest { reagent_verified: Some(false), ..Default::default() }),
+    ];
+    for (tier, req) in failed {
+        let req = InjectionRequest { message: "passed".into(), delivery_tier: Some(tier.into()), v2: Some(v2.clone()), ..req };
+        let decision = crate::backend::reactive::handler::deliver_steps::decide_tier(&req, "passed");
+        assert_eq!((decision.effective_tier, decision.requires_stop), ("sensitive", true), "{tier}");
+    }
+}
+
 /// A file's name, and its stored copy's path that carries it, go inside srv's
 /// own list, so they are quoted like the body (#4965).
 #[test]

@@ -84,8 +84,8 @@ fn downgrade_untrusted_reagent(req: &mut InjectionRequest) {
 }
 
 /// The tier of a service this machine's registry admitted (Jekt v2 part 4, section 4): `coord` by default, `info` when its entry
-/// says so, and `sensitive` only when the envelope declared it, never from a keyword in its words. A service is no proven agent, so
-/// a sensitive one stops the receiving agent like any sender no one has proven.
+/// says so, and `sensitive` only when the envelope declared it, never from a keyword in its words. Not asked when a check of the
+/// sender failed (`decide_tier`). A service is no proven agent, so a sensitive one stops the receiving agent like any sender no one has proven.
 fn service_tier(req: &InjectionRequest) -> Option<TierDecision> {
     use jekt_core::envelope::Tier;
     let admitted = req.v2.as_ref()?.service.as_deref()?;
@@ -99,7 +99,7 @@ fn service_tier(req: &InjectionRequest) -> Option<TierDecision> {
 
 /// Decides the tier a message gets and whether it stops the receiver: TRUST-20 to TRUST-31 in docs/rules/message-trust.md. A
 /// declared `sensitive` and a keyword match make it sensitive too, also from a proven sender, except where the tier is capped (a
-/// Chat message, TRUST-27 to TRUST-29); a service's words are not scanned (`service_tier`). `Message inbox` asks this function
+/// Chat message, TRUST-27 to TRUST-29); a service's words are scanned only when a check failed. `Message inbox` asks this function
 /// for a held message (`reactive::held_request::held_marker`), so its `ESCALATE=` can't differ from a delivery's.
 pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     // Checked first, so no keyword, transcript request or declared tier can raise it.
@@ -118,9 +118,6 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     if req.drone_run.is_some() {
         // TRUST-28: A message from a drone's own run is never above `coord`, whatever its words say.
         return TierDecision { effective_tier: if matches!(req.jekt_tier, Some(crate::backend::reactive::types::JektTier::Info)) { "info" } else { "coord" }, requires_stop: false };
-    }
-    if let Some(decision) = service_tier(req) {
-        return decision;
     }
     let declared_tier = req.jekt_tier.as_ref();
     let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
@@ -141,6 +138,11 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     // its owner has revoked — the key is known to be out of its owner's
     // control — is forced sensitive, like `SIG=invalid`.
     let is_wan_sig_invalid = delivery_tier == "wan" && req.wan_check().forces_sensitive();
+    let check_failed = is_network_tier_sig_invalid || is_lan_sig_invalid || is_wan_sig_invalid || is_unverified_sender;
+    // A service's own tier never stands over a failed check (TRUST-20 to TRUST-24).
+    if let Some(decision) = service_tier(req).filter(|_| !check_failed) {
+        return decision;
+    }
     // A transcript request is sensitive also from a proven sender: the keyword scan can't see a request for content. srv reads
     // `is_transcript_request` from `message` itself, so a sender can't deny it
     // (SPEC_JEKT_TRANSCRIPT_REQUEST_TIER_RULES_2026_08_22.md rule 1).

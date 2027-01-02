@@ -556,9 +556,13 @@ pub(super) async fn handle_reactive_inject_files(
     if matches!(req.lan_origin, crate::backend::reactive::types::LanOrigin::Install(_)) && bound.is_none() {
         req.lan_origin = crate::backend::reactive::types::LanOrigin::NoEnvelope;
     }
-    super::lan_watch::claimed(req.source_agent.as_deref().unwrap_or(""));
+    // The same gate as `/inject`: a token's agent sends only under its own name.
+    let sender = req.source_agent.as_deref();
+    let gate = super::actor::require_actor(&state, caller.as_deref(), super::actor::ActorSite::Inject, sender);
+    if let Err(error) = super::lan_watch::acting(sender, gate).await {
+        return axum::Json(serde_json::json!({ "success": false, "error": error })).into_response();
+    }
     super::lan_watch::stage("delivery");
-    super::actor::check_actor(&state, caller.as_deref(), super::actor::ActorSite::Inject, req.source_agent.as_deref());
     let caller_uid = super::caller::attributed_uid(caller.as_deref());
     axum::Json(receive(&state, auth_via, &caller_uid, req, &mut reader).await).into_response()
 }
