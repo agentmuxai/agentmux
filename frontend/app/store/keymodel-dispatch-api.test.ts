@@ -40,6 +40,8 @@ vi.mock("@/app/store/mos", () => ({
 vi.mock("@/app/store/command-registry", () => ({ commandRegistry: { run: vi.fn(() => false) } }));
 
 import { caretInBlock, escapeWouldAnswer, focusPaneForApi, installShortcutApi, keyCommands, OPERATOR_PROMPT_OPEN, PERSONS_OWN_KEYS, operatorPromptOpen } from "./keymodel-dispatch";
+import { commandRegistry } from "@/app/store/command-registry";
+import { forAnAgent } from "@/app/store/filling-tab";
 import { keepUnsavedFromAgents } from "@/app/view/editor/editor-unsaved-reveal";
 
 /** A pane element for `blockId` with a focusable input inside. */
@@ -61,6 +63,15 @@ beforeEach(() => {
 });
 afterEach(() => {
     document.body.innerHTML = "";
+});
+
+it("marks a command an agent runs as the agent's, so a tab it makes is not left to the start screen", async () => {
+    installShortcutApi();
+    let marked: boolean | undefined;
+    vi.mocked(commandRegistry.run).mockImplementationOnce(() => ((marked = forAnAgent()), true));
+    await (window as any).__agentmux_shortcuts.run("tab:new");
+    expect(marked).toBe(true);
+    expect(forAnAgent()).toBe(false);
 });
 
 describe("focusPaneForApi", () => {

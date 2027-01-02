@@ -13,6 +13,7 @@ import { paneTotals } from "@/app/diag/pane-stats";
 import { heapMb, windowLabel } from "@/app/diag/renderer-sample";
 import { paneCount } from "@/app/platform/pane-rect-registry";
 import { emptyTabStartOn } from "@/app/store/empty-tab-setting";
+import { fillingNewTab, forAnAgent } from "@/app/store/filling-tab";
 import { catchTyping } from "@/app/store/tab-draft";
 import { keepInactiveTabsLaidOut } from "@/app/workspace/window-tab-visibility";
 import { markEnd, markStart } from "@/perf";
@@ -263,7 +264,7 @@ export function createTab() {
     cancelTabCreation();
     const creation: Creation = { tabId: null, from, existing, cancelled: false };
     // Read now: settings that change while the tab is made must not fill it, or empty it.
-    if (emptyTabStartOn()) {
+    if (emptyTabStartOn() && !forAnAgent()) {
         creation.typing = catchTyping(
             () => creation.cancelled || (activeTabId() !== creation.tabId && !creation.from.has(activeTabId()))
         );
@@ -291,8 +292,9 @@ export function createTab() {
             // activating explicitly (once real content exists) could
             // re-trigger the gate on an already-revealed tab — the
             // flash a user reported.
-            const tabId = await WorkspaceService.CreateTab(ws.oid, "", false, false);
-            await buildCreatedTab(creation, tabId);
+            const make = async () => buildCreatedTab(creation, await WorkspaceService.CreateTab(ws.oid, "", false, false));
+            // A tab about to get panes must not mount the start screen meanwhile.
+            await (creation.typing ? make() : fillingNewTab(make));
         } catch (e) {
             console.error("[createTab] failed:", e);
             creation.typing?.end();

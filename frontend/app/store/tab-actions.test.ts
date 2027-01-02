@@ -77,6 +77,7 @@ vi.mock("@/app/workspace/window-tab-visibility", () => ({ keepInactiveTabsLaidOu
 let startScreen = false;
 vi.mock("@/app/store/empty-tab-setting", () => ({ emptyTabStartOn: () => startScreen }));
 
+import { asAgentsCommand } from "./filling-tab";
 import { draftOf, endTyping } from "@/app/store/tab-draft";
 
 import { createTab } from "./tab-actions";
@@ -184,6 +185,12 @@ describe("createTab with the start screen", () => {
         expect(draftOf("tab-new")).toBe("hi!");
         endTyping();
         expect(press("x")).toBe(false);
+    });
+
+    it("gives a tab an agent's command makes its panes, and takes none of the person's keys", async () => {
+        asAgentsCommand(() => createTab());
+        expect(press("x")).toBe(false);
+        await vi.waitFor(() => expect(applyTabPreset).toHaveBeenCalled());
     });
 
     it("lets the keys through once the person is on another tab", () => {

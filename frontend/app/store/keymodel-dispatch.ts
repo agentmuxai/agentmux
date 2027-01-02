@@ -18,6 +18,7 @@ import { chordLeaderOf, commandForKey, DOC_TAB_HOSTS, resolveKey, type KeyContex
 import type { AgentResetRequest, AgentSetRequest } from "@/app/keybindings/agent-edit";
 import { commandRegistry } from "@/app/store/command-registry";
 import type { AgentEditResult } from "@/app/store/keybinding-agent-edit";
+import { asAgentsCommand } from "@/app/store/filling-tab";
 import { atoms, getApi, setControlShiftDelayAtom } from "@/app/store/global";
 import { getBlockComponentModel } from "@/app/store/block-component-registry";
 import { personActedInPage } from "@/app/store/focusManager";
@@ -411,7 +412,7 @@ export function installShortcutApi() {
         platform: keyPlatform(),
         focusedBlockId,
         focusBlock: focusPaneForApi,
-        runGlobal: (command: string): boolean => runKeyCommand(command, NO_KEY),
+        runGlobal: (command: string): boolean => asAgentsCommand(() => runKeyCommand(command, NO_KEY)),
     });
     (window as unknown as { __agentmux_shortcuts: unknown }).__agentmux_shortcuts = {
         list: () => listShortcuts(keyPlatform()),

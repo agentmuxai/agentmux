@@ -12,6 +12,22 @@ const [fills, setFills] = createSignal<ReadonlySet<string>[]>([]);
 
 export const paneOnItsWay = (tabId: string): boolean => fills().some((before) => !before.has(tabId));
 
+let agentAsked = false;
+
+/** Runs an agent's command. A tab it makes gets its panes as before: only the person can use the start screen. */
+export function asAgentsCommand<T>(run: () => T): T {
+    const was = agentAsked;
+    agentAsked = true;
+    try {
+        return run();
+    } finally {
+        agentAsked = was;
+    }
+}
+
+/** True only while such a command runs, so ask before the first `await`. */
+export const forAnAgent = (): boolean => agentAsked;
+
 /** Runs `fill`, which makes a tab and then its pane. */
 export async function fillingNewTab<T>(fill: () => Promise<T>): Promise<T> {
     const ws = workspace();

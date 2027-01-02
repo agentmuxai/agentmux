@@ -35,7 +35,7 @@ One centred column, the same one the first start uses:
 - **Waiting is told in words** ("Waiting for you: ..."), and its row has its own colour and icon. Colour is never the only sign.
 - **The version line** (`user@host`, version) stays, small and faint at the bottom, with the text it has today.
 - **A new tab is empty.** With the screen on, `+` and Ctrl+Shift+T add a tab with no panes, which shows it. A window's
-  first tab, restored and torn-off tabs, and tabs opened for a pane or by an agent are made as before.
+  first tab, restored and torn-off tabs, and tabs opened for a pane or by an agent are made as before. An agent that presses the new-tab keys is using the shortcut itself, so it gets what the person would.
 - **Switched off** (the link, or Settings > Appearance) an empty tab looks as before, and a new tab opens with the
   three default panes (agent, CPU, Fleet).
 
