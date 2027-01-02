@@ -126,4 +126,22 @@ describe("the start screen", () => {
         second.unmount();
         expect(hub.notify).not.toHaveBeenCalled();
     });
+
+    it("takes the caret, but not from a tab's name being typed when the last pane closes by itself", async () => {
+        const name = document.body.appendChild(document.createElement("input"));
+        const settled = () => new Promise((r) => setTimeout(r, 0));
+        name.focus();
+        const first = mount();
+        await settled();
+        expect(document.activeElement).toBe(name);
+        first.unmount();
+
+        // A tab the person just asked for takes it from there too.
+        const typing = catchTyping(() => false);
+        mount();
+        await settled();
+        expect(document.activeElement).toBe(box());
+        typing.end();
+        name.remove();
+    });
 });

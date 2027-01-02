@@ -16,7 +16,7 @@ import { pushNotification } from "@/app/store/flash-notifications";
 import { atoms, getApi, MOS } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { focusWhenRendered } from "@/util/focusutil";
+import { caretInEditableOutsidePanes, focusWhenRendered } from "@/util/focusutil";
 import { hostLacks } from "@/util/host-caps";
 
 import {
@@ -34,7 +34,7 @@ import { EMPTY_TAB_SETTING, emptyTabStartOn } from "@/app/store/empty-tab-settin
 import { CHOICES } from "./first-start";
 import { PickUp } from "./PickUp";
 import { StartColumn } from "./StartColumn";
-import { draftOf, endTyping, setDraft } from "@/app/store/tab-draft";
+import { catchingTyping, draftOf, endTyping, setDraft } from "@/app/store/tab-draft";
 
 /** With nothing done yet the foreman has nothing to report, so the offers differ. */
 const FIRST_ASKS = ["firstStart.start.project", "firstStart.start.new", "firstStart.start.around"] as const;
@@ -68,6 +68,10 @@ function sayKept(words: string, off: boolean): void {
         expiration: Date.now() + 8000,
     });
 }
+
+/** The screen can appear under a person typing in the window's own chrome (a tab's name), when the last pane closes by
+ *  itself: the caret stays there. Not for a tab they just asked for. */
+const typingElsewhere = (): boolean => caretInEditableOutsidePanes() && !catchingTyping();
 
 /** Why the foreman can't answer now, and the ways out. */
 function AiState(props: {
@@ -115,7 +119,7 @@ function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
     // Each time the tab comes on screen, and when the box appears on it.
     createEffect(() => {
         if (atoms.activeTabId() !== props.tabId) return;
-        focusWhenRendered(() => (atoms.activeTabId() === props.tabId ? box : undefined));
+        focusWhenRendered(() => (atoms.activeTabId() === props.tabId && !typingElsewhere() ? box : undefined));
     });
     // A pane that takes this tab, or the screen switched off, hides the box: say the words are kept. Not those on their way.
     onCleanup(() => {
@@ -230,7 +234,7 @@ export function EmptyTabStart(props: { tabId: string; identity: JSX.Element }): 
         if (atoms.activeTabId() !== props.tabId) return;
         // The pane left behind may still hold the keyboard.
         const held = document.activeElement as HTMLElement | null;
-        if (!held?.closest('[role="dialog"]')) held?.blur();
+        if (!held?.closest('[role="dialog"]') && !typingElsewhere()) held?.blur();
         // Read again each time the tab comes on screen: the agents may have changed since.
         void loadForeman();
     });

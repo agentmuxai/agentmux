@@ -32,6 +32,9 @@ let endCurrent: (() => void) | undefined;
 /** The box has the keyboard: keys go to it by themselves from here. */
 export const endTyping = (): void => endCurrent?.();
 
+/** Whether a tab the person just asked for is still taking their keys. */
+export const catchingTyping = (): boolean => endCurrent !== undefined;
+
 const typed = (words: string, key: string): string => (key === "Backspace" ? words.slice(0, -1) : words + key);
 
 /**
@@ -57,6 +60,7 @@ export function catchTyping(over: () => boolean): { into: (tabId: string) => voi
         window.removeEventListener("keydown", onKey, true);
         window.removeEventListener("pointerdown", end, true);
         clearTimeout(giveUp);
+        if (endCurrent === end) endCurrent = undefined;
     };
     const giveUp = setTimeout(end, GIVE_UP_MS);
     window.addEventListener("keydown", onKey, true);
