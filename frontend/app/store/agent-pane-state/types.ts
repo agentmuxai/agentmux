@@ -58,6 +58,8 @@ export interface ActivityState {
     /** This pane's recent waits for the model (request sent → its answer
      *  began), newest last, at most WAIT_SAMPLES: what "slow" means here. */
     waits?: number[];
+    /** How many tool calls this pane has seen start, each once: two calls of one tool in a row differ only in this. */
+    toolCalls?: number;
     /** The agent's plan from its latest todo list, and when it was set. Kept
      *  across passes; the presenter reads it only when set this turn. */
     plan: PlanState | null;
