@@ -73,6 +73,13 @@ vi.mock("@/app/tab/tab-content-settled", () => ({ whenTabContentSettled: async (
 let keepLaidOut = true;
 vi.mock("@/app/workspace/window-tab-visibility", () => ({ keepInactiveTabsLaidOut: () => keepLaidOut }));
 
+// Off here: these tests are about filling a tab with the default panes. The start screen has its own below.
+let startScreen = false;
+vi.mock("@/app/store/empty-tab-setting", () => ({ emptyTabStartOn: () => startScreen }));
+
+import { asAgentsCommand } from "./agent-command";
+import { draftOf, endTyping } from "@/app/store/tab-draft";
+
 import { createTab } from "./tab-actions";
 import { forgetTabShown, tabWasShown } from "./tab-reveal";
 
@@ -86,6 +93,7 @@ describe("createTab", () => {
         applyTabPreset.mockClear();
         resolveApplyTabPreset = null;
         keepLaidOut = true;
+        startScreen = false;
         forgetTabShown("tab-new");
     });
 
@@ -146,5 +154,48 @@ describe("createTab", () => {
         resolveApplyTabPreset!();
         await vi.waitFor(() => expect(setActiveTabRpc).toHaveBeenCalled());
         expect(setActiveTabRpc).toHaveBeenCalledWith(mockWorkspace.oid, "tab-new");
+    });
+});
+
+describe("createTab with the start screen", () => {
+    beforeEach(() => {
+        mockActiveTabId = "tab-original";
+        setActiveTabRpc.mockClear();
+        applyTabPreset.mockClear();
+        startScreen = true;
+    });
+
+    const press = (key: string, init: KeyboardEventInit = {}) => {
+        const event = new KeyboardEvent("keydown", { key, cancelable: true, ...init });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+    };
+
+    it("opens the tab with no panes, and keys pressed meanwhile go to its box", async () => {
+        createTab();
+        expect(press("h")).toBe(true);
+        expect(press("i")).toBe(true);
+        expect(press("Enter")).toBe(true);
+        expect(press("t", { ctrlKey: true, shiftKey: true })).toBe(false);
+        await vi.waitFor(() => expect(setActiveTabRpc).toHaveBeenCalledWith(mockWorkspace.oid, "tab-new"));
+        expect(applyTabPreset).not.toHaveBeenCalled();
+        // On screen, but its box may still be on the way: held until the box has the keyboard.
+        mockActiveTabId = "tab-new";
+        expect(press("!")).toBe(true);
+        expect(draftOf("tab-new")).toBe("hi!");
+        endTyping();
+        expect(press("x")).toBe(false);
+    });
+
+    it("gives a tab an agent's command makes its panes, and takes none of the person's keys", async () => {
+        asAgentsCommand(() => createTab());
+        expect(press("x")).toBe(false);
+        await vi.waitFor(() => expect(applyTabPreset).toHaveBeenCalled());
+    });
+
+    it("lets the keys through once the person is on another tab", () => {
+        createTab();
+        mockActiveTabId = "tab-elsewhere";
+        expect(press("x")).toBe(false);
     });
 });

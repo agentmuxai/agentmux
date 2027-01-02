@@ -168,6 +168,7 @@ vi.mock("./components/AgentShellDrawer", h.comp("AgentShellDrawer"));
 import { messageJumpControlsFor } from "./message-jump-bridge";
 import { AgentPresentationView } from "./agent-view";
 import { seen } from "./agent-view.wiring.stub";
+import { giveWords } from "@/app/store/words-for-pane";
 
 const [helpVisible, setHelpVisible] = createSignal(false);
 const [pickerSpec, setPickerSpec] = createSignal<unknown>(undefined);
@@ -284,6 +285,7 @@ function freshFns() {
         loginWaiting: () => launchState.waiting,
         startLaunchFlow: spy("launch.startLaunchFlow"),
         relogin: spy("launch.relogin"),
+        flowRunning: () => false,
         bindExistingAccount: vi.fn(),
         setAuthUrl: vi.fn(),
         canRetry: vi.fn(),
@@ -384,6 +386,14 @@ describe("AgentPresentationView wiring", () => {
         setHelpVisible(true);
         setPickerSpec({ kind: "x" });
         await expect(tree(v.container.firstElementChild!) + "\n").toMatchFileSnapshot("./__snapshots__/agent-view.wiring.tree-overlays.txt");
+    });
+
+    it("sends words handed over from an empty tab with the function the composer sends with", async () => {
+        h.fns.commands.signedOut = () => false;
+        mount();
+        await expect(giveWords("blk-12345678", "what did I miss?")).resolves.toBe(true);
+        expect(h.fns.offline.submit).toHaveBeenCalledWith("what did I miss?", []);
+        expect(seen.AgentFooter.onSendMessage).toBe(h.fns.offline.submit);
     });
 
     it("hands the composer's callbacks to the commands and the offline queue", () => {

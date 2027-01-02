@@ -41,6 +41,9 @@ import { createMemo, createSignal, Show } from "solid-js";
 import type { JSX } from "solid-js";
 import { TmuxLinkBanner } from "./tmux-tab-parts";
 import { useTmuxWindowSize } from "./tmux-window-size";
+import { paneOnItsWay } from "@/app/store/filling-tab";
+import { emptyTabStartOn } from "@/app/store/empty-tab-setting";
+import { EmptyTabStart } from "@/app/view/start/EmptyTabStart";
 
 /**
  * Build a widget menu for right-clicking an empty tab (no panes). Grouped
@@ -218,6 +221,8 @@ type TabState = ReturnType<typeof createTabState>;
 function onEmptyTabContextMenu(s: TabState, e: MouseEvent): void {
     const tab = s.tabData();
     if (!tab || (tab.blockids?.length ?? 0) > 0) return;
+    // The box on an empty tab keeps the text menu.
+    if ((e.target as Element).closest("input, textarea")) return;
     e.preventDefault();
     e.stopPropagation();
     // Live, like the pane "+" picker: follows widgets hidden or shown while it's open.
@@ -255,7 +260,12 @@ function TabContent(props: { tabId: string }): JSX.Element {
                     when={s.isEmpty()}
                     fallback={<TabPanes s={s} />}
                 >
-                    <EmptyTabIdentity />
+                    <Show
+                        when={emptyTabStartOn() && !paneOnItsWay(props.tabId) && !s.tabData()?.meta?.["tmux:link"]}
+                        fallback={<EmptyTabIdentity />}
+                    >
+                        <EmptyTabStart tabId={props.tabId} identity={<div class="start-identity"><IdentityLines /></div>} />
+                    </Show>
                 </Show>
             </Show>
         </div>
@@ -281,11 +291,6 @@ function TabPanes({ s }: { s: TabState }): JSX.Element {
  * its `srvinfo`); the rest is the host's about-details payload. No IPC on render.
  */
 function EmptyTabIdentity(): JSX.Element {
-    const details = getApi().getAboutModalDetails();
-    const version = details?.version ?? "";
-    const gitHash = details?.gitHash ?? "";
-    const buildLabel = gitHash ? `${isDev() ? "dev-" : ""}${gitHash}` : "";
-
     return (
         <div
             class="flex flex-col items-center gap-3 select-none pointer-events-none"
@@ -298,15 +303,28 @@ function EmptyTabIdentity(): JSX.Element {
                 style={{ "max-width": "160px", "max-height": "160px" }}
             />
             <div class="flex flex-col items-center gap-1 text-secondary text-[11px] leading-4 text-center">
-                <div>{getUserName()}@{getHostName()}</div>
-                <Show when={version}>
-                    <div>
-                        {t("tabContent.version", { version })}
-                        <Show when={buildLabel}>{" "}({buildLabel})</Show>
-                    </div>
-                </Show>
+                <IdentityLines />
             </div>
         </div>
+    );
+}
+
+function IdentityLines(): JSX.Element {
+    const details = getApi().getAboutModalDetails();
+    const version = details?.version ?? "";
+    const gitHash = details?.gitHash ?? "";
+    const buildLabel = gitHash ? `${isDev() ? "dev-" : ""}${gitHash}` : "";
+
+    return (
+        <>
+            <div>{getUserName()}@{getHostName()}</div>
+            <Show when={version}>
+                <div>
+                    {t("tabContent.version", { version })}
+                    <Show when={buildLabel}>{" "}({buildLabel})</Show>
+                </div>
+            </Show>
+        </>
     );
 }
 

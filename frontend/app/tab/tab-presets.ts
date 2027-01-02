@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { fillingNewTab } from "@/app/store/filling-tab";
 import { fullConfigAtom, workspace, MOS } from "@/app/store/global";
 import { setActiveTab } from "@/app/store/tab-actions";
 import { ObjectService, WorkspaceService } from "@/app/store/services";
@@ -52,8 +53,8 @@ export type PresetNode = LeafNode | SplitNode;
 // applier only emits even splits — so the right column starts 50/50 here
 // and the backend seed is the one that carries the sizing.
 //
-// To change the defaults, edit *only* this constant — the applier and
-// every consumer of `createTab()` pick it up automatically.
+// `createTab()` applies it only with the start screen switched off
+// (window:emptytabstart); otherwise a new tab opens empty.
 
 export const DEFAULT_TAB_PRESET: PresetNode = {
     split: "horizontal",
@@ -294,11 +295,13 @@ export async function openViewInNewTab(view: string, meta?: Record<string, unkno
     const ws = workspace();
     if (!ws) return;
     try {
-        const tabId = await WorkspaceService.CreateTab(ws.oid, "", true, false);
-        const layoutModel = await waitForLayoutModel(tabId);
-        if (!layoutModel) return; // Tab never propagated — nothing safe to do.
-        await createBlockOnModel(tabId, layoutModel, { meta: { ...meta, view } }, null, null);
-        await setActiveTab(tabId);
+        await fillingNewTab(async () => {
+            const tabId = await WorkspaceService.CreateTab(ws.oid, "", true, false);
+            const layoutModel = await waitForLayoutModel(tabId);
+            if (!layoutModel) return; // Tab never propagated — nothing safe to do.
+            await createBlockOnModel(tabId, layoutModel, { meta: { ...meta, view } }, null, null);
+            await setActiveTab(tabId);
+        });
     } catch {
         // Fail silently, consistent with EditorViewModel.openInNewTab.
     }

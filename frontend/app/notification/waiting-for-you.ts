@@ -237,6 +237,13 @@ export function waitingElsewhere(): WaitingElsewhere[] {
     return [...elsewhere.values()].sort((a, b) => a.since - b.since);
 }
 
+/** What the wait in `blockId` is about, in its own words (the question asked); reactive. */
+export function waitingText(blockId: string): string | undefined {
+    version();
+    const held = [...(waiting.get(blockId)?.values() ?? [])];
+    return (held.find((e) => e.kind !== "countdown") ?? held[0])?.text;
+}
+
 export function isWaitingForYou(blockId: string): boolean {
     return (waiting.get(blockId)?.size ?? 0) > 0;
 }

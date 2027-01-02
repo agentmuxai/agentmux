@@ -1,0 +1,97 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The start screen speaks for the person: no agent may reach it, and what the person typed or pressed is never
+ * dropped without a word.
+ */
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const hub = vi.hoisted(() => ({
+    ask: vi.fn<(who: unknown, words: string) => Promise<boolean>>(),
+    notify: vi.fn(),
+    noForeman: false,
+}));
+
+vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: async () => "b" }));
+vi.mock("@/app/store/first-start-state", () => ({ firstStartOffered: () => false, firstStartUnspoken: () => "" }));
+vi.mock("@/app/store/flash-notifications", () => ({ pushNotification: hub.notify }));
+vi.mock("@/app/store/global", () => ({
+    atoms: { activeTabId: () => "tab" },
+    getApi: () => ({}),
+    MOS: { getObjectValue: () => undefined, makeORef: () => "" },
+}));
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("./empty-tab", () => ({
+    askForeman: hub.ask,
+    chooseAi: async () => {},
+    foreman: () => (hub.noForeman ? null : { agent_id: "f", name: "Foreman" }),
+    goToForeman: async () => undefined,
+    loadForeman: async () => {},
+    openWidget: async () => {},
+    runtimeOf: () => undefined,
+    signInForeman: async () => {},
+}));
+vi.mock("./PickUp", () => ({ PickUp: () => <button data-testid="row">Nora</button> }));
+
+import { catchTyping, setDraft } from "@/app/store/tab-draft";
+
+import { EmptyTabStart } from "./EmptyTabStart";
+
+const mount = () => render(() => <EmptyTabStart tabId="tab" identity={<div />} />);
+const box = () => screen.getByTestId("empty-tab-box") as HTMLInputElement;
+const send = () => fireEvent.submit(box().closest("form")!);
+
+afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    setDraft("tab", "");
+    hub.noForeman = false;
+});
+
+describe("the start screen", () => {
+    it("is the person's alone: the box, the offers, the rows and the links are inside the mark", () => {
+        mount();
+        const parts = [box(), screen.getByTestId("row"), ...screen.getAllByRole("button")];
+        expect(parts.length).toBeGreaterThan(5);
+        for (const part of parts) expect(part.closest("[data-operator-only]")).not.toBeNull();
+        // Their own control, not a prompt: with it mounted, agents' commands in the panes still run.
+        expect(box().closest("[data-operator-only]")!.hasAttribute("data-operator-item")).toBe(true);
+    });
+
+    it("gives the keys back at once when there is no box to type into", () => {
+        hub.noForeman = true;
+        const typing = catchTyping(() => false);
+        mount();
+        const key = new KeyboardEvent("keydown", { key: " ", cancelable: true });
+        window.dispatchEvent(key);
+        expect(key.defaultPrevented).toBe(false);
+        typing.end();
+    });
+
+    it("keeps words typed while the sent ones were on their way", async () => {
+        let taken = (_ok: boolean) => {};
+        hub.ask.mockReturnValue(new Promise((resolve) => (taken = resolve)));
+        mount();
+        fireEvent.input(box(), { target: { value: "first" } });
+        send();
+        fireEvent.input(box(), { target: { value: "first, and more" } });
+        taken(true);
+        await Promise.resolve();
+        await waitFor(() => expect(box().value).toBe("first, and more"));
+    });
+
+    it("says so when the words were not taken and the box is gone by then", async () => {
+        let taken = (_ok: boolean) => {};
+        hub.ask.mockReturnValue(new Promise((resolve) => (taken = resolve)));
+        const { unmount } = mount();
+        fireEvent.input(box(), { target: { value: "make a list" } });
+        send();
+        unmount();
+        taken(false);
+        await waitFor(() => expect(hub.notify).toHaveBeenCalledWith(expect.objectContaining({ message: "make a list" })));
+    });
+});

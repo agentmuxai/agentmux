@@ -31,7 +31,7 @@ import { t } from "@/app/i18n/i18n";
  * an agent that is open here shows its pane with no call to srv in between; only an agent not open here asks srv for
  * the other windows' panes.
  */
-async function openBlockOf(agentId: string): Promise<string | undefined> {
+export async function openBlockOf(agentId: string): Promise<string | undefined> {
     const here = getOpenDefinitionMap().get(agentId);
     if (here) return here;
     let panes: Awaited<ReturnType<typeof RpcApi.AgentOpenPanesCommand>>["panes"] = [];

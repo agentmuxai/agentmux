@@ -33,6 +33,7 @@ import {
     waitingApps,
     waitingElsewhere,
     waitingPanes,
+    waitingText,
 } from "./waiting-for-you";
 
 let events: [string, AgentPaneEvent][] = [];
@@ -298,5 +299,14 @@ describe("what a Vault question is said to be", () => {
         applyUserAttention({ ...a, key: "c1", block_id: "b-changed", about: "changed-password" }, "w1");
         const said = Object.fromEntries(waitingPanes().map((w) => [w.blockId, w.what]));
         expect(said).toEqual({ "b-secret": "needs a secret from you", "b-changed": "asks to save a changed password" });
+    });
+});
+
+describe("what a wait is about", () => {
+    it("is the question asked, not the default words, and goes when the wait ends", () => {
+        startWaitingForYou("b-text", "question", "Which colour should the start button have?");
+        expect(waitingText("b-text")).toBe("Which colour should the start button have?");
+        endWaitingForYou("b-text", "question", "submitted");
+        expect(waitingText("b-text")).toBeUndefined();
     });
 });

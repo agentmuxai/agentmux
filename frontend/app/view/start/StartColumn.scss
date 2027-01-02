@@ -11,6 +11,9 @@
 }
 
 .start-column {
+    // The box and the lines under it share both edges.
+    --start-width: 600px;
+
     box-sizing: border-box;
     min-height: 100%;
     max-width: 660px;
@@ -91,6 +94,95 @@
     }
 }
 
+.start-pickup {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    max-width: var(--start-width);
+    margin-top: 8px;
+
+    .start-rows {
+        gap: 2px;
+    }
+
+    // Plain lines: the border is there only to show hover and focus without moving anything.
+    .start-row {
+        gap: 10px;
+        padding: 5px 9px;
+        border-color: transparent;
+
+        &:hover,
+        &:focus-visible {
+            border-color: var(--accent-color);
+        }
+
+        i {
+            flex: none;
+            width: 1.25em;
+            color: var(--accent-fg-color);
+        }
+
+        .start-row-name {
+            min-width: 0;
+            color: var(--accent-fg-color);
+        }
+
+        .start-row-note {
+            display: block;
+            min-width: 0;
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+        }
+    }
+
+    // The app's "waits for you" colour; its words are pulled toward the text colour to keep 4.5:1 on light themes.
+    .start-row--waiting {
+        i {
+            color: var(--attention-color);
+        }
+
+        .start-row-note {
+            color: color-mix(in srgb, var(--attention-color) 82%, var(--main-text-color));
+        }
+    }
+}
+
+.start-heading {
+    margin: 0;
+    align-self: flex-start;
+    font-size: var(--text-base);
+    font-weight: 600;
+}
+
+.start-row-time {
+    margin-left: auto;
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+}
+
+// Words a signed-out pane holds, over the foot of its conversation, so they don't look lost.
+.start-held {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: var(--z-pane-overlay);
+    max-height: 40%;
+    overflow: auto;
+    padding: 8px 12px;
+    background: var(--modal-bg-color);
+    border-top: 1px solid var(--border-color);
+
+    p {
+        margin: 4px 0 0;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+    }
+}
+
 .start-two {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -104,6 +196,68 @@
     flex-wrap: wrap;
     gap: 18px;
     justify-content: center;
+}
+
+.start-ask {
+    display: flex;
+    gap: 12px;
+    width: 100%;
+    max-width: var(--start-width);
+
+    input {
+        flex: 1;
+        min-width: 0;
+        min-height: 48px;
+        padding: 0 16px;
+        font-size: var(--text-lg);
+    }
+
+    button {
+        min-height: 48px;
+        padding: 0 16px;
+    }
+}
+
+.start-asks {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+}
+
+// The approved picture's air above the links and under them.
+.start-foot {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    margin-top: 14px;
+
+    .start-hide {
+        margin-top: 12px;
+    }
+}
+
+.start-hide,
+.start-identity {
+    color: var(--secondary-text-color);
+    opacity: 0.9;
+}
+
+// One line: `user@host, version`.
+.start-identity {
+    display: flex;
+    justify-content: center;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: var(--text-xs);
+    line-height: 1.5;
+
+    > div:first-child:not(:last-child)::after {
+        content: ", ";
+        white-space: pre;
+    }
 }
 
 .start-needs {
@@ -183,5 +337,27 @@
 
     .start-two {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    // Two and two, so no link is left alone on a line.
+    .start-foot > .start-links:first-child {
+        display: grid;
+        grid-template-columns: repeat(2, auto);
+        justify-items: start;
+        justify-content: center;
+    }
+
+    // Name and time on the first line, what it is doing under them.
+    .start-pickup .start-row {
+        flex-wrap: wrap;
+
+        // Under the name, not under the icon.
+        .start-row-note {
+            order: 1;
+            flex-basis: 100%;
+            box-sizing: border-box;
+            padding-left: calc(1.25em + 10px);
+        }
+
     }
 }

@@ -12,6 +12,10 @@ import { blockedMsBetween, longestTaskStartedBetween, startBlockedTracking } fro
 import { paneTotals } from "@/app/diag/pane-stats";
 import { heapMb, windowLabel } from "@/app/diag/renderer-sample";
 import { paneCount } from "@/app/platform/pane-rect-registry";
+import { forAnAgent } from "@/app/store/agent-command";
+import { emptyTabStartOn } from "@/app/store/empty-tab-setting";
+import { fillingNewTab } from "@/app/store/filling-tab";
+import { catchTyping } from "@/app/store/tab-draft";
 import { keepInactiveTabsLaidOut } from "@/app/workspace/window-tab-visibility";
 import { markEnd, markStart } from "@/perf";
 import { fireAndForget } from "@/util/util";
@@ -114,6 +118,8 @@ type Creation = {
     from: ReadonlySet<string>;
     existing: ReadonlySet<string>;
     cancelled: boolean;
+    /** Set when the tab opens with the start screen and no panes: takes what is typed until its box is there. */
+    typing?: ReturnType<typeof catchTyping>;
 };
 const [creatingTab, setCreatingTab] = createSignal<Creation | null>(null);
 /** Creations not yet resolved (CreateTab hasn't replied or failed), oldest first. */
@@ -203,8 +209,18 @@ const loadTabPresets = loadOnce(() => import("@/app/tab/tab-presets"));
 const loadTabContentSettled = loadOnce(() => import("@/app/tab/tab-content-settled"));
 
 /**
- * A created tab, from its id to being on screen: the preset is built while the tab stays hidden, and it is
- * activated once its first data has settled. `creation` carries the tab the person was on when they asked for the
+ * The default panes, built while the tab is hidden, then a bounded wait for their first data, so the tab is shown
+ * in one frame. See frontend/app/tab/tab-presets.ts.
+ */
+async function fillWithPreset(tabId: string): Promise<void> {
+    const { applyTabPreset, DEFAULT_TAB_PRESET } = await loadTabPresets();
+    await applyTabPreset(tabId, DEFAULT_TAB_PRESET);
+    const { whenTabContentSettled } = await loadTabContentSettled();
+    await whenTabContentSettled(tabId, NEW_TAB_SETTLE_CAP_MS);
+}
+
+/**
+ * A created tab, from its id to being on screen: any preset is built while the tab stays hidden. `creation` carries the tab the person was on when they asked for the
  * new one (and whether they have gone elsewhere since), so a slow build cannot yank them onto the new tab.
  */
 async function buildCreatedTab(creation: Creation, tabId: string): Promise<void> {
@@ -216,42 +232,12 @@ async function buildCreatedTab(creation: Creation, tabId: string): Promise<void>
         setCreatingTab(null);
         setCreatingTab(creation);
     }
-    // New tabs intentionally start with no `tab:color` — see
-    // docs/reports/REPORT_REMOVE_AUTO_TAB_COLOR_2026_08_18.md. Users
-    // still pick one manually via the right-click swatch picker
-    // (tab.tsx); this used to auto-assign a random hex here.
-    // Default-layout preset (agent + sysinfo + swarm). Lives in
-    // a single central module so any future tab-creation path
-    // (duplicate, tear-off destination, startup-tab backfill)
-    // can reuse the same panes layout. See
-    // frontend/app/tab/tab-presets.ts.
-    const { applyTabPreset, DEFAULT_TAB_PRESET } = await loadTabPresets();
-    await applyTabPreset(tabId, DEFAULT_TAB_PRESET);
-    // Activate now that the tab's content actually exists — via
-    // the ordinary, unmodified setActiveTab() path below, whose
-    // own gate/settle-detector now measures a genuine cached-
-    // content switch instead of racing pane creation. A no-op
-    // if the backend already auto-activated this tab (the
-    // "first tab in an empty workspace" case activates
-    // unconditionally, regardless of the `activate: false`
-    // passed above).
-    //
-    // Only if the user hasn't navigated elsewhere in the meantime
-    // (codex P2, PR #3300): applyTabPreset's own polling/RPCs can
-    // take long enough for a rapid New Tab, or a manual switch to
-    // some other tab, to land first. Forcing activation here would
-    // then override that newer, more deliberate choice — instead
-    // the new tab is left created but inactive; the user reaches
-    // it via the tab bar whenever they actually want it, same as
-    // any other background tab.
-    // Its panes exist now, but their first data (the picker's agents,
-    // the sysinfo history, the swarm list) is still arriving. Showing
-    // the tab now put that loading on screen: covers, an empty chart,
-    // "Loading…", then content popping in. Wait until it has settled,
-    // hidden, then show it in one frame — bounded, so a slow pane
-    // can't hold the new tab back for long.
-    const { whenTabContentSettled } = await loadTabContentSettled();
-    await whenTabContentSettled(tabId, NEW_TAB_SETTLE_CAP_MS);
+    // New tabs intentionally start with no `tab:color`: users pick one by hand from the right-click swatches.
+    creation.typing?.into(tabId);
+    // With the start screen the tab stays empty, and there is nothing to wait for.
+    if (!creation.typing) await fillWithPreset(tabId);
+    // Activate through the ordinary setActiveTab() below; a no-op if srv already did (the first tab of an empty
+    // workspace). Not if the person went elsewhere meanwhile (#3300): the tab is left inactive.
     if (creation.cancelled || !creation.from.has(activeTabId())) return;
     // Built while hidden, and kept laid out: the same state as a
     // tab already shown, so it takes the same one-frame switch —
@@ -278,6 +264,12 @@ export function createTab() {
     if (inFlight != null) from.add(inFlight);
     cancelTabCreation();
     const creation: Creation = { tabId: null, from, existing, cancelled: false };
+    // Read now: settings that change while the tab is made must not fill it, or empty it.
+    if (emptyTabStartOn() && !forAnAgent()) {
+        creation.typing = catchTyping(
+            () => creation.cancelled || (activeTabId() !== creation.tabId && !creation.from.has(activeTabId()))
+        );
+    }
     // The gesture that creates a tab is a tab switch to the person: answer it in THIS task with the same cover,
     // before the tab is made and before its preset is built hidden. `setActiveTab` re-arms this cover with the
     // tab's real id once there is one, and its settle wait takes over from there. Without it the old tab stayed
@@ -301,10 +293,12 @@ export function createTab() {
             // activating explicitly (once real content exists) could
             // re-trigger the gate on an already-revealed tab — the
             // flash a user reported.
-            const tabId = await WorkspaceService.CreateTab(ws.oid, "", false, false);
-            await buildCreatedTab(creation, tabId);
+            const make = async () => buildCreatedTab(creation, await WorkspaceService.CreateTab(ws.oid, "", false, false));
+            // A tab about to get panes must not mount the start screen meanwhile.
+            await (creation.typing ? make() : fillingNewTab(make));
         } catch (e) {
             console.error("[createTab] failed:", e);
+            creation.typing?.end();
         } finally {
             // Activated, the committed tab catches up (switchIntent is set
             // until it does) and the effect above drops this. Left inactive
