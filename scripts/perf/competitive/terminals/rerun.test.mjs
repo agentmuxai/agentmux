@@ -13,6 +13,8 @@ describe("changeLines", () => {
         expect(faster).toBe("First typed letter shown, s | agentmux: 1.00 (0.90 to 1.10, n=3), was 2.00 (n=3), -50%");
         const [noisy] = changeLines(typed(900, 1000, 2100), typed(1900, 2000, 2100));
         expect(noisy).toContain("-50% (no clear change)");
+        const [once] = changeLines(typed(900, 1000, 1100), typed(2000));
+        expect(once).toContain("was 2.00 (n=1), -50% (too few runs to call)");
     });
 
     it("leaves out the warm-up start and failed runs, and says when there is nothing to compare with", () => {

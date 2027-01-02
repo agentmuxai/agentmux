@@ -114,7 +114,7 @@ npx vitest run scripts/perf/competitive
 
 ## The repeat after a release
 
-`terminals/rerun.mjs` is one command per computer: first typed letter, memory with 1 and 5 terminals, idle processor use and printing, three runs each for memory and idle use, then one line per row with the change since the last time (`changes.md` in the run folder). A change is called only when the ranges of the runs do not overlap and the medians differ by 10% or more.
+`terminals/rerun.mjs` is one command per computer: first typed letter, memory with 1 and 5 terminals, idle processor use and printing, three runs each for memory and idle use, then one line per row with the change since the last time (`changes.md` in the run folder). A change is called only with at least three runs on each side, ranges that do not overlap and medians that differ by 10% or more.
 
     node terminals/rerun.mjs --out <new folder> [--last <folder of the last time>] --host <name> --agentmux <app> [--wave <app>] [--warp <app>]
 

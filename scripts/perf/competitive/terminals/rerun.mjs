@@ -36,14 +36,15 @@ const figure = (runs, app, row) =>
             .map((v) => v / row.unit),
     );
 
-/** A change is called only when the two ranges do not overlap and the medians differ by 10% or more. */
+/** A change needs 3 runs on each side (one run has no range), ranges that part, and medians 10% or more apart. */
 function since(now, last, digits) {
     if (!last.n) return "no earlier figure";
     const was = `was ${last.median.toFixed(digits)} (n=${last.n})`;
     if (!last.median) return was;
     const percent = Math.round(((now.median - last.median) / last.median) * 100);
-    const clear = (now.min > last.max || now.max < last.min) && Math.abs(percent) >= 10;
-    return `${was}, ${percent > 0 ? "+" : ""}${percent}%${clear ? "" : " (no clear change)"}`;
+    const enough = now.n >= 3 && last.n >= 3;
+    const clear = enough && (now.min > last.max || now.max < last.min) && Math.abs(percent) >= 10;
+    return `${was}, ${percent > 0 ? "+" : ""}${percent}%${clear ? "" : enough ? " (no clear change)" : " (too few runs to call)"}`;
 }
 
 /** One line per row, for the apps that have a run now. */
