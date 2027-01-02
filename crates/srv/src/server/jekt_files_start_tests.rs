@@ -60,3 +60,25 @@ async fn a_verified_peers_message_with_files_waits_for_a_stopped_agent_with_them
     assert_eq!(rows.len(), 1);
     assert_eq!(serde_json::from_str::<Vec<JektFile>>(&rows[0].files_json).unwrap(), req.files.unwrap(), "held with its files");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_token_sends_a_message_with_files_only_under_its_own_name() {
+    use axum::{extract::Extension, extract::State};
+    let state = test_state();
+    let mut def = crate::backend::storage::agents::test_agent_def("uid-ag-f-own", "ag-f-own", "claude", "agent", 1, "");
+    def.slug = "ag-f-own".into();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let error_for = |claimed: &'static str| {
+        let state = state.clone();
+        async move {
+            let json = serde_json::json!({ "target_agent": "ag-f-to", "message": "hi", "source_agent": claimed }).to_string().into_bytes();
+            let body = [&(json.len() as u32).to_be_bytes()[..], &json[..]].concat();
+            let caller = crate::server::caller::Caller::Agent { uid: "uid-ag-f-own".into() };
+            let answer = handle_reactive_inject_files(State(state), Extension(FullAuthKey), Some(Extension(caller)), None, None, axum::body::Body::from(body)).await;
+            let bytes = axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["error"].as_str().unwrap_or_default().to_string()
+        }
+    };
+    assert!(error_for("ag-f-else").await.starts_with("FORBIDDEN"), "another agent's name");
+    assert!(error_for("ag-f-own").await.contains("names no files"), "its own name gets past the check");
+}
