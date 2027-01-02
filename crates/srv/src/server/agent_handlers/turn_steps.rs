@@ -158,8 +158,8 @@ pub(super) fn surface_refusal(deps: &AgentTurnDeps, block_id: &str, message: &st
     // the agent's global zone: a pane with an agentId reads
     // that on reload, so without it the frame still vanished
     // (Phase 5a-3c).
-    // Not for an agent that is open in another pane, which reads the same history: the recovery row below says that.
-    if !blockcontroller::one_live_pane::only_in_the_notice(message) {
+    // Not for a refusal the recovery row below tells by itself (`only_in_the_notice`).
+    if !blockcontroller::one_live_pane::only_in_the_notice(message, &filestore_gate, &mstore, block_id) {
         let global_zone = crate::backend::transcript::append::resolve_global_output_zone(
             &Some(mstore.clone()),
             &block_id,

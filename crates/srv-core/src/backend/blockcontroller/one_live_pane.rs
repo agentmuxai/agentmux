@@ -18,6 +18,7 @@ use super::{core, persistent};
 use crate::backend::eventbus::EventBus;
 use crate::backend::mps::Broker;
 use crate::backend::obj::{self, Block, MetaMapType};
+use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 
 /// The agent `block` belongs to: the one it names, else the one launched in it (a pane launched from a template names the
@@ -260,11 +261,30 @@ fn address_is_here(block_id: &str, store: &Store) {
     }
 }
 
-/// Whether `refusal` says that the agent is open in another pane. It is told in the refused pane's notice ([`tell`]) and not
-/// written into the history, which every pane of the agent reads: the pane that has the agent would say that it is open
-/// elsewhere, and a line that comes in shows an idle pane at work.
-pub fn only_in_the_notice(refusal: &str) -> bool {
-    crate::agents::failure::open_in_other_pane_holder(refusal).is_some()
+/// Whether `refusal` is told by the pane's recovery notice alone, not as a line in the history.
+/// Open in another pane: every pane of the agent reads the history, and a line shows an idle pane at work.
+/// No account linked and no history: a first start, not an error. With history, the account was lost, and the line stays.
+pub fn only_in_the_notice(refusal: &str, filestore: &FileStore, store: &Store, block_id: &str) -> bool {
+    if crate::agents::failure::open_in_other_pane_holder(refusal).is_some() {
+        return true;
+    }
+    crate::identity::resolver::errors::is_no_account_linked(refusal)
+        && !has_conversation(filestore, store, block_id)
+}
+
+/// How much of a transcript's end is read for [`has_conversation`]: a longer file counts as one.
+const NOTICES_ONLY_BYTES: i64 = 64 * 1024;
+
+/// Whether the transcript holds more than AgentMux's own notice rows: the CLI's install card comes before a first start.
+fn has_conversation(filestore: &FileStore, store: &Store, block_id: &str) -> bool {
+    let transcript = crate::backend::transcript::source::TranscriptSource::resolve(filestore, store, block_id);
+    let Some(tail) = transcript.tail(NOTICES_ONLY_BYTES) else { return false };
+    let is_notice = |line: &str| {
+        serde_json::from_str::<serde_json::Value>(line)
+            .is_ok_and(|row| row["type"] == "system" && row["subtype"].as_str().is_some_and(|s| s.starts_with("agentmux_")))
+    };
+    tail.size > tail.bytes.len() as i64
+        || String::from_utf8_lossy(&tail.bytes).lines().any(|line| !line.trim().is_empty() && !is_notice(line))
 }
 
 /// Say `refusal` in pane `block_id`: the notice with Go there and Move here, stored and live.

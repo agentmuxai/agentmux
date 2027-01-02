@@ -388,6 +388,32 @@ async fn a_refusal_for_an_agent_open_in_another_pane_reaches_the_recovery_row_an
     }
 }
 
+/// Signed out on a first start is normal: the sign-in banner says so. A lost account is a fault, and a deleted one reads
+/// like a first start (its links go with it), so the history tells them apart.
+#[tokio::test]
+async fn only_a_first_starts_missing_account_stays_out_of_the_conversation() {
+    let install_card = json!({ "type": "system", "subtype": crate::backend::cli_notice::INSTALL_SUBTYPE });
+    // (linked, what the pane already holds, whether the refusal is written into it)
+    for (linked, before, shown) in [(false, "", false), (false, "notice", false), (false, "conversation", true), (true, "", true)] {
+        let state = test_state();
+        let deps = AgentTurnDeps::from_state(&state);
+        let mut block = block_with(&[]);
+        state.mstore.insert(&mut block).unwrap();
+        match before {
+            "notice" => crate::backend::cli_notice::append_to_pane(&state.broker, &state.filestore, &state.mstore, &block.oid, &install_card),
+            "conversation" => surface_refusal(&deps, &block.oid, "Attachments aren't supported for container agents yet."),
+            _ => {}
+        }
+        let refusal = crate::identity::resolver::SpawnGateError::MissingCredentials { provider: "codex".into(), linked }.to_string();
+
+        surface_refusal(&deps, &block.oid, &refusal);
+
+        assert_eq!(output_of(&state, &block.oid).contains("no credentials for codex"), shown, "linked: {linked}, before: {before}");
+        let stored: Block = state.mstore.must_get(&block.oid).unwrap();
+        assert!(stored.meta.contains_key(crate::backend::blockcontroller::core::META_LAST_FAILURE), "the banner still gets it");
+    }
+}
+
 #[tokio::test]
 async fn a_pane_bound_by_open_here_keeps_every_other_refusal_in_its_history() {
     let state = test_state();
