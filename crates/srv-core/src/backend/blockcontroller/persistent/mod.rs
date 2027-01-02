@@ -1426,12 +1426,12 @@ impl Controller for PersistentSubprocessController {
 
     fn interrupt_turn(&self) -> Result<(), String> { stdout_reader::loop_stop::interrupt_for_cap(self) }
     fn end_waiting_jobs(&self, tell: &dyn Fn(&[String])) { self.stop_job_messages(tell) }
+    fn interrupt_for_job(&self, run_id: &str) -> Result<(), String> { self.stop_for_job(run_id) }
 
     fn interrupt_stuck_turn(&self) -> Result<(), String> { stdout_reader::loop_stop::interrupt_for_supervisor(self) }
 
     fn send_input(&self, input: BlockInputUnion, _seq: Option<u64>) -> Result<(), String> {
-        // No PTY, no raw keystrokes (messages go through send_message()). The Stop button / Esc sends SIGINT (useAgentCommands
-        // `stopAgent`): the kill path `stop()` uses, as SubprocessController does. The session_id is kept, so the next message resumes.
+        // No PTY. SIGINT is the Stop button's: `stop()`'s kill, keeping session_id so the next message resumes.
         if let Some(sig) = input.sig_name.as_deref() {
             if sig == "SIGINT" || sig == "SIGTERM" {
                 tracing::info!(

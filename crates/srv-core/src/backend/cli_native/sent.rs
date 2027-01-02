@@ -260,6 +260,20 @@ impl SentPrompts {
         g.turn_over();
     }
 
+    /// A job's interrupt of its run `run_id`. Before a turn has begun, what others were written goes back to the hold now:
+    /// a stopped process is given nothing again. Later it is as for [`Self::stopped`].
+    pub fn stopped_by_job(&self, run_id: &str) {
+        let mut g = self.sent();
+        if !g.began {
+            g.owed.drain(..).for_each(|o| match o.copy.job_run().as_deref() == Some(run_id) {
+                true => o.copy.undelivered(Undelivered::Stopped),
+                false => o.copy.again(false),
+            });
+        }
+        g.end_taken(QueuedCopy::written);
+        g.turn_over();
+    }
+
     /// The job runs whose message this holds, in the turn or behind it.
     pub fn job_runs(&self) -> Vec<String> {
         self.sent().owed.iter().filter_map(|o| o.copy.job_run()).collect()

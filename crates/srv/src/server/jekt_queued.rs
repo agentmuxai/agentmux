@@ -77,14 +77,14 @@ fn call_back(state: &AppState, id: &str) {
         // It landed, and its copy was settled, since the run was read: stopped as any followed run is.
         if let Ok(Some(run)) = runs.store().job_run_get(id) {
             if !run.cost_partial {
-                runs.interrupt_block(&run.block_id);
+                runs.interrupt_block(&run.block_id, id);
             }
         }
         return;
     };
     if ticket.call_back() {
         if let Some(block_id) = state.reactive_handler.block_for_uid(&uid) {
-            runs.interrupt_block(&block_id);
+            runs.interrupt_block(&block_id, id);
         }
     }
 }
