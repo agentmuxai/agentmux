@@ -448,12 +448,12 @@ export class TranscriptCursor {
      * rewrite can have dropped or joined some of its records.
      */
     private async meet(p: StreamPos): Promise<EventPlace | null> {
-        // Looked up again when the file is rewritten between the two reads.
-        for (let tries = 0; tries < 3; tries++) {
+        // Looked up again when the file is rewritten between the two reads, or there is no answer (see MAX_MISSES).
+        for (let tries = 0; tries < MAX_MISSES; tries++) {
             const pin = this.pin!;
             const mine = await this.pinNow(pin);
             if (this.disposed || this.pin !== pin) return null;
-            if (!mine) break;
+            if (!mine) continue;
             if (mine.gen !== pin.gen) this.follow(mine);
             // Not looked up: in a large file that is being appended to, srv can refuse that read.
             if (p.gen === mine.gen) return p;

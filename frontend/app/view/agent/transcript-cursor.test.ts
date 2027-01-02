@@ -644,6 +644,16 @@ describe("a transcript that srv rewrote, when a read fails or a record had no pl
         expect(h.cursor.position()).toEqual({ stream: G, gen: "g2", next: 4 });
     });
 
+    it("loses no line when the first answer to an event has no place", async () => {
+        const h = pane({ gen: "g1", next: 3 }, () => false);
+        const was = h.disk.was.g1;
+        let asked = 0;
+        h.disk.was.g1 = (line) => (asked++ < 2 ? (undefined as unknown as number) : was(line)); // two lines are asked for each time
+        h.cursor.push(append(["ok"], [[G, 3]], "g2"));
+        await flush();
+        expect(h.delivered).toEqual(["typed there", "answer", "ok"]);
+    });
+
     it("is followed after an answer without its place, and a file that never has it is not asked for ever", async () => {
         const h = pane({ gen: "g1", next: 3 }, () => false);
         const was = h.disk.was.g1;
