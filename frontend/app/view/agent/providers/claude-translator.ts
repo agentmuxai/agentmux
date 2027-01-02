@@ -421,7 +421,7 @@ export class ClaudeTranslator implements OutputTranslator {
             this.thinkingPending = false;
             this.streamingMessageId = null;
             this.openMessageId = null;
-            this.endAwaitsStop = false;
+            if (rawEvent.parent_tool_use_id == null) this.endAwaitsStop = false;
             this.forgetFragments();
         }
     }
@@ -523,6 +523,8 @@ export class ClaudeTranslator implements OutputTranslator {
     private translateInnerEvent(event: any, mainThread = true): StreamEvent[] {
         switch (event.type) {
             case "message_start":
+                // The next reply drops an end still awaited. A helper's doesn't: the parent's may still be coming.
+                if (mainThread && event.message?.role === "assistant") this.endAwaitsStop = false;
                 return this.handleMessageStart(event);
 
             case "content_block_start":
@@ -703,7 +705,6 @@ export class ClaudeTranslator implements OutputTranslator {
         const message = event.message;
         if (!message) return [];
         if (message.role === "assistant") {
-            this.endAwaitsStop = false;
             this.forgetFragments();
             this.openMessageId = typeof message.id === "string" ? message.id : null;
             this.drawnWords.messageStarted(this.openMessageId);

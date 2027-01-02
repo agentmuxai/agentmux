@@ -942,6 +942,12 @@ describe("ClaudeTranslator: when a streamed reply ends the turn", () => {
         expect(ends(new ClaudeTranslator(), [start, fragment, line, stop])).toEqual([false, false, false, true]);
     });
 
+    it("is not dropped by a helper that starts a reply or is given its prompt meanwhile", () => {
+        const helperStart = wrap({ type: "message_start", message: { id: "msg_h", role: "assistant", content: [] } }, "toolu_1");
+        const prompt = { type: "user", message: { role: "user", content: "go" }, parent_tool_use_id: "toolu_1" };
+        expect(ends(new ClaudeTranslator(), [start, fragment, line, helperStart, prompt, delta("end_turn")])).toEqual([false, false, false, false, false, true]);
+    });
+
     it("is not moved by a helper's stop reason", () => {
         expect(ends(new ClaudeTranslator(), [start, fragment, line, delta("end_turn", "toolu_1"), delta("tool_use")])).toEqual([false, false, false, false, false]);
     });
