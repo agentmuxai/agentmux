@@ -58,8 +58,8 @@ struct State {
     handed_over: bool,
     /// The turn it is in holds nothing else. Not set when that can't be told.
     own_turn: bool,
-    /// A job run's message: a person's Stop ends it. Another sender's waits on.
-    of_a_job: bool,
+    /// The job run this message is: a person's Stop ends it. Another sender's message waits on.
+    job_run: Option<String>,
 }
 
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -184,14 +184,14 @@ impl QueuedCopy {
         state.end.is_some_and(|end| end != QueuedEnd::Written) || past(&state, agentmux_common::time::now_ms())
     }
 
-    pub fn set_of_a_job(&self) {
+    pub fn set_job_run(&self, run_id: &str) {
         if let Some(marker) = &self.0 {
-            lock(&marker.0).of_a_job = true;
+            lock(&marker.0).job_run = Some(run_id.to_string());
         }
     }
 
-    pub fn is_of_a_job(&self) -> bool {
-        self.0.as_ref().is_some_and(|marker| lock(&marker.0).of_a_job)
+    pub fn job_run(&self) -> Option<String> {
+        self.0.as_ref().and_then(|marker| lock(&marker.0).job_run.clone())
     }
 
     pub fn queued(&self) {

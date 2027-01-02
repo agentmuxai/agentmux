@@ -1425,7 +1425,7 @@ impl Controller for PersistentSubprocessController {
     }
 
     fn interrupt_turn(&self) -> Result<(), String> { stdout_reader::loop_stop::interrupt_for_cap(self) }
-    fn end_waiting_jobs(&self) { self.inner.lock().unwrap().end_waiting_jobs() }
+    fn end_waiting_jobs(&self, tell: &dyn Fn(&[String])) { self.stop_job_messages(tell) }
 
     fn interrupt_stuck_turn(&self) -> Result<(), String> { stdout_reader::loop_stop::interrupt_for_supervisor(self) }
 

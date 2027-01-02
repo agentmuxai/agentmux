@@ -8011,6 +8011,8 @@
     "jobsFormat.run.lost": "lost",
     "jobsFormat.run.passedOn": "passed on",
     "jobsFormat.run.replaced": "replaced",
+    "jobsFormat.run.replacedByNext": "replaced by the job's next run",
+    "jobsFormat.run.stopped": "stopped",
     "jobsFormat.run.notRun": "not run",
     "jobsFormat.run.waitingForAgent": "waiting for its agent",
     "jobsFormat.run.failedWith": "failed: {{why}}",

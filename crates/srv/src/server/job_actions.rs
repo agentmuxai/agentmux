@@ -285,11 +285,10 @@ pub(crate) fn held_send(state: &AppState, row: &HeldJekt) -> crate::backend::cro
 /// A person stopped the agent in `block_id`: the job runs it works on are no failure and are not tried again, and no
 /// job message waits on. Call before the stop itself, and never for an agent's or AgentMux's own stop.
 pub(crate) fn person_stopped(state: &AppState, block_id: &str) {
-    if let Some(runs) = state.cron_scheduler.runs() {
-        runs.person_stopped(block_id);
-    }
+    let Some(runs) = state.cron_scheduler.runs() else { return };
+    runs.person_stopped(block_id, &[]);
     if let Some(ctrl) = crate::backend::blockcontroller::get_controller(block_id) {
-        ctrl.end_waiting_jobs();
+        ctrl.end_waiting_jobs(&|held| runs.person_stopped("", held));
     }
 }
 

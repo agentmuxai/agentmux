@@ -260,10 +260,15 @@ impl SentPrompts {
         g.turn_over();
     }
 
+    /// The job runs whose message this holds, in the turn or behind it.
+    pub fn job_runs(&self) -> Vec<String> {
+        self.sent().owed.iter().filter_map(|o| o.copy.job_run()).collect()
+    }
+
     /// A person stopped the agent: a job's message waiting behind the turn ends as stopped.
     pub fn stop_waiting_jobs(&self) {
         self.sent().owed.retain(|o| {
-            let ends = !o.begun && o.copy.is_of_a_job();
+            let ends = !o.begun && o.copy.job_run().is_some();
             if ends {
                 o.copy.undelivered(Undelivered::Stopped);
             }
@@ -572,7 +577,7 @@ mod tests {
         let [job, other] = [true, false].map(|of_a_job| {
             let (copy, ticket) = QueuedCopy::new();
             if of_a_job {
-                copy.set_of_a_job();
+                copy.set_job_run("run-1");
             }
             let mut origin = MessageOrigin::from_sender("a-sender");
             origin.copy = copy;
@@ -583,6 +588,7 @@ mod tests {
         });
         sent.stopped();
         assert_eq!((job.0.end(), other.0.end()), (None, None));
+        assert_eq!(sent.job_runs(), ["run-1"]);
         sent.stop_waiting_jobs();
         assert_eq!(job.0.end(), Some(QueuedEnd::Undelivered(Undelivered::Stopped)));
         assert_eq!(other.0.end(), None);

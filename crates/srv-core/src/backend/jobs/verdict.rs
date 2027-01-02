@@ -15,7 +15,9 @@ const FAILED_INFRA: &[&str] = &["error", "timeout", "over_budget", "interrupted"
 /// reported: no incident, whose note would start a stopped agent again.
 fn ended_on_purpose(run: &JobRun) -> bool {
     let why = run.reason.as_str();
-    (run.infra == "interrupted" && (why == reason::STOPPED || why == reason::OVERLAP)) || (run.state == state::MISSED && why == reason::STOPPED)
+    // A message can end as stopped without a person (an agent's stop, a job's interrupt during the start): that is a miss.
+    let missed_by_person = run.state == state::MISSED && why == reason::STOPPED && run.links.get("by_person").is_some();
+    (run.infra == "interrupted" && (why == reason::STOPPED || why == reason::OVERLAP)) || missed_by_person
 }
 
 /// Whether `run` failed (§3.4): its infrastructure status is `error`,
@@ -104,6 +106,11 @@ mod tests {
         }
     }
 
+    fn by_person(mut run: JobRun) -> JobRun {
+        run.links = serde_json::json!({ "by_person": true });
+        run
+    }
+
     #[test]
     fn a_run_fails_on_its_infrastructure_a_miss_or_its_own_verdict() {
         for failed in [
@@ -115,6 +122,7 @@ mod tests {
             run("lost", "", "unknown", ""),
             run("pending", "", "unknown", "expired"),
             run("finished", "ok", "failed", ""),
+            run("missed", "", "unknown", "stopped"),
         ] {
             assert!(run_failed(&failed), "{failed:?}");
         }
@@ -127,7 +135,7 @@ mod tests {
             run("pending", "", "unknown", "superseded"),
             run("pending", "", "unknown", "target_stopped"),
             run("running", "", "unknown", ""),
-            run("missed", "", "unknown", "stopped"),
+            by_person(run("missed", "", "unknown", "stopped")),
             run("finished", "interrupted", "unknown", "stopped"),
             run("finished", "interrupted", "unknown", "overlap"),
         ] {
@@ -156,6 +164,7 @@ mod tests {
             run("running", "interrupted", "unknown", ""),
             run("running", "", "failed", ""),
             run("missed", "", "unknown", "stopped"),
+            by_person(run("missed", "", "unknown", "stopped")),
             run("finished", "interrupted", "unknown", "stopped"),
             run("finished", "interrupted", "unknown", "overlap"),
             run("finished", "interrupted", "ok", "overlap"),
@@ -168,7 +177,9 @@ mod tests {
             r.job_id = format!("j{i}");
             r.job_source = "cron".into();
             r.trigger = "schedule".into();
-            r.links = serde_json::json!({});
+            if r.links.is_null() {
+                r.links = serde_json::json!({});
+            }
             store.job_run_insert(&r).unwrap();
             let picked = store.job_run_last_decisive(&r.job_id).unwrap().is_some();
             assert_eq!(picked, decisive(&r), "{r:?}");

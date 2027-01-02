@@ -137,12 +137,19 @@ impl PersistentInner {
         self.sent.stopped();
     }
 
+    /// The job runs whose message waits for this program or is with it.
+    pub(super) fn job_runs_in_hand(&self) -> Vec<String> {
+        let queued = self.pending_send_messages.iter().filter_map(|m| m.record.as_ref());
+        let all = queued.chain(self.deferred_deliveries.iter().map(|d| &d.record));
+        all.filter_map(|record| record.origin.copy.job_run()).chain(self.sent.job_runs()).collect()
+    }
+
     /// A person stopped the agent: a job's waiting message ends as stopped, or its run stays open until a later start.
     /// Apart from `stopped_by_signal`, which a job's own interrupt reaches too.
     pub(super) fn end_waiting_jobs(&mut self) {
         let queued = self.pending_send_messages.iter().filter_map(|m| m.record.as_ref());
         let all = queued.chain(self.deferred_deliveries.iter().map(|d| &d.record));
-        all.filter(|record| record.origin.copy.is_of_a_job())
+        all.filter(|record| record.origin.copy.job_run().is_some())
             .for_each(|record| record.origin.copy.undelivered(Undelivered::Stopped));
         self.sent.stop_waiting_jobs();
     }
@@ -226,5 +233,15 @@ impl QueueDrainClaim {
             QueueDrainClaim::SpawnClaim => inner.spawning_in_progress = false,
             QueueDrainClaim::RetryFlush => inner.drain_claim = false,
         }
+    }
+}
+
+impl super::PersistentSubprocessController {
+    /// [`Controller::end_waiting_jobs`](super::super::Controller): the runs are told before any message ends, so that
+    /// what an ending wakes already finds the stop on its run.
+    pub(super) fn stop_job_messages(&self, tell: &dyn Fn(&[String])) {
+        let held = self.inner.lock().unwrap().job_runs_in_hand();
+        tell(&held);
+        self.inner.lock().unwrap().end_waiting_jobs();
     }
 }

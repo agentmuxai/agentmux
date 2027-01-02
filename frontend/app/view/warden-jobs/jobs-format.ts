@@ -173,6 +173,7 @@ export function runBadge(run: JobRunRow): RunBadge {
             return plain("swarm.background.running", "accent");
         case "missed":
         case "lost": {
+            if (onPurpose(run)) return endedOnPurpose(run, why);
             const label = t(run.state === "missed" ? "jobsFormat.run.missed" : "jobsFormat.run.lost");
             return { label, tone: "error", detail: withWhy(label), hollow: false };
         }
@@ -203,9 +204,23 @@ function pendingBadge(run: JobRunRow, withWhy: (s: string) => string): RunBadge 
     return { label: t("drone.landing.run.waiting"), tone: "neutral", detail: withWhy(t("jobsFormat.run.waitingForAgent")), hollow: false };
 }
 
+/** Stopped or replaced, and srv says that is no failure. */
+function onPurpose(run: JobRunRow): boolean {
+    return !run.failed && (run.reason === "stopped" || run.reason === "overlap");
+}
+
+function endedOnPurpose(run: JobRunRow, why: string): RunBadge {
+    if (run.reason === "overlap") {
+        return { label: t("jobsFormat.run.replaced"), tone: "neutral", detail: t("jobsFormat.run.replacedByNext"), hollow: false };
+    }
+    const label = t("jobsFormat.run.stopped");
+    return { label, tone: "neutral", detail: `${label}: ${why}`, hollow: false };
+}
+
 /** A run that ran: its infrastructure status when that went wrong, else what it reported. */
 function finishedBadge(run: JobRunRow): RunBadge {
-    const status = run.infra && run.infra !== "ok" ? run.infra : "";
+    const cut = run.infra === "interrupted" && onPurpose(run);
+    const status = run.infra && run.infra !== "ok" && !cut ? run.infra : "";
     const infra = status && Object.hasOwn(INFRA_KEYS, status) ? t(INFRA_KEYS[status]) : status;
     const failed = t("drone.landing.run.failed");
     if (infra) return { label: failed, tone: "error", detail: t("jobsFormat.run.failedWith", { why: infra }), hollow: false };
@@ -217,6 +232,7 @@ function finishedBadge(run: JobRunRow): RunBadge {
         case "failed":
             return { label: failed, tone: "error", detail: t("jobsFormat.run.reportedFailed"), hollow: false };
         default:
+            if (cut) return endedOnPurpose(run, reasonText(run.reason));
             return {
                 label: t("accountsTab.unknown"),
                 tone: run.failed ? "error" : "neutral",

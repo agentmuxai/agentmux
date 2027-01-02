@@ -62,6 +62,13 @@ describe("runBadge", () => {
         });
     });
 
+    it("says a stopped or replaced run as that, not as a failure", () => {
+        const cut = { state: "finished", infra: "interrupted", outcome: "unknown", failed: false } as const;
+        expect(runBadge(mkRun({ ...cut, reason: "stopped" }))).toMatchObject({ label: "stopped", tone: "neutral" });
+        expect(runBadge(mkRun({ ...cut, reason: "overlap" }))).toMatchObject({ label: "replaced", tone: "neutral" });
+        expect(runBadge(mkRun({ state: "missed", reason: "stopped", failed: false }))).toMatchObject({ label: "stopped", tone: "neutral" });
+    });
+
     it("says what kept a run from running", () => {
         expect(runBadge(mkRun({ state: "missed", reason: "target_stopped", failed: true }))).toMatchObject({
             label: "missed",

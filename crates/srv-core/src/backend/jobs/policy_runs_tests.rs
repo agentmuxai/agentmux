@@ -480,7 +480,7 @@ async fn a_run_a_person_stopped_is_neither_retried_nor_counted() {
     let job = make(&rig, "j-person-stop", |j| j.policy.retries = 2);
     let first = rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
     let block = rig.store.job_run_get(&first).unwrap().unwrap().block_id;
-    rig.ledger.person_stopped(&block);
+    rig.ledger.person_stopped(&block, &[]);
     rig.ledger.turn_finished(&first, infra::INTERRUPTED, None, "");
     assert_eq!(states(&rig, "j-person-stop"), [(state::FINISHED.to_string(), reason::STOPPED.to_string())]);
     assert!(rig.store.job_run_last_decisive("j-person-stop").unwrap().is_none());
