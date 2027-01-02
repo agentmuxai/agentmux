@@ -16,13 +16,11 @@
 // detects this and defers `initHostNewWindow()` until the
 // `pool:promote` event arrives with a workspace ID.
 //
-// Sizing: N=2. One window is "next destination," the other is
-// "buffer while respawn completes." With N=1 a back-to-back
-// tear-off would cold-path. With N>2 the RAM cost outweighs the
-// rare-second-tearoff benefit.
+// Sizing: one spare, refilled after each use. Each is a whole copy of the app in
+// memory, so a second tear-off right after the first takes the cold path.
 //
 // Lifecycle:
-// - App startup → spawn N pool windows after primary first-paint.
+// - App startup → spawn the spare after primary first-paint.
 // - On tear-off → pop, reposition, show, emit promote, enqueue
 //   refill. Refills are serialised (single in-flight) so a burst
 //   of tear-offs can't spawn unbounded windows.
@@ -115,7 +113,7 @@ pub fn take_pool_window_view(label: &str) -> Option<cef::Window> {
 }
 
 /// Target pool size. See module-level comment for rationale.
-pub const POOL_TARGET_SIZE: usize = 2;
+pub const POOL_TARGET_SIZE: usize = 1;
 
 /// The window-pool demote cap, as a pure function of pressure level (issue
 /// #2218, B.5 Part 2) — factored out of `demote_promoted_pool_window` so the
@@ -129,7 +127,7 @@ fn effective_pool_demote_cap(pressure: crate::memory_pressure::PressureLevel) ->
     if pressure != crate::memory_pressure::PressureLevel::Normal {
         POOL_TARGET_SIZE
     } else {
-        POOL_TARGET_SIZE + 2
+        POOL_TARGET_SIZE + 1
     }
 }
 
@@ -213,8 +211,8 @@ mod demote_cap_tests {
     use crate::memory_pressure::PressureLevel;
 
     #[test]
-    fn normal_allows_the_full_overfill_margin() {
-        assert_eq!(effective_pool_demote_cap(PressureLevel::Normal), POOL_TARGET_SIZE + 2);
+    fn normal_keeps_at_most_one_recycled_window_besides_the_spare() {
+        assert_eq!(effective_pool_demote_cap(PressureLevel::Normal), POOL_TARGET_SIZE + 1);
     }
 
     #[test]
@@ -902,10 +900,8 @@ pub fn demote_srv_cleanup(state: &Arc<AppState>, label: &str) {
 ///
 /// Sequence (UI thread — called from `CloseWindowTask`; all fallible steps
 /// run BEFORE any state mutation so the destroy fallback is mutation-free):
-///   0. Capacity cap: demotes may overfill to `POOL_TARGET_SIZE + 2`
-///      (the pool self-refills to target, so gating at target would defeat
-///      demote entirely); beyond the cap, return false (destroy fallback —
-///      same leak as today, srv state still cleaned by `demote_srv_cleanup`).
+///   0. Capacity cap (`effective_pool_demote_cap`); beyond it, return false
+///      (destroy fallback; srv state is still cleaned by `demote_srv_cleanup`).
 ///   1. Strict HWND resolution (never EnumWindows). Failure → return false
 ///      with nothing mutated (reagent P1: a post-flip failure would strand
 ///      the label in `unpromoted` forever, since the stale-label scrubber
@@ -935,28 +931,9 @@ pub fn demote_promoted_pool_window(
     window: &cef::Window,
 ) -> bool {
 
-    // 0. Capacity: the pool self-refills to POOL_TARGET_SIZE after every
-    // promote, so in steady state the pool is ALWAYS at target when a close
-    // arrives — gating demote at the target would defeat it entirely
-    // (verified live: every demote hit "at capacity" on first test).
-    // Demotes are allowed to OVERFILL up to a bounded burst margin: each
-    // parked recycled window costs the same renderer that would otherwise
-    // LEAK on destroy, so up to the cap, keeping it is strictly better —
-    // reusable instead of unreachable. Beyond the cap (pathological burst
-    // closes), fall back to destroy: same cost as the pre-round-6 leak,
-    // with srv state still cleaned.
-    //
-    // The cap itself is pressure-aware (issue #2218, B.5 Part 2): under
-    // Warn/Critical, no overfill is allowed, so a burst of demotes routes
-    // into the destroy fallback below — which in practice usually resolves
-    // one level further down this function, into `park_and_blank_window`
-    // (a RELIABLE reclaim path; see its doc comment), not the flakier
-    // round-5 destroy in `CloseWindowTask` that only fires if park-and-blank
-    // itself fails. `POOL_DEMOTE_CAP` was previously a one-way ratchet —
-    // nothing ever shrank it back to POOL_TARGET_SIZE once overfilled — this
-    // is the cheapest lever to stop it compounding under pressure, without
-    // (yet) building an on-demand "evict an already-idle pool window" primitive
-    // for the window pool specifically (deferred — see the plan behind #2218).
+    // 0. The pool is refilled after every promote, so it is normally full when a
+    // window closes: one over the target lets that window be reused instead of
+    // parked for good. Under memory pressure there is no margin.
     let pool_demote_cap = effective_pool_demote_cap(crate::memory_pressure::current_level());
     let pool_population = {
         let st = state.host_state.lock();
