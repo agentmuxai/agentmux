@@ -196,7 +196,11 @@ async fn a_dream_with_stand_in_models_loses_no_fact_and_is_undone_to_the_byte() 
     let index_text = String::from_utf8(applied_index.clone()).unwrap();
     let added = index_text.strip_prefix(&index_after).expect("the proposer's index, then what srv adds");
     assert!(added.contains("](night-shift.md)") && added.lines().filter(|l| !l.trim().is_empty()).count() == 1, "{added}");
-    assert_eq!(outside(&snapshot(tmp.path()), &memory), outside(&before, &memory));
+    // Outside the memory folder there is one new file: the finished note, in the archive.
+    let mut expected = outside(&before, &memory);
+    let archived = memory.with_file_name("memory-archive").join(format!("{id}-move-ovens.md"));
+    expected.insert(archived, before[&memory.join("move-ovens.md")].clone());
+    assert_eq!(outside(&snapshot(tmp.path()), &memory), expected);
 
     let undo = |file: &str| dream_undo_op_impl(&state, &id, &id_of(file), false, trigger::PERSON, NOW + 2).unwrap();
     let same = |name: &str| assert_eq!(read(&memory, name), before.get(&memory.join(name)).cloned(), "{name}");
