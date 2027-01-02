@@ -18,6 +18,7 @@ use super::{core, persistent};
 use crate::backend::eventbus::EventBus;
 use crate::backend::mps::Broker;
 use crate::backend::obj::{self, Block, MetaMapType};
+use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 
 /// The agent `block` belongs to: the one it names, else the one launched in it (a pane launched from a template names the
@@ -262,9 +263,13 @@ fn address_is_here(block_id: &str, store: &Store) {
 
 /// Whether `refusal` is told by the pane's recovery notice alone, not as a line in the history.
 /// Open in another pane: every pane of the agent reads the history, and a line shows an idle pane at work.
-/// No account linked yet: a first start is not an error, and the sign-in banner says what to do.
-pub fn only_in_the_notice(refusal: &str) -> bool {
-    crate::agents::failure::open_in_other_pane_holder(refusal).is_some() || crate::identity::resolver::errors::is_never_linked(refusal)
+/// No account linked and no history: a first start, not an error. With history, the account was lost, and the line stays.
+pub fn only_in_the_notice(refusal: &str, filestore: &FileStore, store: &Store, block_id: &str) -> bool {
+    if crate::agents::failure::open_in_other_pane_holder(refusal).is_some() {
+        return true;
+    }
+    crate::identity::resolver::errors::is_no_account_linked(refusal)
+        && crate::backend::transcript::source::TranscriptSource::resolve(filestore, store, block_id).tail(1).is_none()
 }
 
 /// Say `refusal` in pane `block_id`: the notice with Go there and Move here, stored and live.

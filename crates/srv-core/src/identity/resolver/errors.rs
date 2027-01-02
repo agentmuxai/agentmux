@@ -195,8 +195,8 @@ pub(super) fn refusal_linked(identity_store: &crate::backend::storage::store::St
     }
 }
 
-/// Whether `refusal` is the `linked: false` one: no account was ever linked, as on a first start.
-pub fn is_never_linked(refusal: &str) -> bool {
+/// Whether `refusal` is the `linked: false` one: no link for the provider, never made or gone with a deleted account.
+pub fn is_no_account_linked(refusal: &str) -> bool {
     refusal.contains(" account is linked to this agent. ")
 }
 
