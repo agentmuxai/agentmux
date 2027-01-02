@@ -538,15 +538,8 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
 /// How long until an agent that a scheduled prompt waits for, and that is not there, is started again.
 const START_AGAIN_EVERY: Duration = Duration::from_secs(5 * 60);
 
-/// Whether an agent a scheduled prompt waits for is to be started now, looked at `last` ago. At the first look only one that
-/// AgentMux stopped by itself: any other is given that long to come back by its own (`restart_resume`, a window).
-fn start_again_due(last: Option<Duration>, sleeping: bool) -> bool {
-    last.map_or(sleeping, |ago| ago >= START_AGAIN_EVERY)
-}
-
-/// A replay pass found messages held for the agent `uid`, which is not there. If a scheduled prompt is one of them, its start
-/// failed, was refused for a limit, or ended with the AgentMux that made it, and its job sends nothing more while it waits: start
-/// the agent again. Not one a person stopped since.
+/// A replay pass found messages held for the agent `uid`, which is not there. A scheduled prompt among them sends its job
+/// nothing more while it waits, so start the agent again. Only one AgentMux itself stopped: a person's Stop leaves no mark.
 pub(super) async fn start_for_waiting_prompt(state: &AppState, uid: &str) {
     static LOOKED: std::sync::LazyLock<Mutex<HashMap<String, Instant>>> = std::sync::LazyLock::new(Default::default);
     let (st, id) = (state.clone(), uid.to_string());
@@ -560,7 +553,7 @@ pub(super) async fn start_for_waiting_prompt(state: &AppState, uid: &str) {
         let prompt = rows.into_iter().find(super::job_actions::is_a_jobs)?;
         LOOKED.lock().unwrap().insert(id.clone(), Instant::now());
         let (_, slug) = super::reactive::defined_here(&st.mstore, &id)?;
-        let may = start_again_due(last, is_sleeping(&st, &id)) && may_be_started(&st, &id) && !wanted_stopped(&st, &id) && !runs_elsewhere(&id, &slug);
+        let may = is_sleeping(&st, &id) && !runs_elsewhere(&id, &slug);
         (may && super::job_actions::held_send(&st, &prompt) == HeldSend::Go).then(|| request_from_held(&prompt))
     });
     if let Some(req) = waiting.await.ok().flatten() {

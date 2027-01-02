@@ -221,3 +221,26 @@ async fn a_message_kept_before_a_restart_starts_its_agent_after_it_and_arrives_o
     let run = run_of(&agent, &run.id);
     assert!(run.state != run_state::PENDING && run.state != run_state::MISSED, "{run:?}");
 }
+
+/// A process ended with no mark that AgentMux stopped it, as the pane's Stop leaves none: the waiting message starts nothing.
+#[tokio::test]
+async fn a_waiting_message_starts_no_agent_agentmux_did_not_stop() {
+    let mut agent = parked_agent().await;
+    set_stopped_by_agentmux(&agent.state, &agent.block, "idle with no view");
+    fire(&agent, &agent.uid, "skip").await;
+    for _ in 0..100 {
+        if desired(&agent).as_deref() == Some("running") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    crate::backend::blockcontroller::delete_controller(&agent.block);
+    fresh_handler(&mut agent);
+
+    for _ in 0..3 {
+        crate::server::jekt_held::replay_pass(&agent.state).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(crate::backend::blockcontroller::get_controller(&agent.block).is_none(), "started again");
+    assert_eq!((heard(&agent), kept(&agent)), (0, 1));
+}
