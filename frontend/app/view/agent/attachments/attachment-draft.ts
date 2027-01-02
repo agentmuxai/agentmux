@@ -471,7 +471,8 @@ export class AttachmentDraft {
     private async lookUp(refs: AttachmentRef[]) {
         for (;;) {
             try {
-                return await RpcApi.AttachmentsInfoCommand(TabRpcClient, { ids: refs.map((r) => r.id) });
+                // Long enough for srv to wait for the files of an older version, just after an update.
+                return await RpcApi.AttachmentsInfoCommand(TabRpcClient, { ids: refs.map((r) => r.id) }, { timeout: 120_000 });
             } catch (e) {
                 if (!isConnectionLost(e)) return null;
             }

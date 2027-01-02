@@ -100,9 +100,56 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         move |req: CommandAttachmentsInfoData, _ctx| {
             let svc = info_svc.clone();
             async move {
-                let items = svc.info(&req.ids).await;
+                let items = once_carried(
+                    || svc.info(&req.ids),
+                    |items| req.ids.iter().all(|id| items.iter().any(|item| &item.id == id)),
+                    crate::backend::old_versions_service::attachments_pending,
+                )
+                .await;
                 Ok(AttachmentsInfoResult { items })
             }
         },
     );
+}
+
+/// How long a look-up waits for the older versions' attachments; the window allows it longer (`attachment-draft.ts`).
+const CARRY_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// What `look` finds, looked at again while some of it is missing and may still be only in an older version's store, which
+/// is carried over shortly after start. Without this a file in the message box right after an update reads as gone.
+async fn once_carried<T, F: std::future::Future<Output = T>>(
+    look: impl Fn() -> F,
+    complete: impl Fn(&T) -> bool,
+    pending: impl Fn() -> bool,
+) -> T {
+    let deadline = tokio::time::Instant::now() + CARRY_WAIT;
+    let mut found = look().await;
+    while !complete(&found) && tokio::time::Instant::now() < deadline {
+        // Asked before the look: what arrived between the two is still seen.
+        let more = pending();
+        if more {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+        found = look().await;
+        if !more {
+            break;
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod once_carried_tests {
+    use super::once_carried;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test(start_paused = true)]
+    async fn a_file_still_being_carried_over_is_waited_for_and_a_missing_one_is_not_for_ever() {
+        let looks = AtomicUsize::new(0);
+        let look = || std::future::ready(looks.fetch_add(1, Ordering::SeqCst));
+        assert_eq!(once_carried(look, |n| *n >= 3, || true).await, 3, "there once carried");
+        looks.store(0, Ordering::SeqCst);
+        assert_eq!(once_carried(look, |_| false, || false).await, 1, "nothing to carry: one more look, no wait");
+        assert!(once_carried(look, |_| false, || true).await > 1, "ends at the deadline");
+    }
 }
