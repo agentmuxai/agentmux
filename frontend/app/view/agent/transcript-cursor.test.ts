@@ -18,7 +18,8 @@ const B = "b:blk";
 
 /** A stream on "disk" the cursor can read gaps from, plus what it did. */
 function harness(opts: { lines?: string[]; gen?: string; stream?: string } = {}) {
-    const disk = { lines: opts.lines ?? [], gen: opts.gen ?? "g1", stream: opts.stream ?? G };
+    /** `was`: the place of a line of an older generation in the file as it is now, as srv keeps it for a rewrite. */
+    const disk = { lines: opts.lines ?? [], gen: opts.gen ?? "g1", stream: opts.stream ?? G, was: {} as Record<string, (line: number) => number> };
     const delivered: string[] = [];
     /** Each delivered line's transcript position, null when not given. */
     const positions: Array<number | null> = [];
@@ -40,7 +41,7 @@ function harness(opts: { lines?: string[]; gen?: string; stream?: string } = {})
         readRange: async (offset, limit, expectGen): Promise<CursorReadResult> => {
             reads.push([offset, limit, expectGen]);
             if (gate) await gate;
-            if (expectGen !== disk.gen) return { lines: [], stream: disk.stream, gen: disk.gen, genMismatch: true };
+            if (expectGen !== disk.gen) return { lines: [], stream: disk.stream, gen: disk.gen, genMismatch: true, offset: disk.was[expectGen]?.(offset + limit) };
             return { lines: disk.lines.slice(offset, offset + limit), stream: disk.stream, gen: disk.gen };
         },
         log: (m) => logs.push(m),
@@ -182,21 +183,20 @@ describe("TranscriptCursor", () => {
         h.cursor.settle({ stream: G, gen: "g1", next: 2 });
         h.cursor.push(append(["n4"], [[G, 4]], "g2"));
         await flush();
-        expect(h.reads).toEqual([]);
         expect(h.delivered).toEqual(["n4"]);
         expect(h.cursor.stats.genChanges).toBe(1);
         expect(h.cursor.position()).toEqual({ stream: G, gen: "g2", next: 5 });
     });
 
-    it("joins a recreated file (a new generation starting below its line) at the event", () => {
+    it("joins a recreated file (a new generation starting below its line) at the event", async () => {
         // agent:session:archive deleted the shared zone; the next session's
         // first record is line 0 of a new file.
         const h = harness({ lines: ["first"], gen: "g2" });
         h.cursor.settle({ stream: G, gen: "g1", next: 40 });
         h.cursor.push(append(["first"], [[G, 0]], "g2"));
         h.cursor.push(append(["second"], [[G, 1]], "g2"));
+        await flush();
         expect(h.delivered).toEqual(["first", "second"]);
-        expect(h.reads).toEqual([]);
         expect(h.cursor.position()).toEqual({ stream: G, gen: "g2", next: 2 });
     });
 
@@ -323,7 +323,7 @@ describe("TranscriptCursor", () => {
             h.cursor.settle({ stream: G, gen: "g1", next: 2 });
             h.cursor.observeCount(count, G, "g2");
             await flush();
-            expect(h.reads).toEqual([]);
+            expect(h.delivered).toEqual([]);
             expect(h.cursor.position()).toEqual({ stream: G, gen: "g1", next: 2 });
         }
     });
@@ -460,7 +460,116 @@ describe("createTranscriptSettleLatch", () => {
     });
 });
 
+// srv's history pass drops a finished reply's fragments, so the same transcript goes on under a new generation with fewer lines.
+describe("a transcript that srv rewrote", () => {
+    /** Lines 1..2 (fragments) of `g1` are gone in `g2`. `next`: the pane showed the lines before it. */
+    const rewritten = (next: number, lines = ["typed there", "answer", "typed here", "ok"]) => {
+        const h = harness({ lines: ["hello", ...lines], gen: "g2" });
+        h.disk.was.g1 = (line) => (line >= 3 ? line - 2 : Math.min(line, 1));
+        h.cursor.settle({ stream: G, gen: "g1", next });
+        return h;
+    };
+
+    it("is followed by a line count: what another pane wrote since is shown, once", async () => {
+        const h = rewritten(3);
+        h.cursor.observeCount(3, G, "g2");
+        await flush();
+        h.cursor.observeCount(5, G, "g2");
+        await flush();
+        expect(h.delivered).toEqual(["typed there", "answer", "typed here", "ok"]);
+        expect(h.positions).toEqual([1, 2, 3, 4]);
+        expect(h.cursor.stats.linesSkipped).toBe(0);
+    });
+
+    it("is followed by the pane's first line of its own after Move here, behind all that ran in the other pane", async () => {
+        const h = rewritten(3);
+        h.cursor.push(append(["ok"], [[G, 4]], "g2"));
+        h.cursor.push({ fileop: "append", data64: btoa("fragment\n") });
+        await flush();
+        expect(h.delivered).toEqual(["typed there", "answer", "typed here", "ok", "fragment"]);
+        expect(h.cursor.position()).toEqual({ stream: G, gen: "g2", next: 5 });
+    });
+
+    it("is followed when the rewrite comes while a gap is read", async () => {
+        const h = harness({ lines: ["hello", "f1", "f2", "typed there", "answer"] });
+        h.cursor.settle({ stream: G, gen: "g1", next: 3 });
+        const release = h.holdReads();
+        h.cursor.push(append(["answer"], [[G, 4]]));
+        Object.assign(h.disk, { gen: "g2", lines: ["hello", "typed there", "answer"], was: { g1: (line: number) => (line >= 3 ? line - 2 : 1) } });
+        release();
+        await flush();
+        expect(h.delivered).toEqual(["typed there", "answer"]);
+        expect(h.cursor.position()).toEqual({ stream: G, gen: "g2", next: 3 });
+    });
+
+    it("does not go back for an event of the generation before, and shows its line once", async () => {
+        const h = rewritten(3);
+        h.cursor.observeCount(5, G, "g2");
+        h.cursor.push(append(["typed there"], [[G, 3]], "g1"));
+        await flush();
+        expect(h.delivered).toEqual(["typed there", "answer", "typed here", "ok"]);
+        expect(h.cursor.position()).toEqual({ stream: G, gen: "g2", next: 5 });
+    });
+
+    it("stays where it is for an event or a count of a generation srv no longer knows", async () => {
+        const h = harness({ lines: ["a", "b"], gen: "g2" });
+        h.cursor.settle({ stream: G, gen: "g2", next: 2 });
+        h.cursor.push(append(["a"], [[G, 0]], "g0"));
+        h.cursor.observeCount(9, G, "g0");
+        await flush();
+        expect(h.delivered).toEqual([]);
+        expect(h.cursor.position()).toEqual({ stream: G, gen: "g2", next: 2 });
+    });
+
+    it("is followed after a reconnect, and a waiting event still brings its own line", async () => {
+        const h = rewritten(3);
+        h.cursor.catchUp(async () => ({ count: 5, stream: G, gen: "g2" }));
+        h.cursor.push({ fileop: "append", data64: btoa("fragment\n") });
+        h.cursor.push(append(["ok"], [[G, 4]], "g2"));
+        await flush();
+        expect(h.delivered).toEqual(["typed there", "answer", "typed here", "fragment", "ok"]);
+    });
+
+    it("does not repeat a reply whose pieces were joined while the pane had only some of them", async () => {
+        const joined = '{"params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"one two"}}}}';
+        // Lines 1..2 of g1 were the pieces; the pane had the first. Line 1 of g2 is both.
+        const h = harness({ lines: ["hello", joined, "next"], gen: "g2" });
+        h.disk.was.g1 = (line) => (line >= 3 ? line - 1 : Math.min(line, 1));
+        h.cursor.settle({ stream: G, gen: "g1", next: 2 });
+        h.cursor.observeCount(3, G, "g2");
+        await flush();
+        expect(h.delivered).toEqual(["next"]);
+        expect(h.cursor.stats.linesSkipped).toBe(1);
+    });
+
+    it("is asked for again after a read that failed", async () => {
+        const h = rewritten(3);
+        const deps = (h.cursor as any).deps, read = deps.readRange;
+        deps.readRange = async () => { throw new Error("timeout"); };
+        h.cursor.observeCount(5, G, "g2");
+        await flush();
+        expect(h.delivered).toEqual([]);
+        deps.readRange = read;
+        h.cursor.observeCount(5, G, "g2");
+        await flush();
+        expect(h.delivered).toHaveLength(4);
+    });
+});
+
 describe("catching up after a reconnect", () => {
+    it("says when it is done, also when the pane goes away first", async () => {
+        const h = harness({ lines: ["a", "b"] });
+        h.cursor.settle({ stream: G, gen: "g1", next: 1 });
+        await h.cursor.catchUp(async () => ({ count: 2, stream: G, gen: "g1" }));
+        expect(h.delivered).toEqual(["b"]);
+        await h.cursor.catchUp(async () => { throw new Error("gone"); });
+        const unsettled = harness();
+        const waiting = unsettled.cursor.catchUp(async () => ({ count: 0 }));
+        unsettled.cursor.dispose();
+        await waiting;
+    });
+
+
     it("fills the gap before anything that arrives later", async () => {
         const h = harness({ lines: ["a", "b", "c"] });
         h.cursor.settle({ stream: G, gen: "g1", next: 1 });

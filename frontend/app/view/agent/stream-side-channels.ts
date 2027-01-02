@@ -42,10 +42,25 @@ export function createToolOutputNoter(model: AgentPaneModel): (toolId: string, c
     };
 }
 
+/** How each pane reads its transcript up to the end, for what must not run ahead of it. */
+const readers = new Map<string, () => Promise<void>>();
+
+/** Longest a caller waits for that: a slow read holds up nothing for good. */
+const READ_TO_END_MS = 5_000;
+
+/** Resolves once pane `blockId` shows all that is written of its agent's conversation, or after a few seconds. */
+export async function readTranscriptToEnd(blockId: string): Promise<void> {
+    const read = readers.get(blockId);
+    if (!read) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([read(), new Promise<void>((resolve) => (timer = setTimeout(resolve, READ_TO_END_MS)))]);
+    clearTimeout(timer);
+}
+
 /**
- * After the socket reconnects, reads what was written while it was down before anything newer is placed.
- * `handOn` gives the cursor what the pane's inbox still keeps, so it sees every event the count may cover.
- * Returns the function that stops it.
+ * After the socket reconnects, reads what was written while it was down before anything newer is placed; also for
+ * [`readTranscriptToEnd`]. `handOn` gives the cursor what the pane's inbox still keeps, so it sees every event the count
+ * may cover. Returns the function that stops it.
  */
 export function catchUpOnReconnect(
     blockId: string,
@@ -53,13 +68,18 @@ export function catchUpOnReconnect(
     cursor: Pick<TranscriptCursor, "catchUp">,
     handOn: () => void,
 ): () => void {
-    return onReconnectRefresh(() =>
+    const read = () =>
         cursor.catchUp(async () => {
             const count = await RpcApi.BlockfileLineCountCommand(TabRpcClient, { block_id: blockId, filename }, { timeout: 5_000 });
             handOn();
             return count;
-        })
-    );
+        });
+    readers.set(blockId, read);
+    const stop = onReconnectRefresh(() => void read());
+    return () => {
+        stop();
+        if (readers.get(blockId) === read) readers.delete(blockId);
+    };
 }
 
 /**
