@@ -265,7 +265,7 @@ export function createTab() {
     // Read now: settings that change while the tab is made must not fill it, or empty it.
     if (emptyTabStartOn()) {
         creation.typing = catchTyping(
-            () => creation.cancelled || activeTabId() === creation.tabId || !creation.from.has(activeTabId())
+            () => creation.cancelled || (activeTabId() !== creation.tabId && !creation.from.has(activeTabId()))
         );
     }
     // The gesture that creates a tab is a tab switch to the person: answer it in THIS task with the same cover,

@@ -13,23 +13,30 @@ vi.mock("@/app/modals/palette-agents", () => ({ goToAgent: async () => {} }));
 vi.mock("@/app/notification/attention-list", () => ({ attentionItems: () => [] }));
 vi.mock("@/app/notification/waiting-for-you", () => ({ waitingText: () => undefined }));
 vi.mock("@/app/store/agent-runtime-live", () => ({
-    sharedAgentRuntime: () => ({ rows: () => [row("busy", "working"), row("rested", "idle")] }),
+    sharedAgentRuntime: () => ({ rows: () => [row("busy", "working"), row("rested", "idle"), row("locked", "signed_out")] }),
 }));
 vi.mock("@/app/store/global", () => ({ atoms: { activeTabId: () => "tab" }, MOS: {} }));
 vi.mock("@/app/store/rpc-api", () => ({
-    RpcApi: { HistoryAgentsCommand: async () => ({ agents: [{ definition_id: "rested", last_active_ms: 1, deleted: false }] }) },
+    RpcApi: {
+        HistoryAgentsCommand: async () => ({
+            agents: [
+                { definition_id: "rested", last_active_ms: 2, deleted: false },
+                { definition_id: "locked", last_active_ms: 1, deleted: false },
+            ],
+        }),
+    },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("./empty-tab", () => ({ knownAgents: () => [{ id: "busy", name: "busy" }, { id: "rested", name: "rested" }] }));
+vi.mock("./empty-tab", () => ({ knownAgents: () => ["busy", "rested", "locked"].map((id) => ({ id, name: id })) }));
 
 import { PickUp } from "./PickUp";
 
 afterEach(cleanup);
 
 describe("a row with nothing known about the agent", () => {
-    it("still says something: working, or ready", async () => {
+    it("still says something, and says ready only when the agent is", async () => {
         const { container } = render(() => <PickUp tabId="tab" />);
         const notes = () => [...container.querySelectorAll(".start-row-note")].map((el) => el.textContent);
-        await vi.waitFor(() => expect(notes()).toEqual(["Working", "Ready"]));
+        await vi.waitFor(() => expect(notes()).toEqual(["Working", "Ready", "Signed out"]));
     });
 });

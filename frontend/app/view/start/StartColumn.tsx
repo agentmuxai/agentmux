@@ -22,7 +22,8 @@ export function StartColumn(props: {
     testId?: string;
 }): JSX.Element {
     return (
-        <div class="start-host">
+        // What is pressed here is sent as the person, so no agent's UI query, click or keys may reach it.
+        <div class="start-host" data-operator-only="Only the person can use the start screen.">
             <div class="start-column" data-testid={props.testId}>
                 <img class="start-logo" src={logoUrl} alt="" />
                 {props.lead}

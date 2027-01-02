@@ -19,6 +19,13 @@ export interface PickUpRow {
     /** Waiting: what it wants, when that says more than "waiting". */
     what?: string;
     block_id?: string;
+    /** Why it can't answer now, when that is known. */
+    cant?: "signed_out" | "limited";
+}
+
+function cantAnswer(row: AgentRuntime | undefined): PickUpRow["cant"] {
+    if (row?.detail === "needs_login" || row?.state === "signed_out") return "signed_out";
+    return row?.detail === "usage_limit" || row?.state === "limited" ? "limited" : undefined;
 }
 
 /** One entry of the attention list; those of a pane that is no agent's are left out. */
@@ -62,7 +69,8 @@ export function pickUp(
         const at = lastActive.get(a.id) ?? 0;
         const working = row?.state === "working";
         if (!working && !at) continue;
-        recent.push({ agent_id: a.id, name: a.name, state: working ? "working" : "idle", at, block_id: row?.block_id });
+        const state = working ? "working" : "idle";
+        recent.push({ agent_id: a.id, name: a.name, state, at, block_id: row?.block_id, cant: cantAnswer(row) });
     }
     recent.sort((a, b) => Number(b.state === "working") - Number(a.state === "working") || b.at - a.at);
 

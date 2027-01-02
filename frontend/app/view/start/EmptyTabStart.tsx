@@ -16,6 +16,7 @@ import { pushNotification } from "@/app/store/flash-notifications";
 import { atoms, getApi, MOS } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { focusWhenRendered } from "@/util/focusutil";
 import { hostLacks } from "@/util/host-caps";
 
 import {
@@ -33,7 +34,7 @@ import { EMPTY_TAB_SETTING } from "@/app/store/empty-tab-setting";
 import { CHOICES } from "./first-start";
 import { PickUp } from "./PickUp";
 import { StartColumn } from "./StartColumn";
-import { draftOf, setDraft } from "@/app/store/tab-draft";
+import { draftOf, endTyping, setDraft } from "@/app/store/tab-draft";
 
 /** With nothing done yet the foreman has nothing to report, so the offers differ. */
 const FIRST_ASKS = ["firstStart.start.project", "firstStart.start.new", "firstStart.start.around"] as const;
@@ -43,6 +44,48 @@ function limitLine(provider: string, resetsAt: number | undefined): string {
     if (!resetsAt) return t("emptyTab.limit", { provider });
     const time = new Date(resetsAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
     return t("emptyTab.limitUntil", { provider, time });
+}
+
+function sayNotSent(words: string): void {
+    pushNotification({
+        icon: "fa-triangle-exclamation",
+        title: t("emptyTab.notSentGone"),
+        message: words,
+        timestamp: new Date().toISOString(),
+        type: "error",
+        expiration: Date.now() + 30_000,
+    });
+}
+
+/** Why the foreman can't answer now, and the ways out. */
+function AiState(props: {
+    who: Foreman;
+    provider: string;
+    signedOut: boolean;
+    limited: boolean;
+    resetsAt?: number;
+}): JSX.Element {
+    return (
+        <>
+            <Show when={props.signedOut}>
+                <p class="start-muted">{t("emptyTab.signedOut", { provider: props.provider })}</p>
+                <div class="start-links">
+                    <Button variant="link" onClick={() => signInForeman(props.who)}>
+                        {t("emptyTab.signIn")}
+                    </Button>
+                    <Button variant="link" onClick={() => goToForeman(props.who)}>
+                        {t("emptyTab.useAnother")}
+                    </Button>
+                </div>
+            </Show>
+            <Show when={props.limited}>
+                <p class="start-muted">{limitLine(props.provider, props.resetsAt)}</p>
+                <Button variant="link" onClick={() => goToForeman(props.who)}>
+                    {t("emptyTab.useAnother")}
+                </Button>
+            </Show>
+        </>
+    );
 }
 
 function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
@@ -55,13 +98,15 @@ function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
     const signedOut = () => row()?.detail === "needs_login";
     const typed = (value: string) => setDraft(props.tabId, value);
     let box: HTMLInputElement | undefined;
+    let gone = false;
     // Each time the tab comes on screen, and when the box appears on it.
     createEffect(() => {
         if (atoms.activeTabId() !== props.tabId) return;
-        queueMicrotask(() => atoms.activeTabId() === props.tabId && box?.focus());
+        focusWhenRendered(() => (atoms.activeTabId() === props.tabId ? box : undefined));
     });
     // A pane that takes this tab hides the box: say the words are kept.
     onCleanup(() => {
+        gone = true;
         const tab = MOS.getObjectValue<Tab>(MOS.makeORef("tab", props.tabId));
         const left = draftOf(props.tabId);
         if (!left || busy() || !tab?.blockids?.length) return;
@@ -81,11 +126,15 @@ function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
         setFailed(false);
         const ok = await askForeman(props.who, text, signedOut()).finally(() => setBusy(false));
         setFailed(!ok);
+        // The foreman opening here takes the box away, and the line under it with it.
+        if (!ok && gone) sayNotSent(text);
         return ok;
     };
     const submit = async (e: Event) => {
         e.preventDefault();
-        if (await hand(words().trim())) typed("");
+        const sent = words();
+        // Words typed while it was on its way stay.
+        if ((await hand(sent.trim())) && words() === sent) typed("");
     };
     const ask = async (key: (typeof FIRST_ASKS)[number] | (typeof LATER_ASKS)[number]) => {
         // With no folder window (AgentMux Web) the words go without a path and the foreman asks.
@@ -103,28 +152,19 @@ function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
                     aria-label={t("emptyTab.placeholder")}
                     data-testid="empty-tab-box"
                     ref={(el: HTMLInputElement) => (box = el)}
+                    onFocus={endTyping}
                 />
                 <Button type="submit" tone="accent" icon="arrow-right" disabled={busy() || limited()}>
                     {t("emptyTab.ask")}
                 </Button>
             </form>
-            <Show when={signedOut()}>
-                <p class="start-muted">{t("emptyTab.signedOut", { provider: provider() })}</p>
-                <div class="start-links">
-                    <Button variant="link" onClick={() => signInForeman(props.who)}>
-                        {t("emptyTab.signIn")}
-                    </Button>
-                    <Button variant="link" onClick={() => goToForeman(props.who)}>
-                        {t("emptyTab.useAnother")}
-                    </Button>
-                </div>
-            </Show>
-            <Show when={limited()}>
-                <p class="start-muted">{limitLine(provider(), row()?.resets_at)}</p>
-                <Button variant="link" onClick={() => goToForeman(props.who)}>
-                    {t("emptyTab.useAnother")}
-                </Button>
-            </Show>
+            <AiState
+                who={props.who}
+                provider={provider()}
+                signedOut={signedOut()}
+                limited={limited()}
+                resetsAt={row()?.resets_at}
+            />
             <Show when={failed()}>
                 <p class="start-failure" role="alert">
                     {t("emptyTab.notSent")}

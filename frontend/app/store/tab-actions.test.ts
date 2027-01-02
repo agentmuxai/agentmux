@@ -77,7 +77,7 @@ vi.mock("@/app/workspace/window-tab-visibility", () => ({ keepInactiveTabsLaidOu
 let startScreen = false;
 vi.mock("@/app/store/empty-tab-setting", () => ({ emptyTabStartOn: () => startScreen }));
 
-import { draftOf } from "@/app/store/tab-draft";
+import { draftOf, endTyping } from "@/app/store/tab-draft";
 
 import { createTab } from "./tab-actions";
 import { forgetTabShown, tabWasShown } from "./tab-reveal";
@@ -178,7 +178,12 @@ describe("createTab with the start screen", () => {
         expect(press("t", { ctrlKey: true, shiftKey: true })).toBe(false);
         await vi.waitFor(() => expect(setActiveTabRpc).toHaveBeenCalledWith(mockWorkspace.oid, "tab-new"));
         expect(applyTabPreset).not.toHaveBeenCalled();
-        expect(draftOf("tab-new")).toBe("hi");
+        // On screen, but its box may still be on the way: held until the box has the keyboard.
+        mockActiveTabId = "tab-new";
+        expect(press("!")).toBe(true);
+        expect(draftOf("tab-new")).toBe("hi!");
+        endTyping();
+        expect(press("x")).toBe(false);
     });
 
     it("lets the keys through once the person is on another tab", () => {

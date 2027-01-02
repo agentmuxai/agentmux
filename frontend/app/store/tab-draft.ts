@@ -19,10 +19,13 @@ const GIVE_UP_MS = 3000;
 
 let endCurrent: (() => void) | undefined;
 
+/** The box has the keyboard: keys go to it by themselves from here. */
+export const endTyping = (): void => endCurrent?.();
+
 const typed = (words: string, key: string): string => (key === "Backspace" ? words.slice(0, -1) : words + key);
 
 /**
- * Takes plain keys from the pane still on screen, until `over` or a press of the pointer, and types them into the
+ * Takes plain keys from the pane still on screen, until `over`, `endTyping` or a press of the pointer, and types them into the
  * draft of the tab `into` names (held until it is named). Shortcuts pass, so a second new tab still works.
  */
 export function catchTyping(over: () => boolean): { into: (tabId: string) => void; end: () => void } {

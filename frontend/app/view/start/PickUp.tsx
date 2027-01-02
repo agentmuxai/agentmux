@@ -49,8 +49,12 @@ function note(row: PickUpRow): string {
         return what ? t("emptyTab.waitingWhat", { what }) : t("emptyTab.waiting");
     }
     const what = about(row);
-    // Never an empty row.
-    if (row.state !== "working") return what || t("emptyTab.ready");
+    // Never an empty row, and "Ready" only when it is.
+    if (row.state !== "working") {
+        if (what) return what;
+        if (row.cant === "signed_out") return t("unavailable.chip.signedOut");
+        return row.cant === "limited" ? t("unavailable.chip.outOfQuota") : t("emptyTab.ready");
+    }
     return what ? t("emptyTab.workingWhat", { what }) : t("emptyTab.working");
 }
 

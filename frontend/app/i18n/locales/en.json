@@ -10785,6 +10785,7 @@
     "emptyTab.useAnother": "Use another AI",
     "emptyTab.limit": "Your {{provider}} limit is used up.",
     "emptyTab.limitUntil": "Your {{provider}} limit is used up until {{time}}.",
+    "emptyTab.notSentGone": "That didn't reach the foreman",
     "emptyTab.notSent": "That didn't reach the foreman. Your words are still here.",
     "emptyTab.newAgent": "New agent",
     "emptyTab.openFolder": "Open a folder",

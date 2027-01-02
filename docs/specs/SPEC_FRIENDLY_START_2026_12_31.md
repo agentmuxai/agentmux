@@ -61,6 +61,8 @@ Words that were not delivered stay in the box while the tab is open. Closing the
 - **Only an empty tab.** A tab whose panes reopen from last time never shows it, not even for a frame. To be checked in the build.
 - **Keyboard alone:** Tab goes box, buttons, rows, links, in reading order; Enter acts. App shortcuts keep working while the box has the focus.
 - **Narrow:** the same column at the pane's width; a row's text goes under the name, on one line, cut with an ellipsis.
+- **Only the person** can use the start screens: what is pressed there is sent as theirs, so agents' UI query,
+  click and keys are refused on them.
 - **Every system:** no key names or system-specific words. No promotions, "Updated" badges or sign-in box.
 
 ## 4. First start in the same style
@@ -94,7 +96,7 @@ In a test copy: a new install from screen 1 to the greeting, then a new tab. Box
 - **"Use another AI"** takes the person to the foreman's pane, where the ways to change it are.
 - **Open a folder** asks for a folder and opens the Files pane there.
 - **Pick up again** lists agents only. Folder rows wait for two things that do not exist: a folder field in New agent,
-  and a record of folders used. Spawned workers and agents moved to another computer get no row.
+  and a record of folders used. Agents moved to another computer get no row, and a spawned worker gets one only while it waits for the person.
 - **The switch** is `window:emptytabstart` (Settings > Appearance). It is read when the new tab is asked for; settings
   not yet loaded count as on.
 - **Keys pressed while the new tab is made** are typed into its box, not into the pane still on screen. Enter pressed
