@@ -115,6 +115,19 @@ describe("messages held in a pane its agent left", () => {
         stop();
     });
 
+    it("stay when they had no room there, and the send of the one that was going out just then is over", () => {
+        const storage = blockMetaStorage("b20", () => "agent-a");
+        const going = { ...msg("too long"), unconfirmed: true, attempt: "1_0", sentAs: "send-1" };
+        storage.saveHeld([going, msg("later")]);
+        const over = vi.fn();
+        const stop = dropReturnedHeld("b20", storage, over);
+        const event = { from_block: "b20", to_block: "b21", agent_id: "agent-a", in_draft: true, messages: [], still_held: [going.id] };
+        hub.handlers.get("agent-words-returned block:b20")?.(event);
+        expect(storage.held()).toEqual([going, msg("later")]);
+        expect(over.mock.calls).toEqual([["send-1"]]);
+        stop();
+    });
+
     it("stay when only a queued one with the same words went", () => {
         const storage = blockMetaStorage("b20", () => "agent-a");
         storage.saveHeld([msg("same"), msg("other")]);
