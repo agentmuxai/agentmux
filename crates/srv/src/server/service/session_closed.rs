@@ -296,7 +296,7 @@ pub(crate) fn forget(store: &Store, ws_id: &str) -> Option<Value> {
 /// The window contents any saved user workspace other than the open one still names, in its record, last
 /// clean load or copy from the previous version. A switch leaves the old workspace's contents in the store
 /// with no window row, for switching back: they are that workspace's, not lost.
-fn named_by_other_user_workspaces(store: &Store) -> HashSet<String> {
+pub(super) fn named_by_other_user_workspaces(store: &Store) -> HashSet<String> {
     let open = super::user_workspace::current_id(store);
     let Ok(rows) = store.user_workspace_list() else {
         return HashSet::new();
@@ -309,6 +309,11 @@ fn named_by_other_user_workspaces(store: &Store) -> HashSet<String> {
         .flat_map(|record| super::session_windows::windows_of(&record))
         .filter_map(|w| workspace_of(&w).map(str::to_string))
         .collect()
+}
+
+/// `Some` when `ws_id` is listed as a closed window: how many agents it parked.
+pub(super) fn listed_parked(store: &Store, ws_id: &str) -> Option<usize> {
+    entries(store).iter().find(|e| workspace_of(e) == Some(ws_id)).map(|e| parked_of(e).len())
 }
 
 /// List as closed windows the workspaces that hold something of the user's but that no window shows and
@@ -331,12 +336,22 @@ pub(crate) fn list_orphaned(store: &Store, keep: &str) -> usize {
             continue;
         }
         remember(store, &ws.oid, json!({}), now_ms());
+        set_orphaned(store, &ws.oid);
         listed += 1;
     }
     if listed > 0 {
         tracing::warn!(listed, "session_closed: listed workspaces with tabs and no window as closed windows, so they can be reopened");
     }
     listed
+}
+
+/// No close parked what is in this one, so the list counts the agents that still run there.
+fn set_orphaned(store: &Store, ws_id: &str) {
+    update(store, |list| {
+        if let Some(entry) = list.iter_mut().find(|e| workspace_of(e) == Some(ws_id)) {
+            entry["orphaned"] = json!(true);
+        }
+    });
 }
 
 /// Whether a quit is closing the windows: its record is the session record,
@@ -567,9 +582,9 @@ fn parked_summary(store: &Store, parked: &[(String, String)]) -> (u32, Vec<Strin
 }
 
 /// `window.ListClosedWindows`: the open workspace's closed windows, newest
-/// first, each `{workspaceid, closed_at_ms, name, tabs, panes, agents, running}`
-/// for the status bar panel (`running`: its agents that keep running, parked). One whose contents are gone or shown again is left
-/// out.
+/// first, each `{workspaceid, closed_at_ms, name, tabs, panes, agents, running, first}`
+/// for the status bar panel (`running`: its agents that run without it; `first`: its first pane, which names a window
+/// that has no name). One whose contents are gone or shown again is left out.
 pub(crate) fn handle_list_closed_windows(state: &AppState, _call: &WebCallType) -> WebReturnType {
     let store = &state.mstore;
     let open = open_workspaces(store);
@@ -611,11 +626,21 @@ pub(crate) fn handle_list_closed_windows(state: &AppState, _call: &WebCallType) 
                 "tabs": tabs + parked_tabs,
                 "panes": panes + parked.len() as u32,
                 "agents": agents,
-                "running": parked.len(),
+                "running": parked.len() + if e["orphaned"] == true { agents_in(store, ws_id).len() } else { 0 },
+                "first": first_pane(store, ws_id),
             }))
         })
         .collect();
     WebReturnType::success(Value::Array(list))
+}
+
+/// The `{view, title}` of the first pane of `ws_id`.
+fn first_pane(store: &Store, ws_id: &str) -> Option<Value> {
+    let id = super::window_close::store_block_ids(store, ws_id).into_iter().next()?;
+    let meta = store.get::<Block>(&id).ok().flatten()?.meta;
+    let text = |key: &str| crate::backend::obj::meta_get_string(&meta, key, "");
+    let title = Some(text("frame:title")).filter(|t| !t.is_empty()).unwrap_or_else(|| text("agentName"));
+    Some(json!({ "view": text("view"), "title": title }))
 }
 
 /// `window.TakeClosedWindow(workspaceId)`: reopen a closed window. Waits for

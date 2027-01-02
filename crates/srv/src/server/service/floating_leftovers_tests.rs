@@ -1,0 +1,92 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Floating panes left with no window by a quit, and what the next start makes of them.
+
+use serde_json::{json, Value};
+
+use super::{note_floater, settle};
+use crate::backend::obj::{Tab, Window, Workspace};
+use crate::backend::service::WebCallType;
+use crate::server::service::session_closed::{closed_entries, list_orphaned};
+use crate::server::service::window_create::handle_create_window;
+use crate::server::tests::test_state;
+use crate::server::AppState;
+
+/// The first window's workspace and its tab.
+async fn main_window(state: &AppState, label: &str) -> (String, String) {
+    let args = vec![Value::Null, json!(""), json!(label)];
+    let call = WebCallType { service: "window".to_string(), method: "CreateWindow".to_string(), uicontext: None, args };
+    let ret = handle_create_window(state, &call).await;
+    let win: Window = serde_json::from_value(ret.data.expect("CreateWindow")).unwrap();
+    let ws = state.mstore.get::<Workspace>(&win.workspaceid).unwrap().unwrap();
+    (ws.oid, ws.tabids[0].clone())
+}
+
+/// A pane floated from `tab` as an agent's open floats one, with no window for it: what a quit leaves.
+async fn floated(state: &AppState, ws: &str, tab: &str, meta: Value) -> (String, String) {
+    let block = crate::server::service::create_block_in_tab(state, tab, meta, "test").await.unwrap();
+    let saga = crate::sagas::tear_off_block::run(state, block.clone(), tab.to_string(), ws.to_string()).await.unwrap();
+    let new_ws = saga["new_workspace_id"].as_str().unwrap().to_string();
+    let new_tab = saga["new_tab_id"].as_str().unwrap();
+    crate::server::service::setup_torn_off_block_layout(state, new_tab, &block).await.unwrap();
+    note_floater(state, &block, tab, ws, &new_ws).await;
+    (block, new_ws)
+}
+
+fn in_tab(state: &AppState, tab: &str, block: &str) -> bool {
+    state.mstore.get::<Tab>(tab).unwrap().unwrap().blockids.iter().any(|b| b == block)
+}
+
+fn listed(state: &AppState, ws: &str) -> bool {
+    closed_entries(&state.mstore).iter().any(|e| e["workspaceid"] == ws)
+}
+
+#[tokio::test]
+async fn a_floating_pane_a_quit_left_goes_back_to_its_tab_and_is_no_closed_window() {
+    let state = test_state();
+    let (ws, tab) = main_window(&state, "main").await;
+    let (block, floating) = floated(&state, &ws, &tab, json!({ "view": "browser", "pane:openedbyagent": "a" })).await;
+
+    settle(&state, &ws).await;
+    list_orphaned(&state.mstore, &ws);
+
+    assert!(in_tab(&state, &tab, &block), "on screen at the quit: it comes back, in its tab");
+    assert!(state.mstore.get::<Workspace>(&floating).unwrap().is_none());
+    assert!(!listed(&state, &floating));
+}
+
+#[tokio::test]
+async fn an_old_leftover_goes_only_when_nothing_in_it_is_the_persons() {
+    let state = test_state();
+    let (ws, tab) = main_window(&state, "main").await;
+    let (browser, page_ws) = floated(&state, &ws, &tab, json!({ "view": "browser", "pane:openedbyagent": "a" })).await;
+    let (agent, agent_ws) = floated(&state, &ws, &tab, json!({ "view": "agent", "agentId": "uid-1" })).await;
+    let (editor, editor_ws) = floated(&state, &ws, &tab, json!({ "view": "editor" })).await;
+    list_orphaned(&state.mstore, &ws);
+    assert!(listed(&state, &page_ws) && listed(&state, &agent_ws), "as an older build listed them");
+
+    settle(&state, &ws).await;
+
+    assert!(!in_tab(&state, &tab, &browser), "an agent's old page goes");
+    assert!(in_tab(&state, &tab, &agent), "an agent stays reachable");
+    assert!(in_tab(&state, &tab, &editor), "what may hold unsaved text stays");
+    assert!(!listed(&state, &page_ws) && !listed(&state, &agent_ws) && !listed(&state, &editor_ws));
+}
+
+#[tokio::test]
+async fn an_ordinary_closed_window_stays_listed() {
+    let state = test_state();
+    let (ws, _) = main_window(&state, "main").await;
+    let (other, other_tab) = main_window(&state, "window-2").await;
+    crate::server::service::create_block_in_tab(&state, &other_tab, json!({ "view": "editor" }), "test").await.unwrap();
+    // Its window is gone; the first window's is not.
+    let mut client = state.mstore.get_all::<crate::backend::obj::Client>().unwrap().remove(0);
+    client.windowids.retain(|id| state.mstore.get::<Window>(id).unwrap().is_some_and(|w| w.workspaceid != other));
+    state.mstore.update(&mut client).unwrap();
+    list_orphaned(&state.mstore, &ws);
+
+    settle(&state, &ws).await;
+
+    assert!(listed(&state, &other));
+}

@@ -17,6 +17,7 @@ import { createMemo, For, Show, type Accessor, type JSX } from "solid-js";
 import { IconButton, openMenuAt } from "@/app/element/ui";
 import { closedWindowLabel } from "./window-slots";
 import { isHeldWindow } from "./window-slot-keys";
+import { blockViewToName } from "@/app/block/blockutil";
 import { closedAtLabel } from "@/app/store/user-workspace";
 import { tip } from "@/app/element/tip";
 import { OpenWindowRow } from "./OpenWindowRow";
@@ -24,7 +25,9 @@ import { RowTrash } from "./RowTrash";
 import type { WindowRename } from "./instance-panel-state";
 import { t } from "@/app/i18n/i18n";
 
-const removeLabel = (w: ClosedWindow) => t("instancePanelRows.removeNamed", { name: closedWindowLabel(w.name, w.running) });
+const rowLabel = (w: ClosedWindow) =>
+    closedWindowLabel(w.name, w.running, w.first ? w.first.title || blockViewToName(w.first.view) : "", w.panes);
+const removeLabel = (w: ClosedWindow) => t("instancePanelRows.removeNamed", { name: rowLabel(w) });
 
 // A closed window's row: its name and how many of its agents run without it. That it is closed shows in
 // the row (greyed, a reopen button), so the row does not say so; the tooltip has the time. A row held
@@ -35,7 +38,7 @@ const ClosedRow = (props: { w: ClosedWindow; reopen: (w: ClosedWindow) => void; 
         fallback={
             <div class="instance-panel-window-row instance-panel-window-row-closed" {...tip(t("instancePanelRows.closed"))}>
                 <span class="instance-panel-window-dot">◌</span>
-                <span class="instance-panel-window-name">{closedWindowLabel(props.w.name, props.w.running)}</span>
+                <span class="instance-panel-window-name">{rowLabel(props.w)}</span>
                 <RowTrash label={removeLabel(props.w)} disabled />
             </div>
         }
@@ -62,7 +65,7 @@ const ClosedRow = (props: { w: ClosedWindow; reopen: (w: ClosedWindow) => void; 
             }}
         >
             <span class="instance-panel-window-dot">◌</span>
-            <span class="instance-panel-window-name">{closedWindowLabel(props.w.name, props.w.running)}</span>
+            <span class="instance-panel-window-name">{rowLabel(props.w)}</span>
             <IconButton
                 icon="rotate-left"
                 density="compact"

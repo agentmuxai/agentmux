@@ -24,8 +24,10 @@ export type ClosedWindow = {
     tabs: number;
     panes: number;
     agents: string[];
-    /** How many of its agents keep running without it (parked at its close). */
+    /** How many of its agents run without it. */
     running: number;
+    /** Its first pane, which names a window that has no name. */
+    first?: { view: string; title: string } | null;
 };
 
 /** An agent running in a window's workspace; `working` when it is mid-turn. */

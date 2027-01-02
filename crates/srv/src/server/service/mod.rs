@@ -41,6 +41,7 @@ pub(crate) mod reducer_helpers;
 pub(crate) mod session_restore;
 pub(crate) mod session_other_builds;
 pub(crate) mod session_closed;
+pub(crate) mod floating_leftovers;
 pub(crate) mod session_slots;
 #[cfg(test)]
 mod floating_close_tests;

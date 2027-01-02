@@ -127,6 +127,7 @@ pub(super) async fn open_pane_floating(
             "pane.open: floating: layout setup failed: {e} (block moved but layout malformed)"
         );
     }
+    crate::server::service::floating_leftovers::note_floater(state, &block_id, &source_tab_id, &source_ws_id, &new_ws_id).await;
     super::open_updates::broadcast_new_floater(mstore, event_bus, &new_ws_id, &new_tab_id, &block_id);
 
     // Ask the source window's frontend to open the floating OS window — scoped

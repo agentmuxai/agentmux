@@ -625,6 +625,7 @@ pub(crate) async fn restore_at_launch(state: &AppState) -> Result<Option<Restore
                         super::session_closed::restore_closed(state, &own, &main.0, &shown).await;
                     }
                 }
+                super::floating_leftovers::settle(state, &main.0).await;
                 super::session_closed::list_orphaned(store, &main.0);
                 return Ok(Some(Restored { main, loaded: record, from }));
             }
