@@ -142,6 +142,7 @@ import type { CommandAgentNoticeSetGrantData } from "@/types/rpc/CommandAgentNot
 import type { CommandAgentOpenData } from "@/types/rpc/CommandAgentOpenData";
 import type { CommandAgentOpenTailData } from "@/types/rpc/CommandAgentOpenTailData";
 import type { CommandAgentPaneUnregisterData } from "@/types/rpc/CommandAgentPaneUnregisterData";
+import type { CommandAgentQueuedCopyData } from "@/types/rpc/CommandAgentQueuedCopyData";
 import type { CommandAgentQuitData } from "@/types/rpc/CommandAgentQuitData";
 import type { CommandAgentRetireData } from "@/types/rpc/CommandAgentRetireData";
 import type { CommandAgentSessionAppendOutputData } from "@/types/rpc/CommandAgentSessionAppendOutputData";
@@ -1137,6 +1138,10 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AgentTakeoverResult> {
     return client.rpcCall("agent.takeover", data, opts);
+  },
+  // command "agentqueuedcopy"
+  AgentQueuedCopyCommand(client: RpcClient, data: CommandAgentQueuedCopyData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("agentqueuedcopy", data, opts);
   },
   // command "agentshutdownkeep"
   AgentShutdownKeepCommand(

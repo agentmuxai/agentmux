@@ -94,6 +94,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "agentinput",
     "agentlastruntime",
     "agentmessagestates",
+    "agentqueuedcopy",
     "agentquit",
     "agentruntime.list",
     "agents.migrateForkSlugs",

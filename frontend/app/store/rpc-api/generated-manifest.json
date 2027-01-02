@@ -205,6 +205,10 @@
             "method": "AgentTakeoverCommand"
         },
         {
+            "command": "agentqueuedcopy",
+            "method": "AgentQueuedCopyCommand"
+        },
+        {
             "command": "agentshutdownkeep",
             "method": "AgentShutdownKeepCommand"
         },

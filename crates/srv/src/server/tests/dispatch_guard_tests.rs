@@ -300,3 +300,12 @@ fn an_unproven_connection_is_refused_a_subscription_to_output_with_the_words_tha
     assert!(why.contains(MARKER), "{why}");
     assert_eq!(decide("eventsub", &json!({"event": "notification", "allscopes": true}), &unproven, desktop()), Verdict::Allow);
 }
+
+#[test]
+fn only_the_window_says_what_it_holds_as_queued() {
+    // `agentqueuedcopy` puts words in the person's message box at a quit: an agent must not be able to.
+    for caller in [agent("fenn"), RpcContext::default()] {
+        assert!(matches!(decide_for("agentqueuedcopy", &caller, desktop()), Verdict::Refuse(_)), "{caller:?}");
+    }
+    assert_eq!(decide_for("agentqueuedcopy", &RpcContext::operator_for_tests(), desktop()), Verdict::Allow);
+}

@@ -8,8 +8,9 @@ use crate::backend::obj::Block;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
     AgentMessageStatesResult, AgentWithdrawResult, AttachmentRef, CommandAgentInputData, CommandAgentMessageStatesData,
-    CommandAgentStopData, CommandAgentWithdrawData, CommandSubprocessSpawnData, RpcContext,
-    COMMAND_AGENT_INPUT, COMMAND_AGENT_MESSAGE_STATES, COMMAND_AGENT_STOP, COMMAND_AGENT_WITHDRAW, COMMAND_SUBPROCESS_SPAWN,
+    CommandAgentQueuedCopyData, CommandAgentStopData, CommandAgentWithdrawData, CommandSubprocessSpawnData, RpcContext,
+    COMMAND_AGENT_INPUT, COMMAND_AGENT_MESSAGE_STATES, COMMAND_AGENT_QUEUED_COPY, COMMAND_AGENT_STOP, COMMAND_AGENT_WITHDRAW,
+    COMMAND_SUBPROCESS_SPAWN,
 };
 
 use super::super::AppState;
@@ -324,6 +325,9 @@ pub fn register_agent_input_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
     // agentwithdraw → take back a message the person typed that still waits in srv's queue.
     engine.register_typed(COMMAND_AGENT_WITHDRAW, move |cmd: CommandAgentWithdrawData, ctx| async move { agent_withdraw(&ctx, &cmd) });
 
+    // agentqueuedcopy → what the window holds as "Queued", for a quit to put in the message box.
+    engine.register_typed(COMMAND_AGENT_QUEUED_COPY, move |cmd: CommandAgentQueuedCopyData, ctx| async move { agent_queued_copy(&ctx, cmd) });
+
     // agentmessagestates → what became of messages a pane sent, asked after a reconnect.
     engine.register_typed(COMMAND_AGENT_MESSAGE_STATES, move |cmd: CommandAgentMessageStatesData, ctx| async move { agent_message_states(&ctx, &cmd) });
 }
@@ -345,6 +349,19 @@ pub(crate) fn agent_withdraw(ctx: &RpcContext, cmd: &CommandAgentWithdrawData) -
         blockcontroller::message_states::forget(&cmd.message_id);
     }
     Ok(AgentWithdrawResult { withdrawn })
+}
+
+/// `agentqueuedcopy`: only the AgentMux window may say what it holds, as these words go into the person's message box.
+pub(crate) fn agent_queued_copy(ctx: &RpcContext, cmd: CommandAgentQueuedCopyData) -> Result<(), String> {
+    super::window_only(ctx)?;
+    match cmd.message {
+        Some(text) => {
+            let typed = crate::server::held_input::Typed { text, files: cmd.attachments.unwrap_or_default(), ..Default::default() };
+            crate::sagas::queued_copy::keep(&cmd.blockid, &cmd.message_id, typed);
+        }
+        None => crate::sagas::queued_copy::forget(&cmd.blockid, &cmd.message_id),
+    }
+    Ok(())
 }
 
 /// `subprocessspawn`: run the CLI for one turn in the block's subprocess controller, creating it if needed.
@@ -435,6 +452,10 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
         crate::server::app_api::person_activity::note(agentmux_common::time::now_ms());
     }
     tracing::info!(block_id = %cmd.blockid, "AgentInput");
+    // Sent: it is not the window's queued message any more, whatever becomes of it from here.
+    if let Some(id) = &cmd.message_id {
+        crate::sagas::queued_copy::forget(&cmd.blockid, id);
+    }
     if let Some(answer) = crate::server::leaving_pane::catch(deps, &cmd) {
         return answer;
     }

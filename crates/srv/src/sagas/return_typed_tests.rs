@@ -25,10 +25,10 @@ fn define_agent(state: &AppState) {
 fn queued_messages_come_before_held_ones_without_the_list_of_files_srv_added() {
     let typed = |text: &str| Typed { text: text.into(), ..Default::default() };
     let a = file('a', "a.txt");
-    let messages = gather(vec!["queued first".to_string(), sent_with("look", &[a.clone()], &[])], vec![typed("typed during an outage")]);
+    let messages = gather(vec!["queued first".to_string(), sent_with("look", &[a.clone()], &[])], Vec::new(), vec![typed("typed during an outage")]);
     assert_eq!(messages, [typed("queued first"), Typed { files: vec![a], ..typed("look") }, typed("typed during an outage")]);
     let quoted = format!("why does {} appear?", prompt::BLOCK_OPEN);
-    assert_eq!(gather(vec![quoted.clone()], Vec::new()), [typed(&quoted)]);
+    assert_eq!(gather(vec![quoted.clone()], Vec::new(), Vec::new()), [typed(&quoted)]);
 }
 
 #[test]
@@ -381,4 +381,27 @@ async fn a_send_that_comes_after_its_held_message_went_is_known() {
     give(vec![Typed { text: "two".into(), held_id: Some("h2".into()), ..Default::default() }]);
     let texts: Vec<String> = told.lock().unwrap().iter().flat_map(|(e, _)| e.messages.iter().map(|m| m.text.clone())).collect();
     assert_eq!(texts, ["one", "two"]);
+}
+
+/// A message the window still held comes back in a quit, whose closes ask no page. One that was sent does not, and in any
+/// other close the page puts it away itself, so taking it here would leave it in the box twice.
+#[tokio::test]
+async fn a_quit_returns_what_the_window_still_held_and_nothing_that_was_sent() {
+    use crate::sagas::queued_copy::{forget, keep};
+    let state = test_state();
+    define_agent(&state);
+    let block = block_holding(&state, serde_json::json!([]));
+    let typed = |text: &str| Typed { text: text.into(), ..Default::default() };
+    keep(&block, "m1", typed("sent already"));
+    keep(&block, "m2", typed("waiting first"));
+    keep(&block, "m3", typed("waiting second"));
+    forget(&block, "m1");
+    keep(&block, "m1", typed("sent already"));
+
+    assert_eq!(return_waiting_typed(&state, &block).saved, 0, "no quit: the page's to handle");
+    let quit = serde_json::json!({ "saved_for": "quit", "saved_at_ms": agentmux_common::time::now_ms() });
+    crate::server::service::session_restore::save_last_session_snapshot(&state.mstore, quit);
+    assert_eq!(return_waiting_typed(&state, &block).saved, 2);
+    assert_eq!(return_waiting_typed(&state, &block).saved, 0);
+    assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("waiting first\n\nwaiting second"));
 }

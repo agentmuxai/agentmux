@@ -53,7 +53,10 @@ pub(crate) fn return_waiting_typed(state: &AppState, block_id: &str) -> Returned
     let queued = crate::backend::blockcontroller::get_controller(block_id).map(|c| c.take_waiting_typed()).unwrap_or_default();
     let held = held_input::held_typed(&block.meta);
     let held_any = !held.is_empty();
-    let messages = gather(queued, held);
+    // Only in a quit, whose closes ask no page. In any other close the page puts its own queue away.
+    let quitting = crate::server::service::session_closed::quit_under_way(&state.mstore);
+    let copied = if quitting { super::queued_copy::take(block_id) } else { Vec::new() };
+    let messages = gather(queued, copied, held);
     let agent_id = meta_get_string(&block.meta, "agentId", "");
     let returned = save(&state.mstore, &agent_id, &messages, "").returned;
     // Once: what reached the draft is no longer held, so a second Shut down doesn't add it again.
@@ -75,7 +78,7 @@ pub(crate) async fn return_left_by_process(state: &AppState, block_id: &str, ctr
     }
     let block = state.mstore.get::<Block>(block_id).ok().flatten();
     let agent_id = block.map(|block| meta_get_string(&block.meta, "agentId", "")).unwrap_or_default();
-    let first = save(&state.mstore, &agent_id, &gather(words, Vec::new()), &waited.words).returned;
+    let first = save(&state.mstore, &agent_id, &gather(words, Vec::new(), Vec::new()), &waited.words).returned;
     Returned {
         saved: first.saved + waited.saved,
         unsaved: first.unsaved + waited.unsaved,
@@ -89,7 +92,7 @@ pub(crate) async fn return_left_by_process(state: &AppState, block_id: &str, ctr
 /// agent is stopped, as a stop empties Claude's queue.
 pub(crate) fn take_queued(block_id: &str) -> Vec<Typed> {
     let queued = crate::backend::blockcontroller::get_controller(block_id).map(|c| c.take_waiting_typed()).unwrap_or_default();
-    gather(queued, Vec::new())
+    gather(queued, Vec::new(), Vec::new())
 }
 
 /// Held messages that went with their agent, by the pane that held them and their id there: that pane may be sending one just then,
@@ -175,14 +178,14 @@ pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: 
     all_went
 }
 
-/// The order typed: what srv queued was sent before what the pane holds for an outage. Of a queued message the list of
-/// files srv added to it is read back into the files.
-fn gather(queued: Vec<String>, held: Vec<Typed>) -> Vec<Typed> {
+/// In the order typed: what srv queued, what the window still holds as queued, what is held for an outage. The list of
+/// files srv added to a message of its queue is read back into the files.
+fn gather(queued: Vec<String>, copied: Vec<Typed>, held: Vec<Typed>) -> Vec<Typed> {
     let queued = queued.into_iter().map(|words| match prompt::split(&words) {
         Some(sent) => Typed { text: sent.text.to_string(), files: sent.files, lost_files: sent.gone > 0, held_id: None },
         None => Typed { text: words, ..Default::default() },
     });
-    queued.chain(held).collect()
+    queued.chain(copied).chain(held).collect()
 }
 
 fn joined(draft: &str, text: &str) -> String {

@@ -17,6 +17,7 @@ const hub = vi.hoisted(() => ({
     draftFiles: new Map<string, unknown[]>(),
     settings: {} as Record<string, unknown>,
     restoreRefs: vi.fn(),
+    copies: vi.fn(),
 }));
 
 vi.mock("../attachments/attachment-draft", async (original) => ({
@@ -34,6 +35,7 @@ vi.mock("@/app/store/rpc-api", () => ({
             if (data.take_files) hub.draftFiles.delete(data.agent_id);
             return { text: hub.drafts.get(data.agent_id) ?? null, files: data.add_files || data.take_files ? files : undefined };
         },
+        AgentQueuedCopyCommand: async (_client: unknown, data: unknown) => void hub.copies(data),
         SetMetaCommand: vi.fn().mockResolvedValue(undefined),
     },
 }));
@@ -62,6 +64,7 @@ beforeEach(() => {
     hub.drafts.clear();
     hub.draftFiles.clear();
     hub.restoreRefs.mockReset().mockResolvedValue(undefined);
+    hub.copies.mockReset();
     hub.settings = {};
     meta = { agentId: "agent-one" };
     sessionStorage.clear();
@@ -344,6 +347,46 @@ describe("a page that reloads", () => {
 
         expect(getComposerDraft(BLOCK_ID)).toBe("still typing this");
         expect(sent()).toEqual([]);
+    });
+});
+
+// srv's copy is what a quit puts in the box, as a quit closes the page without asking it.
+describe("srv's copy of what a pane holds", () => {
+    /** The texts srv has a copy of, after everything it was told. */
+    function copied(): string[] {
+        const held = new Map<string, string>();
+        for (const [data] of hub.copies.mock.calls as Array<[{ message_id: string; message?: string }]>) {
+            if (data.message === undefined) held.delete(data.message_id);
+            else held.set(data.message_id, data.message);
+        }
+        return [...held.values()];
+    }
+
+    it("has what is queued, and stays when the page is closed without being asked", async () => {
+        const { gone } = await holding("first", "second");
+        window.dispatchEvent(new Event("pagehide"));
+
+        expect(copied()).toEqual(["first", "second"]);
+        gone(); // the queue went with the page; the pane is not to reach the next test
+    });
+
+    it("drops what is taken back", async () => {
+        const { commands, gone } = await holding("first", "second");
+        commands.recallLatestQueued();
+
+        expect(copied()).toEqual(["first"]);
+        gone();
+        await settled();
+    });
+
+    it("drops what the page put in the message box itself", async () => {
+        hub.settings = { "agents:always_available": false };
+        const { gone } = await holding("first");
+        gone();
+        await settled();
+
+        expect(boxOf("agent-one")).toBe("first");
+        expect(copied()).toEqual([]);
     });
 });
 
