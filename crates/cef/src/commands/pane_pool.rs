@@ -288,10 +288,16 @@ pub(crate) fn spare_wanted() -> bool {
     !cfg!(windows) || wanted_within(*LAST_WANTED.lock().unwrap_or_else(|e| e.into_inner()), Instant::now())
 }
 
-/// A sign that a floating pane may be wanted (a pane drag, the menu that offers one): make the spare.
+/// A sign that a floating pane may be wanted (a pane drag, a menu that offers one): make the spare.
 pub fn want_pane_spare(state: &Arc<AppState>) {
-    *LAST_WANTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    note_pane_wanted(state);
     spawn_pane_pool_window(state);
+}
+
+/// Count a sign and make nothing: an open is one too, and a cold open refills once it has revealed.
+#[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
+pub(crate) fn note_pane_wanted(state: &Arc<AppState>) {
+    *LAST_WANTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
     #[cfg(target_os = "windows")]
     {
         let state = state.clone();

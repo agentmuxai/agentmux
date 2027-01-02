@@ -1011,6 +1011,17 @@ describe("the item menu", () => {
         expect(screen.queryByTestId("popover")).toBeNull();
     });
 
+    it("says a floating pane may be wanted, as it offers one", () => {
+        const before = (window as any).api;
+        const wantPaneSpare = vi.fn(async () => {});
+        (window as any).api = { windows: { wantPaneSpare } };
+        render(() => <ActionWidgets />);
+        fireEvent.click(moreBtn()!);
+        openItemMenu("defwidget@notes");
+        expect(wantPaneSpare).toHaveBeenCalledTimes(1);
+        (window as any).api = before;
+    });
+
     it("offers a leaf the open actions, then pin, then hide", () => {
         render(() => <ActionWidgets />);
         fireEvent.click(moreBtn()!);

@@ -414,6 +414,7 @@ function isItemMenuOpen(s: BarState): boolean {
 }
 
 function handleItemContextMenu(s: BarState, pos: { x: number; y: number }, key: string) {
+    wantPaneSpare(); // from More or a group: the same "Open in Floating Pane"
     s.setItemMenuState({ pos, key, shortName: pinIdOf(key) });
 }
 
