@@ -181,9 +181,10 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
 /// Whether this message's sender is verified on some tier, with no failed verdict anywhere. The one reading of it: the stop rule
 /// (`decide_tier`) and the files rule (`srv` `jekt_files::sender_verified`) both ask this.
 pub fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) -> bool {
-    // The stop guards against a forged sender, so a proven one lifts it, whatever made the message sensitive, except for a
-    // transcript request (SPEC_JEKT_SENSITIVE_TIER_VERIFIED_SENDER_NO_STOP_2026_08_17.md). A failed cross-channel check doesn't
-    // make a message sensitive, but it blocks this. A WAN check that names no instance lifts nothing.
+    // The stop guards against a forged sender, so a proven one lifts it, whatever made the message sensitive
+    // (SPEC_JEKT_SENSITIVE_TIER_VERIFIED_SENDER_NO_STOP_2026_08_17.md), except for a transcript request that the receiving
+    // agent's own setting keeps for the person. A failed cross-channel check doesn't make a message sensitive, but it blocks
+    // this. A WAN check that names no instance lifts nothing.
     let any_failed = req.failed_checks().any();
     // TRUST-33: A sensitive message that does not stop has a proven label or a verified review signature.
     // A host-tier signature proves the sender only where `jekt_trust` reads it: on the host and channel tiers. On a LAN or WAN

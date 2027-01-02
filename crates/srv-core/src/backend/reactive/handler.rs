@@ -856,7 +856,7 @@ impl Handler {
         // the marker itself also needs to distinguish `None` ("never
         // checked," e.g. a Slack-bridge message) from `Some(true)`
         // ("actually verified") rather than collapsing both to the same
-        // label — see `wrap_jekt_message`'s doc comment.
+        // label — see `sanitize::jekt_trust`.
         let body = super::sanitize::with_body_notes(&sanitized, delivery_tier, &req);
         let sender = crate::backend::turn_gate_send::Sender::of(self, &self.delivery_source_uid); // a sender that needs the person says so in its marker
         let wrapped = sender.wrap(Marker::from_request(&req, &body, effective_tier, requires_stop, &request_id).wrap());

@@ -4,8 +4,9 @@
 //! Who may release a message that waits for the person: TRUST-37 to TRUST-42 in docs/rules/message-trust.md. The lead of the
 //! receiving agent may confirm it, dismiss it or pass it on, and [`may_confirm`] alone decides about a confirm.
 //!
-//! The person also keeps a message that asks for a credential value, and one with a trust label this code does not know, so
-//! a label added later stays with the person until it is named here.
+//! The person also keeps a message whose words ask for a credential, a destructive step, a release, a deploy or spending
+//! (`sanitize::asks_for_what_the_person_keeps`), and one with a trust label this code does not know, so a label added later
+//! stays with the person until it is named here.
 
 use super::types::FailedChecks;
 
