@@ -239,6 +239,36 @@ async fn a_message_that_waited_is_refused_once_the_person_is_removed() {
     assert!(still_stands(&state, &req).is_err());
 }
 
+/// What went with an agent to another pane is checked again when it is given: what someone sent whom it is no longer shared with
+/// is dropped, and the rest stays in order. (No pane is there to take one, so what may come goes on waiting.)
+#[tokio::test]
+async fn a_message_that_went_with_its_agent_is_given_only_while_the_agent_is_shared() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan) = install();
+    make_pairing(&state, Relation::Other, 194, PAT).await;
+    let (uid, _) = agent(&state, "uid-carried-check", "Carried Check");
+    wan.lan_shares_set(PAT, "agent", &[uid.clone()], super::now()).unwrap();
+    let message = |person: Option<&str>, text: &str| {
+        let mut origin = MessageOrigin::from_sender("an-agent");
+        origin.person = person.map(|id| OriginPerson { id: id.to_string(), name: "Name".to_string(), relation: OriginRelation::Other });
+        waiting_others::WaitingOther { text: text.to_string(), origin, files: Vec::new(), notes: Vec::new(), recorded: false, expires_at_ms: None }
+    };
+    let carry = |messages| waiting_others::carry(&uid, messages, agentmux_common::time::now_ms());
+    carry(vec![message(Some(PAT), "theirs"), message(None, "ours"), message(Some(PAT), "theirs too"), message(None, "ours too")]);
+    let next = || waiting_others::next_for(&uid).map(|m| m.text);
+
+    crate::server::carried_messages::deliver(&state, &uid, "no-pane").await;
+    assert_eq!(next().as_deref(), Some("theirs"), "shared: it waits for a pane");
+
+    wan.lan_shares_set(PAT, "agent", &[], super::now()).unwrap();
+    for ours in ["ours", "ours too"] {
+        crate::server::carried_messages::deliver(&state, &uid, "no-pane").await;
+        assert_eq!(next().as_deref(), Some(ours));
+        waiting_others::given(&uid, &message(None, ours));
+    }
+    assert_eq!(next(), None);
+}
+
 /// A computer paired afterwards is an entry of its own. The open page is told of each change to a pairing, and Remove
 /// on the old entry answers that it removed nothing.
 #[tokio::test]
