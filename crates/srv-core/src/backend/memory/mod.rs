@@ -24,6 +24,7 @@ pub mod dream_proposal;
 pub mod dream_record;
 pub mod dream_runner;
 pub mod dream_runners;
+pub mod dream_score;
 pub mod dream_schedule;
 pub mod dream_select;
 #[cfg(kani)]

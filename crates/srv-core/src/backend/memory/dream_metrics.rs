@@ -96,6 +96,11 @@ pub fn print_of(text: &str) -> Option<Print> {
     Some(Print { exact, shingles })
 }
 
+/// The five-word runs of a note's text, or `None` for a note with no words.
+pub(super) fn shingles_of(text: &str) -> Option<HashSet<u64>> {
+    print_of(text).map(|p| p.shingles)
+}
+
 /// Whether a note has a twin in its own memory, and whether it has one in another's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Twins {
