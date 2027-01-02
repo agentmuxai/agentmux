@@ -29,7 +29,7 @@ export interface Wait {
     what: string;
 }
 
-const SAYS_NOTHING = new Set(["needs you", "is waiting for you"]);
+const SAYS_NOTHING = new Set(["needs you", "is waiting for you", "asks you a question"]);
 
 export function pickUp(
     waits: Wait[],

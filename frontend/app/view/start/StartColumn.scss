@@ -11,6 +11,9 @@
 }
 
 .start-column {
+    // The box and the lines under it share both edges.
+    --start-width: 600px;
+
     box-sizing: border-box;
     min-height: 100%;
     max-width: 660px;
@@ -97,36 +100,48 @@
     align-items: center;
     gap: 8px;
     width: 100%;
-    max-width: 520px;
+    max-width: var(--start-width);
 
-    // The text wraps at any width: a wait must never be hidden.
+    .start-rows {
+        gap: 2px;
+    }
+
+    // Plain lines: the border is there only to show hover and focus without moving anything.
     .start-row {
-        flex-wrap: wrap;
+        gap: 10px;
+        padding: 5px 9px;
+        border-color: transparent;
+
+        &:hover,
+        &:focus-visible {
+            border-color: var(--accent-color);
+        }
+
+        i {
+            flex: none;
+            width: 1.25em;
+            color: var(--accent-fg-color);
+        }
 
         .start-row-name {
             min-width: 0;
+            color: var(--accent-fg-color);
         }
 
         .start-row-note {
             display: block;
             min-width: 0;
-            overflow-wrap: anywhere;
-        }
-
-        // A row with nothing to say has no second line in a narrow pane.
-        .start-row-note:empty {
-            flex-basis: 0;
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
         }
     }
 
-    // The text colour, not a line token: those are paler than a plain border in some light themes.
+    // The app's "waits for you" colour.
     .start-row--waiting {
-        border-color: var(--warning-text-color);
-        border-left-width: 3px;
-
         i,
         .start-row-note {
-            color: var(--warning-text-color);
+            color: var(--attention-color);
         }
     }
 }
@@ -181,13 +196,21 @@
 
 .start-ask {
     display: flex;
-    gap: 8px;
+    gap: 12px;
     width: 100%;
-    max-width: 460px;
+    max-width: var(--start-width);
 
     input {
         flex: 1;
         min-width: 0;
+        min-height: 48px;
+        padding: 0 16px;
+        font-size: var(--text-lg);
+    }
+
+    button {
+        min-height: 48px;
+        padding: 0 16px;
     }
 }
 
@@ -205,10 +228,26 @@
     gap: 10px;
 }
 
+.start-hide,
 .start-identity {
     color: var(--secondary-text-color);
+    opacity: 0.8;
+}
+
+// One line: `user@host, version`.
+.start-identity {
+    display: flex;
+    justify-content: center;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
     font-size: var(--text-xs);
     line-height: 1.5;
+
+    > div:first-child:not(:last-child)::after {
+        content: ", ";
+        white-space: pre;
+    }
 }
 
 .start-needs {
@@ -291,8 +330,16 @@
     }
 
     // Name and time on the first line, what it is doing under them.
-    .start-pickup .start-row .start-row-note {
-        order: 1;
-        flex-basis: 100%;
+    .start-pickup .start-row {
+        flex-wrap: wrap;
+
+        .start-row-note {
+            order: 1;
+            flex-basis: 100%;
+        }
+
+        .start-row-note:empty {
+            display: none;
+        }
     }
 }

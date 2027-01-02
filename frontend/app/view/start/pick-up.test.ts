@@ -36,4 +36,10 @@ describe("pickUp", () => {
         );
         expect(list.rows.map((r) => r.agent_id)).toEqual(["busy", "new", "old"]);
     });
+
+    it("keeps a wait's own words, and drops ones that say nothing, so the row can say what the agent is on", () => {
+        const waits = [{ ...wait("a", 1), what: "asks you a question" }, { ...wait("b", 2), what: "which date format?" }];
+        const list = pickUp(waits, [run("a"), run("b")], [], []);
+        expect(list.rows.map((r) => r.what)).toEqual([undefined, "which date format?"]);
+    });
 });

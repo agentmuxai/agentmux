@@ -15,7 +15,7 @@ import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import { atoms, MOS } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { readPaneSummary } from "@/app/store/swarm-line";
+import { readLivePhrase, readPaneSummary } from "@/app/store/swarm-line";
 import type { HistoryAgent } from "@/types/rpc/HistoryAgent";
 import { formatTimeAgo } from "@/util/format-time";
 
@@ -33,14 +33,21 @@ async function loadHistory(): Promise<void> {
     }
 }
 
-const ICONS = { waiting: "fa-circle-question", working: "fa-circle-play", idle: "fa-clock-rotate-left" } as const;
+/** What the agent is on: its own status line, else its task, else its title. Empty when nothing says. */
+function about(row: PickUpRow): string {
+    const meta = row.block_id ? MOS.getObjectValue<Block>(MOS.makeORef("block", row.block_id))?.meta : undefined;
+    const live = readLivePhrase(meta, Date.now());
+    if (live?.source === "task" && !live.stale) return live.text;
+    return readPaneSummary(meta) ?? "";
+}
 
 function note(row: PickUpRow): string {
     if (row.state === "waiting") {
-        return row.what ? t("emptyTab.waitingWhat", { what: row.what }) : t("emptyTab.waiting");
+        const what = row.what ?? about(row);
+        return what ? t("emptyTab.waitingWhat", { what }) : t("emptyTab.waiting");
     }
-    const meta = row.block_id ? MOS.getObjectValue<Block>(MOS.makeORef("block", row.block_id))?.meta : undefined;
-    return readPaneSummary(meta) ?? (row.state === "working" ? t("emptyTab.working") : "");
+    const what = about(row);
+    return what && row.state === "working" ? t("emptyTab.workingWhat", { what }) : what;
 }
 
 export function PickUp(props: { tabId: string }): JSX.Element {
@@ -63,9 +70,11 @@ export function PickUp(props: { tabId: string }): JSX.Element {
                                 class={`start-row start-row--${row().state}`}
                                 onClick={() => goToAgent({ agent_id: row().agent_id, name: row().name })}
                             >
-                                <i class={`fa-solid ${ICONS[row().state]}`} aria-hidden="true" />
+                                <i class={`fa-solid ${row().state === "waiting" ? "fa-circle-question" : "fa-robot"}`} aria-hidden="true" />
                                 <span class="start-row-name">{row().name}</span>
-                                <span class="start-row-note">{note(row())}</span>
+                                <span class="start-row-note" title={note(row())}>
+                                    {note(row())}
+                                </span>
                                 <span class="start-row-time">
                                     {row().state === "working" ? t("emptyTab.now") : formatTimeAgo(row().at)}
                                 </span>

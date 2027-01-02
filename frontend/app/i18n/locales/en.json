@@ -10791,7 +10791,7 @@
     "emptyTab.pickUp": "Pick up again",
     "emptyTab.waiting": "Waiting for you",
     "emptyTab.waitingWhat": "Waiting for you: {{what}}",
-    "emptyTab.working": "Working",
+    "emptyTab.workingWhat": "Working: {{what}}",
     "emptyTab.now": "now",
     "emptyTab.moreWaiting": "{{count}} more waiting for you",
     "settings.appearance.emptyTab.label": "Start screen on new tabs",

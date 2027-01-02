@@ -104,7 +104,7 @@ function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
                     data-testid="empty-tab-box"
                     ref={(el: HTMLInputElement) => (box = el)}
                 />
-                <Button type="submit" tone="accent" disabled={busy() || limited()}>
+                <Button type="submit" tone="accent" icon="arrow-right" disabled={busy() || limited()}>
                     {t("emptyTab.ask")}
                 </Button>
             </form>
@@ -154,20 +154,20 @@ function Foot(props: { identity: JSX.Element }): JSX.Element {
     return (
         <div class="start-foot">
             <div class="start-links">
-                <Button variant="link" onClick={() => openWidget("agent")}>
+                <Button variant="link" icon="robot" onClick={() => openWidget("agent")}>
                     {t("emptyTab.newAgent")}
                 </Button>
-                <Button variant="link" onClick={openFolder}>
+                <Button variant="link" icon="folder-open" onClick={openFolder}>
                     {t("emptyTab.openFolder")}
                 </Button>
-                <Button variant="link" onClick={() => openWidget("terminal")}>
+                <Button variant="link" icon="terminal" onClick={() => openWidget("terminal")}>
                     {t("emptyTab.terminal")}
                 </Button>
-                <Button variant="link" onClick={() => openWidget("browser")}>
+                <Button variant="link" icon="globe" onClick={() => openWidget("browser")}>
                     {t("emptyTab.browser")}
                 </Button>
             </div>
-            <Button variant="link" onClick={hide}>
+            <Button variant="link" class="start-hide" onClick={hide}>
                 {t("emptyTab.hide")}
             </Button>
             {props.identity}
