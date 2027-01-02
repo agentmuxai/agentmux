@@ -19,6 +19,10 @@ fn calls() -> Vec<(&'static str, serde_json::Value)> {
     vec![
         ("setconfig", json!({"agent:maystartagents": true})),
         ("setconfig", json!({"term:fontsize": 12, "supervisor:enabled": true})),
+        ("setconfig", json!({"provider:privacy:claude": "trusted"})),
+        ("setconfig", json!({"model:privacy:openrouter": null})),
+        ("setconfig", json!({"memory:share_with_limited": []})),
+        ("setconfig", json!({"privacy:private_task_kinds": []})),
         ("agentshutdownkeep", json!({"blockid": "no-such-block", "request_id": "r-1"})),
         ("agent.input-history-append", json!({"agent_id": "no-such-agent", "text": "hello", "kind": "message"})),
         ("agent.input-draft", json!({"agent_id": "no-such-agent", "text": "half a thought"})),

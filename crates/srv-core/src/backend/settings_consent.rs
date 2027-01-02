@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The settings that waive or widen what a person has agreed to: whether agents may start agents, which programs may
-//! run, who may be reached, and what is shared with other devices. An agent may change any other setting, recorded
-//! as that agent; these it never changes, because a change would be counted as the person's own choice. Only the
-//! AgentMux window, proven through its host, passes (`RpcContext::operator_only`).
+//! run, who may be reached, what is shared with other devices, and what a model's provider is given. An agent may
+//! change any other setting, recorded as that agent; these it never changes, because a change would be counted as the
+//! person's own choice. Only the AgentMux window, proven through its host, passes (`RpcContext::operator_only`).
 
 use std::collections::HashMap;
 
@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 use super::rpc_types::RpcContext;
 use super::supervisor::settings::KEYS as SUPERVISOR_KEYS;
 use super::wconfig::current_setting_name;
+use crate::privacy::{PROVIDER_SETTING, ROUTE_SETTING};
 
 /// Every setting that is the person's alone to change, besides the Supervisor's own keys.
 pub const PERSON_ONLY: &[&str] = &[
@@ -49,12 +50,17 @@ pub const PERSON_ONLY: &[&str] = &[
     "agy:vertex:monthly_cap_usd",
     "agy:vertex:owner_confirmed",
     "agy:vertex:confirmed_project",
+    "memory:share_with_limited",
+    "privacy:private_task_kinds",
 ];
+
+/// The families with one key per provider and per model route, so any name under them is the person's.
+const PERSON_ONLY_PREFIXES: &[&str] = &[PROVIDER_SETTING, ROUTE_SETTING];
 
 /// Is `key` one only the person changes.
 pub fn is_person_only(key: &str) -> bool {
     let key = current_setting_name(key);
-    PERSON_ONLY.contains(&key) || SUPERVISOR_KEYS.contains(&key)
+    PERSON_ONLY.contains(&key) || SUPERVISOR_KEYS.contains(&key) || PERSON_ONLY_PREFIXES.iter().any(|p| key.starts_with(p))
 }
 
 /// The keys of a settings write that only the person changes, in the order given.
@@ -133,6 +139,20 @@ mod tests {
         assert!(!error.contains("term:fontsize") && !error.contains("env_set"), "{error}");
         assert!(refuse_unless_person(&RpcContext::default(), write).unwrap_err().contains("isn't the AgentMux window"));
         assert!(refuse_unless_person(&RpcContext::operator_for_tests(), write).is_ok());
+    }
+
+    #[test]
+    fn the_privacy_settings_are_the_persons_alone_to_set_or_remove() {
+        let agent = RpcContext { agent_id: "korp".into(), operator_proven: true, ..Default::default() };
+        for key in ["provider:privacy:claude", "model:privacy:openrouter", "memory:share_with_limited", "privacy:private_task_kinds"] {
+            for value in [json!("trusted"), json!(null)] {
+                let write = json!({ "term:fontsize": 12, key: value });
+                let write = write.as_object().unwrap();
+                let error = refuse_unless_person(&agent, write).unwrap_err();
+                assert!(error.starts_with(&format!("FORBIDDEN: only the person changes {key}")), "{error}");
+                assert!(refuse_unless_person(&RpcContext::operator_for_tests(), write).is_ok(), "{key}");
+            }
+        }
     }
 
     #[test]
