@@ -366,6 +366,15 @@ pub(crate) fn memory_history_search_impl<'o>(
     Ok(serde_json::to_value(found).map_err(|e| e.to_string())?)
 }
 
+/// `memory.score`: the caller's own memory score, with its reasons and the notes behind each
+/// (SPEC_MEMORY_SCORE §7). It reads only the caller's folder.
+pub(crate) fn memory_score_impl<'o>(state: &AppState, owner: impl Into<SelfOwner<'o>>) -> Result<serde_json::Value, ApiError> {
+    let owner = owner.into();
+    let dir = owner.dir(&state.mstore).map_err(|e| e.under("memory.score"))?;
+    let report = crate::backend::memory::dream_score::report(&super::dream_metrics::read_notes(&dir));
+    Ok(serde_json::to_value(report).map_err(|e| e.to_string())?)
+}
+
 pub(crate) fn memory_diff_impl<'o>(
     state: &AppState,
     owner: impl Into<SelfOwner<'o>>,

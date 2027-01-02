@@ -787,6 +787,7 @@ declared_routes! {
     POST "/api/v1/agent/memory/write", Always => handle_agent_memory_write;
     GET "/api/v1/agent/memory/history" => handle_agent_memory_history;
     GET "/api/v1/agent/memory/history/search" => handle_agent_memory_history_search;
+    GET "/api/v1/agent/memory/score" => handle_agent_memory_score;
     POST "/api/v1/agent/memory/dream-all", Always => handle_agent_memory_dream_all;
     GET "/api/v1/agent/memory/diff" => handle_agent_memory_diff;
     POST "/api/v1/agent/memory/revert", Always => handle_agent_memory_revert;

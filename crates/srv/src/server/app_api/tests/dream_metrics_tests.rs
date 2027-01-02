@@ -84,3 +84,22 @@ async fn the_snapshots_older_than_ninety_days_go_when_the_new_ones_are_taken() {
     let days: Vec<i64> = state.id_store.snapshots_since(0).unwrap().iter().filter(|s| s.agent_id == "a").map(|s| s.day).collect();
     assert_eq!(days, [today - KEEP_DAYS + 1]);
 }
+
+#[tokio::test]
+async fn each_day_is_scored_and_the_fleet_is_scored_over_all_its_text() {
+    let state = test_state();
+    let today = local_time(NOW).day;
+    let small = Snapshot { score_chars: 1_000, ..snap("a", today, 1, NOW) };
+    let large = Snapshot { score_chars: 9_000, lost_too_long: 6_000, held_twice: 500, ..snap("b", today, 1, NOW) };
+    let before_scores = snap("a", today - 1, 1, NOW);
+    for s in [&small, &large, &before_scores] {
+        state.id_store.snapshot_put(s).unwrap();
+    }
+    let a = metrics(&state, Some(7), false, NOW).unwrap();
+    let scores: Vec<&Value> = a["snapshots"].as_array().unwrap().iter().map(|s| &s["score"]).collect();
+    assert!(scores[0].is_null(), "a day taken before the score has none");
+    assert_eq!((scores[1]["score"].as_u64(), scores[2]["score"].as_u64()), (Some(100), Some(33)));
+    let fleet = a["fleet"].as_array().unwrap();
+    assert_eq!(fleet[1]["score"]["score"], 40, "all the text together, not the mean of 100 and 33");
+    assert_eq!(fleet[1]["held_twice"], 500);
+}

@@ -143,3 +143,37 @@ fn a_span_with_no_passes_lists_nobody_and_global_memory_is_not_an_agents() {
     s.dream_insert(&Dream::queued("g", memory_kind::GLOBAL, "", trigger::NIGHTLY, NOW)).unwrap();
     assert!(s.dream_pass_stats(NOW - 1, NOW + 1).unwrap().is_empty());
 }
+
+#[test]
+fn a_table_an_earlier_build_made_keeps_its_days_with_no_score_and_takes_the_new_columns() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(SCHEMA).unwrap();
+    conn.execute("INSERT INTO db_dream_snapshots (agent_id, day, notes) VALUES ('a', 1, 3)", []).unwrap();
+    apply_schema(&conn).unwrap();
+    apply_schema(&conn).unwrap();
+    let (notes, chars): (i64, i64) = conn.query_row("SELECT notes, score_chars FROM db_dream_snapshots", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!((notes, chars), (3, 0));
+}
+
+#[test]
+fn the_score_and_offer_numbers_of_a_day_come_back_as_they_were_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    // A different number in each, so two swapped columns show.
+    let written = Snapshot {
+        score_chars: 11,
+        lost_replaced: 1,
+        lost_repeated: 2,
+        lost_too_long: 3,
+        lost_unlisted: 4,
+        held_twice: 5,
+        offers_made: 6,
+        offers_accepted: 7,
+        offers_merged: 8,
+        offers_declined: 9,
+        offers_expired: 10,
+        ..snap("a", 10, 1)
+    };
+    s.snapshot_put(&written).unwrap();
+    assert_eq!(s.snapshots_since(0).unwrap(), vec![written]);
+}
