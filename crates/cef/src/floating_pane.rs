@@ -693,8 +693,7 @@ wrap_task! {
                 self.unasked,
             );
 
-            // CEF embed — the browser is a WS_CHILD of the outer HWND.
-            // Outside the frame until it has painted: see `reveal`.
+            // CEF embed: a WS_CHILD of the outer HWND, outside it until painted (see `reveal`).
             let rect = Rect {
                 x: self.width,
                 y: 0,
@@ -1409,8 +1408,7 @@ fn create_popup(
     }
     unsafe {
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        // Paint the dark background now: creating the browser keeps this thread busy.
-        windows_sys::Win32::Graphics::Gdi::UpdateWindow(hwnd);
+        windows_sys::Win32::Graphics::Gdi::UpdateWindow(hwnd); // dark now: browser creation keeps this thread busy
     }
 
     Ok(hwnd as *mut std::ffi::c_void)
