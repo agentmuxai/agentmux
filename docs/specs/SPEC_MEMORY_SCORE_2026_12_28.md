@@ -1,6 +1,6 @@
 # A memory score: how much of what agents wrote down can still be found and used, and whether dreaming and pollination make it better
 
-**Status:** proposed — approved; step 1 is being built. The view of §7 is replaced by a dashboard designed separately.
+**Status:** active — shipped: the dream checker fix it needs (PR #11781), and step 1, the score, with this change. Left: steps 3 to 6. The view of §7 is replaced by a dashboard designed separately.
 **Author:** AgentY (2026-12-28), from `origin/main` at `7c0895a2d1`.
 **Scope:** `crates/srv-core/src/backend/memory/dream_metrics.rs`, the daily snapshots, the triggers of a pass, and Mind > Metrics. No code in this document.
 **Changes:** `SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES_2026_12_14.md` §7a.3, which chose four counts and no single score. The counts stay; this adds one number above them.
