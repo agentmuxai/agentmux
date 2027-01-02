@@ -20,7 +20,8 @@ const STALE_LOCK: Duration = Duration::from_secs(60);
 const LOCK_TRIES: u32 = 35;
 const LOCK_WAIT: Duration = Duration::from_millis(200);
 
-/// Sign-ins still to be moved, as (from, to): retried however old the file has become meanwhile.
+/// Sign-ins still to be moved, as (from, to). Recorded as soon as it is decided: a token refresh on `to` makes its
+/// older sign-in the later file, and must not pass for a newer one.
 static PENDING: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
 fn pending() -> std::sync::MutexGuard<'static, Vec<(String, String)>> {
@@ -30,6 +31,12 @@ fn pending() -> std::sync::MutexGuard<'static, Vec<(String, String)>> {
 /// The person signed in to `login` itself: an older sign-in still waiting must not be written over that.
 pub(super) fn signed_in_to(login: &str) {
     pending().retain(|(_, to)| to != login);
+}
+
+fn owe(from: &str, to: &str) {
+    let mut owed = pending();
+    owed.retain(|(f, _)| f != from);
+    owed.push((from.to_string(), to.to_string()));
 }
 
 /// What the merge of one account does.
@@ -89,6 +96,9 @@ pub(super) fn in_place(state: &AppState, all: &mut [IdentityAccount], planned: M
         return keeping(home, None);
     }
     if super::merge::pane_runs_on(state, &source.id) {
+        if signed_in(&home.status) {
+            owe(&source.id, &home.id);
+        }
         // In use, so its file stays. Agents of a signed-in login change over to it after their turn and it is removed
         // only once the file has moved; a signed-out login changes over to this one instead.
         return match signed_in(&home.status) {
@@ -102,16 +112,19 @@ pub(super) fn in_place(state: &AppState, all: &mut [IdentityAccount], planned: M
         let account = super::merge::key_of(home);
         account.is_some() && account == super::merge::key_of(source) && written(&provider, from) == Some(from_at) && written(&provider, home_dir) == to_at
     };
+    // Before the locks are waited for: a sign-in to `home` meanwhile clears it.
+    owe(&source.id, &home.id);
     // Marked before the move: a stop in between leaves the file where the next pass still finds it.
     set_status(state, &home.id, oauth_status::VALID);
     if let Err(e) = move_sign_in(&provider, Path::new(from), Path::new(home_dir), &unchanged) {
         set_status(state, &home.id, &home.status);
         tracing::warn!(target: "identity", provider = %provider, error = %e, "identity.merge: the new sign-in could not be moved to the login kept");
-        // Something else changed the folders: nothing is decided from what was read before.
-        if !unchanged() {
+        // Another account in one of the folders now: nothing is owed, and nothing is linked on what was read before.
+        let account = super::merge::key_of(home);
+        if account.is_none() || account != super::merge::key_of(source) {
+            signed_in_to(&home.id);
             return Plan::Wait { kept: home.id.clone(), logins: Vec::new() };
         }
-        pending().push((source.id.clone(), home.id.clone()));
         return Plan::Wait { kept: home.id.clone(), logins: others(&home.id) };
     }
     pending().retain(|(from, _)| *from != source.id);

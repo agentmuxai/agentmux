@@ -213,7 +213,7 @@ async fn a_newer_sign_in_a_pane_is_on_is_not_deleted_and_moves_once_the_pane_is_
     login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
     login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
     wrote(&state, "old", "before", 100);
-    wrote(&state, "new", "after", 0);
+    wrote(&state, "new", "after", 10);
     busier(&state, "old");
     agent_def(&state, "a3");
     state.identity_store.agent_identity_link("a3", "new", "claude").unwrap();
@@ -225,6 +225,8 @@ async fn a_newer_sign_in_a_pane_is_on_is_not_deleted_and_moves_once_the_pane_is_
     assert_eq!(ids(&state), ["new", "old"]);
     assert!(holds(&state, "new", "after"), "not taken from under the pane, and not deleted");
 
+    // The kept login's CLI refreshes meanwhile: that is no newer sign-in.
+    wrote(&state, "old", "refreshed", 0);
     crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:desired", json!("stopped"))]);
     merge::run_in(&state, Some(&identities_root()));
 
@@ -263,6 +265,38 @@ async fn a_login_that_became_another_account_while_the_move_waited_is_left_alone
 
     assert!(holds(&state, "old", "team"), "the team account's login holds the personal account's sign-in");
     assert_eq!(ids(&state), ["new", "old"]);
+}
+
+/// The CLI refreshes the kept login while holding the lock the move waits for: the new sign-in still goes in.
+#[cfg(not(target_os = "macos"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refresh_while_the_move_waits_does_not_lose_the_new_sign_in() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    wrote(&state, "old", "before", 100);
+    wrote(&state, "new", "after", 10);
+    agent_def(&state, "a1");
+    state.identity_store.agent_identity_link("a1", "old", "claude").unwrap();
+    let lock = std::path::Path::new(&dir_of(&state, "old")).join(".oauth_refresh.lock");
+    std::fs::create_dir(&lock).unwrap();
+    let refreshing = {
+        let state = state.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            wrote(&state, "old", "refreshed", 0);
+            std::fs::remove_dir(&lock).unwrap();
+        })
+    };
+
+    let answer = call(&state, None, COMMAND_IDENTITY_ACCOUNT_SIGNED_IN, json!({ "account_id": "new" })).await.unwrap();
+    refreshing.join().unwrap();
+    assert_eq!(answer["account_id"], json!("old"), "the pane is not linked to a login that will go");
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["old"]);
+    assert!(holds(&state, "old", "after"));
 }
 
 /// The computer stopped right after the sign-in moved into a login that was signed out, before its status was saved:
