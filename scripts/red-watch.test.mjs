@@ -28,10 +28,17 @@ describe("when a scheduled workflow is red", () => {
         expect(isRed(runs("timed_out", "failure"))).toBe(true);
     });
 
-    it("passes over a cancelled or skipped run: it says nothing either way", () => {
+    it("counts a cancelled run, but not as a failure: three without a success are red, two cancelled are not", () => {
+        expect(isRed(runs("cancelled", "cancelled", "cancelled", "success"))).toBe(true);
+        expect(isRed(runs("cancelled", "failure", "cancelled", "success"))).toBe(true);
+        expect(isRed(runs("cancelled", "cancelled", "success"))).toBe(false);
+        expect(isRed(runs("cancelled", "failure", "success"))).toBe(false);
         expect(isRed(runs("failure", "cancelled", "failure"))).toBe(true);
+    });
+
+    it("passes over a skipped run: it says nothing either way", () => {
         expect(isRed(runs("failure", "skipped", "success"))).toBe(false);
-        expect(isRed(runs("cancelled", "failure", "failure"))).toBe(true);
+        expect(isRed(runs("failure", "skipped", "failure"))).toBe(true);
     });
 
     it("says how many red runs in a row and since when", () => {
@@ -174,10 +181,10 @@ describe("reading more than one page of runs", () => {
         return findReds({ workflows: [w("a.yml")], repo: "agentmuxai/agentmux", get }).then((r) => ({ ...r, asked }));
     };
 
-    it("finds the failures behind a first page of ten cancelled runs", async () => {
+    it("reads past a first page of cancelled runs to the failures and the success behind them", async () => {
         const { reds, unread, asked } = await find([...many(10, "cancelled"), "failure", "failure", "success"]);
         expect(reds.map((r) => r.file)).toEqual(["a.yml"]);
-        expect(reds[0].red).toHaveLength(2);
+        expect(reds[0].red).toHaveLength(12);
         expect(unread).toEqual([]);
         expect(asked).toEqual([1, 2]);
     });
@@ -201,8 +208,8 @@ describe("reading more than one page of runs", () => {
         expect(asked).toEqual([1]);
     });
 
-    it("is unread, not green, when five pages hold only cancelled or skipped runs", async () => {
-        const { reds, unread, asked } = await find(many(60, "cancelled"));
+    it("is unread, not green, when five pages hold only skipped runs", async () => {
+        const { reds, unread, asked } = await find(many(60, "skipped"));
         expect(reds).toEqual([]);
         expect(unread).toEqual(["a.yml"]);
         expect(asked).toEqual([1, 2, 3, 4, 5]);
@@ -222,7 +229,7 @@ describe("reading more than one page of runs", () => {
     });
 
     it("gives no all-clear for a workflow it could not read far enough, so the standing issue stays", async () => {
-        const { get } = paged(runs(...many(60, "cancelled")));
+        const { get } = paged(runs(...many(60, "skipped")));
         await expect(report({ workflows: [w("a.yml")], repo: "agentmuxai/agentmux", get })).rejects.toThrow(/could not be read.*a.yml/);
     });
 });

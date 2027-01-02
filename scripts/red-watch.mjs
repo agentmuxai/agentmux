@@ -2,9 +2,9 @@
 // Copyright 2026, AgentMux Corp
 // SPDX-License-Identifier: Apache-2.0
 
-// The red-nightly rule (docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 6). A scheduled workflow whose last two scheduled
-// runs on main both failed is reported to its owner, as the body of ONE standing issue; nothing is reported while every scheduled
-// workflow is green or has failed only once. A cancelled or skipped run says nothing either way and is passed over.
+// The red-nightly rule (docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 6). ONE standing issue lists, with its owner, each
+// scheduled workflow whose scheduled runs on main have not succeeded since two failures, or for three runs in a row. A cancelled run
+// counts (a job cut off by its time limit ends so) but is not a failure; a skipped one is passed over.
 //
 //   node scripts/red-watch.mjs [--repo agentmuxai/agentmux] [--dir .github/workflows] [--runs 2] [--run-url <url>]
 //
@@ -17,8 +17,8 @@ import { realGet } from "./release-channels.mjs";
 import { code } from "./release-watch.mjs";
 
 const OWNER = /^# owner: (\S+) \(([^)]*)\)[ \t]*$/m;
-const RED = ["failure", "timed_out"];
-const SKIPPED = ["cancelled", "skipped", "neutral", "stale"];
+const FAILED = ["failure", "timed_out"];
+const SKIPPED = ["skipped", "neutral", "stale"];
 const PAGE = 10;
 const MAX_PAGES = 5;
 
@@ -36,25 +36,20 @@ export function scheduledWorkflows(dir) {
 }
 
 /**
- * How a workflow stands, from its completed scheduled runs on main, newest first: `{ red: <consecutive red runs, newest first>, since, ended }`.
- * Runs that were cancelled or skipped are passed over; the streak ends at the first run that is not red, and `ended` says one was found.
+ * How a workflow stands, from its completed scheduled runs on main, newest first: `{ red: <runs since the last success>, since, ended }`.
+ * `ended` says a success was found.
  */
 export function streak(runs) {
     const counted = runs.filter((r) => !SKIPPED.includes(r.conclusion));
-    const red = [];
-    let ended = false;
-    for (const r of counted) {
-        if (!RED.includes(r.conclusion)) {
-            ended = true;
-            break;
-        }
-        red.push(r);
-    }
-    return { red, since: red.length ? red[red.length - 1].created_at : null, ended };
+    const success = counted.findIndex((r) => r.conclusion === "success");
+    const red = success === -1 ? counted : counted.slice(0, success);
+    return { red, since: red.length ? red[red.length - 1].created_at : null, ended: success !== -1 };
 }
 
-/** Is a workflow red by the rule: at least `need` red scheduled runs in a row, the newest first. */
-export const isRed = (runs, need = 2) => streak(runs).red.length >= need;
+/** Is a streak red: `need` failures in it, or one run more than that without a success. */
+const redStreak = ({ red }, need) => red.length > need || red.filter((r) => FAILED.includes(r.conclusion)).length >= need;
+
+export const isRed = (runs, need = 2) => redStreak(streak(runs), need);
 
 /** The issue's body, or "" when no workflow is red. `reds` is `[{ file, owner, leader, red: [run], since }]`. */
 export function render({ reds, need = 2, runUrl = "", repo = "agentmuxai/agentmux" }) {
@@ -62,9 +57,9 @@ export function render({ reds, need = 2, runUrl = "", repo = "agentmuxai/agentmu
     const lines = [
         `## ${reds.length === 1 ? "A scheduled workflow is" : `${reds.length} scheduled workflows are`} red`,
         "",
-        `Each failed its last ${need} scheduled runs on main. The owner is named in the workflow's header. This issue closes by itself when every scheduled workflow's latest run has passed.`,
+        `None has succeeded on main since ${need} failed scheduled runs, or for ${need + 1} runs in a row (a cancelled run counts). The owner is named in the workflow's header. This issue closes by itself when no workflow is left.`,
         "",
-        "| Workflow | Owner | Red runs in a row | Red since | Latest run |",
+        "| Workflow | Owner | Runs without a success | Since | Latest run |",
         "|---|---|---|---|---|",
     ];
     for (const w of reds) {
@@ -82,10 +77,9 @@ async function json(get, url) {
 }
 
 /**
- * A workflow's streak, read page by page until a run ends it (one that is neither red nor passed over) or its history is used up, at most
- * MAX_PAGES pages. The newest runs can all be cancelled or skipped, with the failures behind them, so one page can't say. When the limit
- * is reached with no ending run: a streak that already has `need` red runs is red (its length and start are a lower bound); otherwise the
- * history is not read far enough to say, so this throws, and the caller counts the workflow as unread, never as green.
+ * A workflow's streak, read page by page until a success ends it or its history is used up, at most MAX_PAGES pages. When the limit
+ * is reached with no success: a streak already red stays red (its length and start are a lower bound); otherwise the history is not
+ * read far enough to say, so this throws, and the caller counts the workflow as unread, never as green.
  */
 async function readStreak(get, repo, file, need) {
     const runs = [];
@@ -96,8 +90,8 @@ async function readStreak(get, repo, file, need) {
         if (s.ended || got.length < PAGE) return s;
     }
     const s = streak(runs);
-    if (s.red.length >= need) return s;
-    throw new Error(`the last ${runs.length} scheduled runs of ${file} are all cancelled or skipped, or fewer than ${need} red: not read far enough to say`);
+    if (redStreak(s, need)) return s;
+    throw new Error(`the last ${runs.length} scheduled runs of ${file} are nearly all skipped: not read far enough to say`);
 }
 
 /**
@@ -110,7 +104,7 @@ export async function findReds({ workflows, repo, get, need = 2 }) {
     for (const w of workflows) {
         try {
             const s = await readStreak(get, repo, w.file, need);
-            if (s.red.length >= need) reds.push({ ...w, ...s });
+            if (redStreak(s, need)) reds.push({ ...w, ...s });
         } catch (e) {
             console.error(`${w.file}: ${e.message}`);
             unread.push(w.file);
