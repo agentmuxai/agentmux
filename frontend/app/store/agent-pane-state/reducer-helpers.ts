@@ -63,12 +63,13 @@ export function activityWithTool(
         i >= 0
             ? a.tools.map((t, j) => (j === i ? { ...t, activity, name: c.name, ...command, ...(c.parentId ? { parentId: c.parentId } : {}) } : t))
             : [...a.tools, { id: c.id ?? null, activity, name: c.name, ...command, startedAt: nowMs, ...(c.parentId ? { parentId: c.parentId } : {}) }];
+    const toolCalls = (a.toolCalls ?? 0) + (i >= 0 ? 0 : 1);
     // Only a call that carries its list sets the plan: the empty placeholder
     // must not wipe the plan already there.
     if (c.name === "TodoWrite" && Array.isArray(c.params?.todos)) {
-        return { ...a, tools, plan: planFromTodoWrite(c.params), planAt: nowMs };
+        return { ...a, tools, toolCalls, plan: planFromTodoWrite(c.params), planAt: nowMs };
     }
-    return { ...a, tools };
+    return { ...a, tools, toolCalls };
 }
 
 /** A tool call ends: by id when known, else the oldest. */

@@ -75,8 +75,8 @@ describe("useFocusRepoll", () => {
 
 describe("useHeldMessageDelivery", () => {
     function mount(held: boolean) {
-        const [state, setState] = createStore<{ currentTool: string | null; turnPhase: { kind: string } }>({
-            currentTool: null,
+        const [state, setState] = createStore<{ activity: { toolCalls?: number }; turnPhase: { kind: string } }>({
+            activity: {},
             turnPhase: { kind: "Streaming" },
         });
         const flushHeld = vi.fn();
@@ -96,9 +96,9 @@ describe("useHeldMessageDelivery", () => {
 
     it("delivers held messages at the next tool-call boundary", () => {
         const m = mount(true);
-        m.setState("currentTool", "Bash");
+        m.setState("activity", { toolCalls: 1 });
         expect(m.flushHeld).toHaveBeenCalledTimes(1);
-        m.setState("currentTool", "Bash"); // same tool: not a new boundary
+        m.setState("activity", { toolCalls: 1 }); // the same call: not a new boundary
         expect(m.flushHeld).toHaveBeenCalledTimes(1);
         m.dispose();
     });
@@ -119,7 +119,7 @@ describe("useHeldMessageDelivery", () => {
 
     it("does nothing mid-turn with nothing held", () => {
         const m = mount(false);
-        m.setState("currentTool", "Read");
+        m.setState("activity", { toolCalls: 1 });
         expect(m.flushHeld).not.toHaveBeenCalled();
         expect(m.flushRefresh).not.toHaveBeenCalled();
         m.dispose();
@@ -202,7 +202,7 @@ describe("a message held by a pane left on Working with no turn running", () => 
     function mount() {
         vi.useFakeTimers();
         const [state, setState] = createStore({
-            currentTool: null,
+            activity: {},
             turnPhase: { kind: "Streaming" },
             lastEventMs: 1,
             compacting: null as object | null,

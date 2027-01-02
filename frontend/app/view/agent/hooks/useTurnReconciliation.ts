@@ -154,12 +154,14 @@ export function useHeldMessageDelivery(opts: {
     askWhileHeld(opts);
     // A reload would drop them: they live only in this page.
     onCleanup(registerRecycleBlocker(() => (opts.hasHeldMessages() ? "a message is waiting to be sent" : null)));
-    let prevTool: string | null = null;
+    let prevToolCalls = 0;
     createEffect(() => {
-        const tool = paneModel.state.currentTool;
+        // Counted, not told by the running tool: one call's end and the next one's start often come in one batch, and then
+        // two calls of the same tool look like one.
+        const toolCalls = paneModel.state.activity.toolCalls ?? 0;
         const phaseKind = paneModel.state.turnPhase.kind;
-        const newToolCall = tool !== null && tool !== prevTool;
-        prevTool = tool;
+        const newToolCall = toolCalls > prevToolCalls;
+        prevToolCalls = toolCalls;
         const turnIdle = phaseKind === "Idle" || phaseKind === "Done";
         if ((newToolCall || turnIdle) && opts.hasHeldMessages()) {
             void opts.flushHeldMessages();
