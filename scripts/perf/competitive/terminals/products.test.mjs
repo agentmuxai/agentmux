@@ -4,15 +4,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { productsOn } from "./products.mjs";
 
-/** A Warp with `panes` terminals that shows extra shells for a while after a start and after each split. */
+/** A Warp with `panes` terminals that shows extra shells for a while after a start and a split, and loses keys while a pane closes. */
 function warp(panes) {
-    let extra = 6;
+    let extra = 6, closing = 0;
     const ask = async (line) => {
         if (line.startsWith("combo")) [panes, extra] = [panes + 1, 4];
-        if (line === "enter") panes--;
+        if (line === "enter" && !closing) closing = 3;
         return { ok: true };
     };
-    const shells = async () => panes + (extra > 0 ? extra-- : 0);
+    const shells = async () => {
+        if (closing && !--closing) panes--;
+        return panes + (extra > 0 ? extra-- : 0);
+    };
     return { run: { watch: { ask } }, shells, panes: () => panes };
 }
 

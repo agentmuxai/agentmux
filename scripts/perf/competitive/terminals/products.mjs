@@ -133,17 +133,18 @@ export function productsOn(os, where, work, env = process.env) {
                 const run = await start({});
                 await sleep(12000);
                 if (n) {
-                    const have = await settled(run, shells);
-                    // one press for each terminal missing or to spare; one that could not be sent is tried again
-                    for (let left = Math.abs(n - have), tries = 0; left > 0 && tries < 8; tries++) {
-                        if (!(await run.watch.ask("front", "front"))?.ok) continue;
+                    // one press at a time, and the next once its terminal has come or gone: keys typed into a pane that is closing are lost
+                    for (let have = await settled(run, shells), tries = 0; have !== n && tries < 10; tries++) {
+                        if (!(await run.watch.ask("front", "front"))?.ok) { await sleep(500); continue; }
                         if (have < n) await run.watch.ask(`combo ${os === "macos" ? "cmd+d" : "ctrl+shift+d"}`, "combo");
                         else {
                             await run.watch.ask("key exit", "typed");
                             await run.watch.ask("enter", "entered");
                         }
-                        left--;
-                        await sleep(2500);
+                        const before = have;
+                        for (let i = 0; i < 20 && have === before; i++) { await sleep(1000); have = await shells(run); }
+                        // where shells are what is counted, the first change may be a passing one
+                        have = await settled(run, shells);
                     }
                     await settled(run, shells);
                 }
