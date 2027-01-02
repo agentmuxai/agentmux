@@ -7,7 +7,8 @@
 //   node rerun.mjs --out <new folder> [--last <folder of the last time>] --host <name> --agentmux P [--wave P] [--warp P]
 //
 // Give each app as a copy of its own, never the one somebody works in.
-// Only the apps given are run; each takes about 25 minutes. A run already in <out>/runs is kept unless it failed, so a stopped command can be
+// Only the apps given are run; all three take about an hour on a quiet computer, and far longer on a busy one.
+// A run already in <out>/runs is kept unless it failed, so a stopped command can be
 // started again. The options of compare.mjs can be added and win over the defaults here.
 
 import { execFileSync } from "node:child_process";
