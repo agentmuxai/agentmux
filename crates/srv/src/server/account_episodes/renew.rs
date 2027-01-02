@@ -34,10 +34,11 @@ pub(super) enum Plan {
     Wait { kept: String, logins: Vec<String> },
 }
 
-/// How many agents hold the merge to this login. None for Claude on macOS: its login is in the Keychain, which is
-/// never read, so nothing can be moved and the newest is kept.
+/// How many agents hold the merge to this login. None where a sign-in can't be moved, so the newest is kept:
+/// Claude on macOS (the Keychain, never read) and a sign-in sealed at rest, which may have no file.
 pub(super) fn held(state: &AppState, a: &IdentityAccount) -> usize {
-    if canonical(&a.provider) == "claude" && cfg!(target_os = "macos") {
+    let provider = canonical(&a.provider);
+    if (provider == "claude" && cfg!(target_os = "macos")) || crate::identity::signin_seal::seals(&provider) {
         return 0;
     }
     super::merge::agents_on(state, &a.id).len()

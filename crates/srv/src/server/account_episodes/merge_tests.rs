@@ -560,6 +560,21 @@ async fn two_codex_logins_of_one_workspace_merge() {
     assert_eq!(ids(&state), ["new"]);
 }
 
+/// Codex seals its sign-in at rest, so there may be no file to move: the newer login is the one kept.
+#[tokio::test]
+async fn a_newer_codex_sign_in_is_not_removed_for_the_login_the_agents_are_on() {
+    let state = test_state();
+    codex_login(&state, "old", "me@example.com", Some("ws-1"), 1);
+    codex_login(&state, "new", "me@example.com", Some("ws-1"), 2);
+    agent_def(&state, "a1");
+    state.identity_store.agent_identity_link("a1", "old", "codex").unwrap();
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["new"]);
+    assert_eq!(linked_account(&state, "a1"), ["new"]);
+}
+
 /// A merge of two logins of one account moves the agents by itself: nobody chose anything for them.
 #[tokio::test]
 async fn a_merge_keeps_the_route_a_moved_agent_waits_for() {
