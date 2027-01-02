@@ -185,8 +185,10 @@ async fn a_sign_in_whose_account_has_no_address_yet_is_still_paired_with_the_one
     assert!(holds(&state, "old", "after"));
 }
 
+/// Stopped agents on both logins: the login with more of them stays, and it takes the newest sign-in.
+#[cfg(not(target_os = "macos"))]
 #[tokio::test]
-async fn with_agents_on_both_logins_the_one_with_more_is_kept_and_no_file_is_taken() {
+async fn with_stopped_agents_on_both_logins_the_newest_sign_in_is_not_deleted() {
     let state = test_state();
     login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
     login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
@@ -198,11 +200,88 @@ async fn with_agents_on_both_logins_the_one_with_more_is_kept_and_no_file_is_tak
 
     merge::run_in(&state, Some(&identities_root()));
 
-    if cfg!(not(target_os = "macos")) {
-        assert_eq!(ids(&state), ["old"]);
-        assert_eq!(linked_account(&state, "a3"), ["old"]);
-        assert!(holds(&state, "old", "before"), "a login something runs on keeps its own file");
-    }
+    assert_eq!(ids(&state), ["old"]);
+    assert!(holds(&state, "old", "after"));
+    assert_eq!(linked_account(&state, "a3"), ["old"]);
+}
+
+/// The newest sign-in is on a login a pane is on: its file can't be taken, so that login stays until it can.
+#[cfg(not(target_os = "macos"))]
+#[tokio::test]
+async fn a_newer_sign_in_a_pane_is_on_is_not_deleted_and_moves_once_the_pane_is_stopped() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    wrote(&state, "old", "before", 100);
+    wrote(&state, "new", "after", 0);
+    busier(&state, "old");
+    agent_def(&state, "a3");
+    state.identity_store.agent_identity_link("a3", "new", "claude").unwrap();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "a3", "Agent a3", "new", None, true).await;
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["new", "old"]);
+    assert!(holds(&state, "new", "after"), "not taken from under the pane, and not deleted");
+
+    crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:desired", json!("stopped"))]);
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["old"]);
+    assert!(holds(&state, "old", "after"));
+    cleanup(&[&block]);
+}
+
+/// While the move waits for the CLI's lock, the login kept is signed in to another account in the same folder. The
+/// sign-in of the first account does not go into it.
+#[cfg(not(target_os = "macos"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_login_that_became_another_account_while_the_move_waited_is_left_alone() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    wrote(&state, "old", "before", 100);
+    wrote(&state, "new", "after", 0);
+    agent_def(&state, "a1");
+    state.identity_store.agent_identity_link("a1", "old", "claude").unwrap();
+    let dir = std::path::PathBuf::from(dir_of(&state, "old"));
+    std::fs::create_dir(dir.join(".oauth_refresh.lock")).unwrap();
+    let signing_in = {
+        let (state, dir) = (state.clone(), dir.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let other = json!({ "oauthAccount": { "emailAddress": "me@example.com", "accountUuid": "u1", "organizationUuid": "team" } });
+            std::fs::write(dir.join(".claude.json"), other.to_string()).unwrap();
+            wrote(&state, "old", "team", 0);
+            std::fs::remove_dir(dir.join(".oauth_refresh.lock")).unwrap();
+        })
+    };
+
+    merge::run_in(&state, Some(&identities_root()));
+    signing_in.join().unwrap();
+
+    assert!(holds(&state, "old", "team"), "the team account's login holds the personal account's sign-in");
+    assert_eq!(ids(&state), ["new", "old"]);
+}
+
+/// The computer stopped right after the sign-in moved into a login that was signed out, before its status was saved:
+/// the agents end on the login that holds the sign-in.
+#[cfg(not(target_os = "macos"))]
+#[tokio::test]
+async fn a_renewal_of_a_signed_out_login_cut_off_after_the_move_keeps_the_sign_in() {
+    let state = test_state();
+    login(&state, "old", "needs_reauth", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    wrote(&state, "old", "after", 0);
+    std::fs::remove_file(sign_in_path(&state, "new")).unwrap();
+    agent_def(&state, "a1");
+    state.identity_store.agent_identity_link("a1", "old", "claude").unwrap();
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    let on = linked_account(&state, "a1");
+    assert!(holds(&state, &on[0], "after"), "the agent is on login {on:?}, which has no sign-in; logins left: {:?}", ids(&state));
 }
 
 #[cfg(not(target_os = "macos"))]

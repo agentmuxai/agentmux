@@ -8,7 +8,8 @@
 //!
 //! - the agents on a removed login move to the one kept, after their turn, like any account switch
 //!   (`AfterTurn`): an agent in a turn is never restarted under it;
-//! - the removed login goes only once no agent is linked to it and no pane runs on it. Until then it
+//! - the removed login goes only once no agent is linked to it, no pane runs on it and no newest
+//!   sign-in is still to be moved out of it (`renew`). Until then it
 //!   stays, and the next pass finishes the job;
 //! - nothing is revoked at the provider: a copy of a login shares the refresh token, so revoking the
 //!   copy would sign the login kept out;
@@ -48,7 +49,7 @@ pub(super) fn is_actor(actor: &str) -> bool {
     actor == ACTOR
 }
 
-fn key_of(a: &IdentityAccount) -> Option<String> {
+pub(super) fn key_of(a: &IdentityAccount) -> Option<String> {
     match &a.secret_ref {
         SecretRef::OAuthConfigDir { dir } => merge_key_from_oauth_dir(&canonical(&a.provider), dir),
         _ => None,
@@ -100,14 +101,14 @@ pub(super) fn run_in(state: &AppState, identities_root: Option<&std::path::Path>
     let mut waiting = Vec::new();
     for m in merges {
         match renew::in_place(state, &mut all, m) {
-            renew::Plan::Keep(m) => merge(state, identities_root, &all, &m),
+            renew::Plan::Keep(m, hold) => merge(state, identities_root, &all, &m, hold.as_deref()),
             renew::Plan::Wait { kept, logins } => waiting.extend(logins.into_iter().map(|login| (login, kept.clone()))),
         }
     }
     waiting
 }
 
-fn merge(state: &AppState, root: Option<&std::path::Path>, all: &[IdentityAccount], m: &Merge) {
+fn merge(state: &AppState, root: Option<&std::path::Path>, all: &[IdentityAccount], m: &Merge, hold: Option<&str>) {
     let Some(keep) = all.iter().find(|a| a.id == m.keep) else { return };
     let provider = canonical(&keep.provider);
     let same_provider: Vec<IdentityAccount> = all.iter().filter(|a| canonical(&a.provider) == provider).cloned().collect();
@@ -141,8 +142,8 @@ fn merge(state: &AppState, root: Option<&std::path::Path>, all: &[IdentityAccoun
             }
         }
         settle_pinned(state, all, dup, &provider);
-        // Still wanted: an agent not moved yet (its turn runs), or a pane launched on it.
-        if !agents_on(state, &dup.id).is_empty() || pane_runs_on(state, &dup.id) {
+        // Still wanted: a sign-in not moved yet, an agent not moved yet (its turn runs), or a pane launched on it.
+        if hold == Some(dup.id.as_str()) || !agents_on(state, &dup.id).is_empty() || pane_runs_on(state, &dup.id) {
             continue;
         }
         remove(state, root, keep, dup, &provider, moved.len());
