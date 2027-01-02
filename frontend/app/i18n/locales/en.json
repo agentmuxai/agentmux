@@ -10777,6 +10777,7 @@
     "emptyTab.chooseAi": "Choose your AI",
     "emptyTab.signedOut": "You're not signed in to {{provider}}.",
     "emptyTab.signIn": "Sign in",
+    "emptyTab.kept": "What you typed is kept for when this tab is empty again",
     "emptyTab.held": "Sent once you're signed in:",
     "emptyTab.useAnother": "Use another AI",
     "emptyTab.limit": "Your {{provider}} limit is used up.",

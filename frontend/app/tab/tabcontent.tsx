@@ -41,7 +41,8 @@ import { createMemo, createSignal, Show } from "solid-js";
 import type { JSX } from "solid-js";
 import { TmuxLinkBanner } from "./tmux-tab-parts";
 import { useTmuxWindowSize } from "./tmux-window-size";
-import { emptyTabStartOn } from "@/app/view/start/empty-tab";
+import { paneOnItsWay } from "@/app/store/filling-tab";
+import { emptyTabStartOn } from "@/app/view/start/empty-tab-setting";
 import { EmptyTabStart } from "@/app/view/start/EmptyTabStart";
 
 /**
@@ -259,7 +260,10 @@ function TabContent(props: { tabId: string }): JSX.Element {
                     when={s.isEmpty()}
                     fallback={<TabPanes s={s} />}
                 >
-                    <Show when={emptyTabStartOn()} fallback={<EmptyTabIdentity />}>
+                    <Show
+                        when={emptyTabStartOn() && !paneOnItsWay(props.tabId) && !s.tabData()?.meta?.["tmux:link"]}
+                        fallback={<EmptyTabIdentity />}
+                    >
                         <EmptyTabStart tabId={props.tabId} identity={<div class="start-identity"><IdentityLines /></div>} />
                     </Show>
                 </Show>

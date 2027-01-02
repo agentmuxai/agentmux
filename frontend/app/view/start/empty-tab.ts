@@ -19,10 +19,6 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { giveWords } from "@/app/store/words-for-pane";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 
-export const EMPTY_TAB_SETTING = "window:emptytabstart";
-
-export const emptyTabStartOn = (): boolean => (atoms.settingsAtom() as Record<string, unknown> | null)?.[EMPTY_TAB_SETTING] !== false;
-
 // Kept for the life of the window, so a later tab draws at once with what the last one read.
 const [agents, setAgents] = createSignal<AgentDefinition[]>();
 

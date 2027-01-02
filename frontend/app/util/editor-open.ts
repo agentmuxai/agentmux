@@ -10,6 +10,7 @@
  * the rules are SPEC_MEDIA_OPEN_SHOWS_THE_MEDIA_PANE_2026_10_12.md §3.1, §4.1.
  */
 
+import { fillingNewTab } from "@/app/store/filling-tab";
 import { workspace } from "@/app/store/global";
 import { setActiveTab } from "@/app/store/tab-actions";
 import { setBlockMeta } from "@/app/store/block-meta";
@@ -125,22 +126,13 @@ export async function openFileInNewTab(filePath: string): Promise<void> {
     const ws = workspace();
     if (!ws) return;
     try {
-        const tabId = await WorkspaceService.CreateTab(ws.oid, "", true, false);
-        const layoutModel = await waitForLayoutModel(tabId);
-        if (!layoutModel) return; // Tab never propagated — nothing safe to do.
-        await createBlockOnModel(
-            tabId,
-            layoutModel,
-            {
-                meta: {
-                    view: "editor",
-                    file: filePath,
-                },
-            },
-            null,
-            null,
-        );
-        await setActiveTab(tabId);
+        await fillingNewTab(async () => {
+            const tabId = await WorkspaceService.CreateTab(ws.oid, "", true, false);
+            const layoutModel = await waitForLayoutModel(tabId);
+            if (!layoutModel) return; // Tab never propagated — nothing safe to do.
+            await createBlockOnModel(tabId, layoutModel, { meta: { view: "editor", file: filePath } }, null, null);
+            await setActiveTab(tabId);
+        });
     } catch {
         // Fail silently, consistent with the file tree's other pane.open callers.
     }

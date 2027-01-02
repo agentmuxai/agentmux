@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
     settled: [] as (() => void)[],
 }));
 
+// Off here: these tests build the tab with the default panes.
+vi.mock("@/app/view/start/empty-tab-setting", () => ({ emptyTabStartOn: () => false }));
 vi.mock("./window-identity", async () => {
     const { createSignal } = await import("solid-js");
     const [activeTabId, setActive] = createSignal("tab-a");

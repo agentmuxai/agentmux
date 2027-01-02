@@ -34,7 +34,10 @@ One centred column, the same one the first start uses:
 - **New agent, Open a folder, Terminal, Browser** do what the same items in the menus do.
 - **Waiting is told in words** ("Waiting for you: ..."), and its row has its own colour and icon. Colour is never the only sign.
 - **The version line** (`user@host`, version) stays, small and faint at the bottom, with the text it has today.
-- **Switched off** (the link, or Settings > Appearance) the tab looks as it does today.
+- **A new tab is empty.** With the screen on, `+` and Ctrl+Shift+T add a tab with no panes, which shows it. A window's
+  first tab, restored and torn-off tabs, and tabs opened for a pane or by an agent are made as before.
+- **Switched off** (the link, or Settings > Appearance) an empty tab looks as before, and a new tab opens with the
+  three default panes (agent, CPU, Fleet).
 
 ### 2.1 When the foreman can't answer, and a second window
 
@@ -92,5 +95,9 @@ In a test copy: a new install from screen 1 to the greeting, then a new tab. Box
 - **Open a folder** asks for a folder and opens the Files pane there.
 - **Pick up again** lists agents only. Folder rows wait for two things that do not exist: a folder field in New agent,
   and a record of folders used. Spawned workers and agents moved to another computer get no row.
-- **The switch** is `window:emptytabstart` (Settings > Appearance).
+- **The switch** is `window:emptytabstart` (Settings > Appearance). It is read when the new tab is asked for; settings
+  not yet loaded count as on.
+- **Keys pressed while the new tab is made** are typed into its box, not into the pane still on screen. Enter pressed
+  then is dropped.
+- **A pane that takes the tab** while words are in the box keeps them for when the tab is empty again, and says so.
 - **AgentMux Web** shows the box when there is a foreman, and no "Choose your AI" when there is none (first start spec §9).

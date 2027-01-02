@@ -6,13 +6,14 @@
  * (SPEC_FRIENDLY_START_2026_12_31.md §2, §2.1, §3). The words are the person's own: the foreman's pane sends them.
  */
 
-import { createSignal, For, type JSX, Match, onMount, Show, Switch } from "solid-js";
+import { createEffect, createSignal, For, type JSX, Match, onCleanup, Show, Switch } from "solid-js";
 
 import { Button, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { createBlock } from "@/app/store/block-layout-actions";
 import { firstStartOffered, firstStartUnspoken } from "@/app/store/first-start-state";
-import { atoms, getApi } from "@/app/store/global";
+import { pushNotification } from "@/app/store/flash-notifications";
+import { atoms, getApi, MOS } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { hostLacks } from "@/util/host-caps";
@@ -20,7 +21,6 @@ import { hostLacks } from "@/util/host-caps";
 import {
     askForeman,
     chooseAi,
-    EMPTY_TAB_SETTING,
     foreman,
     type Foreman,
     goToForeman,
@@ -29,12 +29,11 @@ import {
     runtimeOf,
     signInForeman,
 } from "./empty-tab";
+import { EMPTY_TAB_SETTING } from "./empty-tab-setting";
 import { CHOICES } from "./first-start";
 import { PickUp } from "./PickUp";
 import { StartColumn } from "./StartColumn";
-
-/** Words not yet delivered, by tab: kept while the tab is open, gone with a restart. */
-const drafts = new Map<string, string>();
+import { draftOf, setDraft } from "./tab-draft";
 
 /** With nothing done yet the foreman has nothing to report, so the offers differ. */
 const FIRST_ASKS = ["firstStart.start.project", "firstStart.start.new", "firstStart.start.around"] as const;
@@ -47,17 +46,34 @@ function limitLine(provider: string, resetsAt: number | undefined): string {
 }
 
 function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
-    const [words, setWords] = createSignal(drafts.get(props.tabId) ?? "");
+    const words = () => draftOf(props.tabId);
     const [busy, setBusy] = createSignal(false);
     const [failed, setFailed] = createSignal(false);
     const row = () => runtimeOf(props.who.agent_id);
     const provider = () => CHOICES.find((c) => c.id === row()?.provider)?.name ?? row()?.provider ?? "";
     const limited = () => row()?.detail === "usage_limit";
     const signedOut = () => row()?.detail === "needs_login";
-    const typed = (value: string) => {
-        drafts.set(props.tabId, value);
-        setWords(value);
-    };
+    const typed = (value: string) => setDraft(props.tabId, value);
+    let box: HTMLInputElement | undefined;
+    // Each time the tab comes on screen, and when the box appears on it.
+    createEffect(() => {
+        if (atoms.activeTabId() !== props.tabId) return;
+        queueMicrotask(() => atoms.activeTabId() === props.tabId && box?.focus());
+    });
+    // A pane that takes this tab hides the box: say the words are kept.
+    onCleanup(() => {
+        const tab = MOS.getObjectValue<Tab>(MOS.makeORef("tab", props.tabId));
+        const left = draftOf(props.tabId);
+        if (!left || busy() || !tab?.blockids?.length) return;
+        pushNotification({
+            icon: "fa-keyboard",
+            title: t("emptyTab.kept"),
+            message: left,
+            timestamp: new Date().toISOString(),
+            type: "info",
+            expiration: Date.now() + 8000,
+        });
+    });
     // The tab is no longer empty once the foreman opens in it, so this box may be gone when the answer comes.
     const hand = async (text: string): Promise<boolean> => {
         if (!text || busy() || limited()) return false;
@@ -69,10 +85,7 @@ function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
     };
     const submit = async (e: Event) => {
         e.preventDefault();
-        if (await hand(words().trim())) {
-            drafts.delete(props.tabId);
-            setWords("");
-        }
+        if (await hand(words().trim())) typed("");
     };
     const ask = async (key: (typeof FIRST_ASKS)[number] | (typeof LATER_ASKS)[number]) => {
         // With no folder window (AgentMux Web) the words go without a path and the foreman asks.
@@ -89,7 +102,7 @@ function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
                     placeholder={t("emptyTab.placeholder")}
                     aria-label={t("emptyTab.placeholder")}
                     data-testid="empty-tab-box"
-                    ref={(el: HTMLInputElement) => queueMicrotask(() => atoms.activeTabId() === props.tabId && el.focus())}
+                    ref={(el: HTMLInputElement) => (box = el)}
                 />
                 <Button type="submit" tone="accent" disabled={busy() || limited()}>
                     {t("emptyTab.ask")}
@@ -164,8 +177,14 @@ function Foot(props: { identity: JSX.Element }): JSX.Element {
 
 /** `identity`: the `user@host` and version lines an empty tab has always shown. */
 export function EmptyTabStart(props: { tabId: string; identity: JSX.Element }): JSX.Element {
-    // reactive-coverage: one-shot read as the tab is drawn; the next empty tab reads again
-    onMount(() => void loadForeman());
+    createEffect(() => {
+        if (atoms.activeTabId() !== props.tabId) return;
+        // The pane left behind may still hold the keyboard.
+        const held = document.activeElement as HTMLElement | null;
+        if (!held?.closest('[role="dialog"]')) held?.blur();
+        // Read again each time the tab comes on screen: the agents may have changed since.
+        void loadForeman();
+    });
     return (
         <StartColumn testId="empty-tab-start" title={t("firstStart.greeting.question")} links={<Foot identity={props.identity} />}>
             <Switch>
@@ -176,7 +195,7 @@ export function EmptyTabStart(props: { tabId: string; identity: JSX.Element }): 
                     </Button>
                 </Match>
             </Switch>
-            <PickUp />
+            <PickUp tabId={props.tabId} />
         </StartColumn>
     );
 }

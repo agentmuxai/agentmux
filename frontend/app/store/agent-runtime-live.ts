@@ -5,6 +5,7 @@
 // and a timer. One store serves the window (the status bar, My Agents and the Swarm read it), so
 // srv is asked once and each agent's event is followed once.
 
+import { fillingNewTab } from "@/app/store/filling-tab";
 import { t } from "@/app/i18n/i18n";
 import { deleteLayoutModelForTab } from "@/layout/index";
 import { isUnplacedShow, isWorkspaceClosedFailure, revealFailureText, slowShowText } from "@/app/selection/reveal-failure";
@@ -111,7 +112,12 @@ export async function openAgentInActiveTab(
  *  existing-pane path instead: srv would reuse that pane for the open either way, and a tab created first
  *  would be left empty, one per repeated Open (#50143). A failed open likewise closes the tab it made, so no
  *  empty tab is left behind. */
-export async function openAgentInNewTab(agent: Pick<AgentRuntime, "agent_id" | "name">): Promise<string | undefined> {
+export function openAgentInNewTab(agent: Pick<AgentRuntime, "agent_id" | "name">): Promise<string | undefined> {
+    // Its tab is empty until the agent's pane lands.
+    return fillingNewTab(() => agentInNewTab(agent));
+}
+
+async function agentInNewTab(agent: Pick<AgentRuntime, "agent_id" | "name">): Promise<string | undefined> {
     const ws = workspace();
     if (!ws) return t("agentRuntime.noWindow");
     const existingBlockId = sharedAgentRuntime()

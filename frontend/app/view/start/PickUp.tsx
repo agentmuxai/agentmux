@@ -4,7 +4,7 @@
 /** The empty tab's short list of agents to go back to. It shows only what is already known: no spinner, and no
  *  heading with nothing under it. */
 
-import { createMemo, createSignal, Index, type JSX, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, Index, type JSX, Show } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -12,7 +12,7 @@ import { openDestination } from "@/app/deeplinks/open";
 import { goToAgent } from "@/app/modals/palette-agents";
 import { attentionItems } from "@/app/notification/attention-list";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
-import { MOS } from "@/app/store/global";
+import { atoms, MOS } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { readPaneSummary } from "@/app/store/swarm-line";
@@ -43,9 +43,11 @@ function note(row: PickUpRow): string {
     return readPaneSummary(meta) ?? (row.state === "working" ? t("emptyTab.working") : "");
 }
 
-export function PickUp(): JSX.Element {
-    // reactive-coverage: one-shot read as the tab is drawn, for last-active times only; the rows follow srv's events
-    onMount(() => void loadHistory());
+export function PickUp(props: { tabId: string }): JSX.Element {
+    // Last-active times, read each time the tab comes on screen; the rows follow srv's events.
+    createEffect(() => {
+        if (atoms.activeTabId() === props.tabId) void loadHistory();
+    });
     const list = createMemo(() => pickUp(attentionItems(), sharedAgentRuntime().rows(), knownAgents(), history()));
     const showFleet = () => void openDestination({ view: "swarm" }, { source: { kind: "person", via: "click" } });
     return (

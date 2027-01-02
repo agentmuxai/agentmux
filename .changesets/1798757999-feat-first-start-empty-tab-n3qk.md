@@ -1,4 +1,4 @@
 ---
 type: minor
 ---
-feat(first-start): an empty tab offers a box for your foreman, things to ask it, agents to pick up again, and ways to start; it can be switched off
+feat(first-start): a new tab now opens with a start screen instead of three panes: a box for your foreman, things to ask it, agents to pick up again, and ways to start. Switching the screen off brings the three panes back

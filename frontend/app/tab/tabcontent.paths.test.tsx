@@ -121,7 +121,7 @@ vi.mock("@/app/store/contextmenu", () => ({ ContextMenuModel: { showLiveContextM
 vi.mock("@/app/window/action-widgets-config", () => ({ buildPaneWidgetMenuItems: h.buildMenu }));
 vi.mock("@/store/block-layout-actions", () => ({ createNewPaneBlock: h.createNewPaneBlock }));
 // These pin the tab with the start screen switched off (the identity panel); EmptyTabStart has its own tests.
-vi.mock("@/app/view/start/empty-tab", () => ({ emptyTabStartOn: () => h.startOn }));
+vi.mock("@/app/view/start/empty-tab-setting", () => ({ emptyTabStartOn: () => h.startOn }));
 vi.mock("@/app/view/start/EmptyTabStart", () => ({
     EmptyTabStart: (props: { tabId: string; identity: JSX.Element }) => (
         <div data-testid="empty-tab-start" data-tab={props.tabId}>{props.identity}</div>
