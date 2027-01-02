@@ -302,7 +302,7 @@ pub(crate) async fn agent_bulk_stop(
     let mut result = if at_once.is_empty() {
         FleetActionResult::default()
     } else {
-        super::fleet::fleet_bulk_stop_impl(state, at_once, signal, staged.clone()).await
+        super::fleet::fleet_bulk_stop_impl(state, at_once, signal, staged.clone(), false).await
     };
     if let Some(by) = by {
         let (now, pending) = super::fleet::fleet_stop_keep_pane_with_override(state, &by, waits, signal, staged).await;

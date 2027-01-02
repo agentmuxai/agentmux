@@ -454,8 +454,7 @@ fn register_fleet_bulk_stop(engine: &Arc<WshRpcEngine>, state: &AppState) {
                 if !ctx.agent_id.trim().is_empty() {
                     return super::agent_io::agent_bulk_stop(&state, &ctx.agent_id, cmd.targets, cmd.signal.as_deref(), cmd.staged).await;
                 }
-                cmd.targets.iter().for_each(|block| crate::server::job_actions::person_stopped(&state, block));
-                let result = fleet_bulk_stop_impl(&state, cmd.targets, cmd.signal.as_deref(), cmd.staged).await;
+                let result = fleet_bulk_stop_impl(&state, cmd.targets, cmd.signal.as_deref(), cmd.staged, true).await;
                 Ok(result)
             }
         },
@@ -570,11 +569,21 @@ pub(crate) async fn wait_for_remote_window(state: &AppState, local_url: &str, au
     }
 }
 
+/// One target stopped by this instance. A person's stop is told to its job runs first, and only here, so that a target a
+/// staged rollout never reaches is left alone.
+async fn stop_here(state: &AppState, block_id: &str, signal: Option<&str>, by_person: bool) -> Result<(), String> {
+    if by_person {
+        crate::server::job_actions::person_stopped(state, block_id);
+    }
+    stop_one_agent_block(state, block_id, signal, None).await.map(|_| ())
+}
+
 pub(crate) async fn fleet_bulk_stop_impl(
     state: &AppState,
     targets: Vec<String>,
     signal: Option<&str>,
     staged: Option<StagePlanInput>,
+    by_person: bool,
 ) -> FleetActionResult {
     let mut result = FleetActionResult::default();
     let batch_size = staged.as_ref().map(|s| s.batch_size.max(1)).unwrap_or(targets.len().max(1));
@@ -594,10 +603,10 @@ pub(crate) async fn fleet_bulk_stop_impl(
             // (REPORT_CROSS_INSTANCE_CONTROL_ROBUSTNESS_AUDIT_2026_08_22.md
             // §3.2 — this was host-tier-only before).
             let (target_agent, outcome) = match state.reactive_handler.get_agent_by_block(&block_id) {
-                Some(agent) => (agent.agent_id, stop_one_agent_block(state, &block_id, signal, None).await.map(|_| ())),
+                Some(agent) => (agent.agent_id, stop_here(state, &block_id, signal, by_person).await),
                 None => match forward_stop_to_shared_channel(state, &block_id, signal, "").await {
                     Some((agent_name, outcome)) => (agent_name, outcome),
-                    None => (block_id.clone(), stop_one_agent_block(state, &block_id, signal, None).await.map(|_| ())),
+                    None => (block_id.clone(), stop_here(state, &block_id, signal, by_person).await),
                 },
             };
             (block_id, target_agent, outcome)
@@ -819,7 +828,7 @@ pub(crate) async fn fleet_stop_keep_pane_with_override_opts(
     let (mut now, remote_pending, _) = ask_other_instances(state, by, signal, false, forwards).await;
     pending.extend(remote_pending);
     if !nowhere.is_empty() {
-        let rest = fleet_bulk_stop_impl(state, nowhere, signal, staged).await;
+        let rest = fleet_bulk_stop_impl(state, nowhere, signal, staged, false).await;
         now.succeeded.extend(rest.succeeded);
         now.failed.extend(rest.failed);
         now.aborted_early = rest.aborted_early;
