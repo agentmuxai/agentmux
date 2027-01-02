@@ -3055,7 +3055,7 @@ fn test_keyword_match_armory_feature_name_is_a_broad_false_positive_source() {
 // -- Jekt tier classification: marker rendering matrix (wrap_jekt_message) --
 //
 // Direct, isolated tests of wrap_jekt_message's TRUST=/SIG=/ESCALATE= field
-// rendering, covering every branch documented in its own doc comment in
+// rendering, covering every branch of `jekt_trust` and `Marker::wrap` in
 // sanitize.rs except `wan_instance` (covered by the WAN verification tests
 // above). Previously only reached transitively through full
 // Handler::inject_message integration tests elsewhere in this file.

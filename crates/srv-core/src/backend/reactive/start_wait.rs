@@ -1,12 +1,11 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! An agent whose held message did not get through waits before the replay's sweep tries it again, so a program that
-//! can't start is not started at every sweep. Only the sweep's own tries wait: anything that shows the agent can work
-//! again ends the wait ([`end`], [`end_for_agent`]), words written to it above all. A turn that only starts does not:
-//! it may be about to fail. A new message meanwhile is kept behind what waits ([`holds_back`]), and it may have the
-//! row tried once ([`let_a_send_try`]).
-//! Kept in memory: after a restart the first pass tries at once.
+//! After a held message failed to start its agent, the sweep waits before the next try, so that a program that can't start isn't
+//! started at every sweep. Words written to the agent, or another sign that it can work, end the wait ([`end`],
+//! [`end_for_agent`]); a turn that only starts is none, as it may fail. A new message queues behind the one that waits
+//! ([`holds_back`]) and may have it tried once ([`let_a_send_try`]). Kept in memory: after a restart the first pass tries at
+//! once.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};

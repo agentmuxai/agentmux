@@ -1,21 +1,12 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The handler's lock, which a panic cannot leave closed.
+//! The handler's lock, which a panic cannot leave closed. A delivery calls code the handler doesn't own while it holds it, and
+//! with a plain `Mutex` one panic there stopped all messages until a restart
+//! (docs/incident/RCA_BUILD_SLOT_IDLE_NOTE_POISONS_MESSAGE_HANDLER_2026_11_15.md).
 //!
-//! Every `ReactiveHandler` method takes this lock, and a delivery calls code the handler does not own (the controller's
-//! message sender, the identity confirmers) while it holds it. A panic in any of them used to poison a plain
-//! `std::sync::Mutex`, and every later `lock().unwrap()` then panicked too: on 2026-11-15 one panic on the build-slot
-//! idle watch stopped all agent messaging, spawns and the Kanban on a machine for two hours, until AgentMux was
-//! restarted (docs/incident/RCA_BUILD_SLOT_IDLE_NOTE_POISONS_MESSAGE_HANDLER_2026_11_15.md).
-//!
-//! [`HandlerLock::lock`] takes the lock whatever state it is in. After a panic it clears the poison, resets what a
-//! half-finished delivery leaves in the handler, and logs one warning. A panic costs the delivery it happened in, not
-//! the ones after it.
-//!
-//! A caller that has to wait for the lock gives up its runtime worker while it does. The holder may be starting a
-//! turn, which waits on timers and sockets, and only a worker that is not blocked drives those: with every
-//! worker waiting in `lock`, the holder's timer would never fire and nothing would be accepted again.
+//! Whoever waits for it gives up its runtime worker. The holder may be waiting on a timer or a socket, which only a free
+//! worker drives: with every worker waiting here, nothing would move again.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};

@@ -169,8 +169,13 @@ export function check({ read, pages, naming, specs = [], areas = AREAS }) {
         for (const { file, name } of rule.evidence) {
             const found = source(file) && itemsNamed(source(file).lines, source(file).info, name);
             if (!found?.length) problems.push(`${rule.at}: the evidence of ${rule.id}, ${file}::${name}, doesn't exist`);
-            else if (!found.some((f) => source(file).lines.slice(f.first, f.def).some((l) => TEST_ATTRIBUTE.test(l)))) {
-                problems.push(`${rule.at}: the evidence of ${rule.id}, ${file}::${name}, is not a test or a proof`);
+            else {
+                // Only code counts: `// #[test]` is an attribute somebody turned off.
+                const attributes = found.map((f) => source(file).lines.slice(f.first, f.def).filter((_, i) => source(file).info.lines[f.first + i].code).map((l) => l.replace(/\/\/.*/, "")));
+                const tests = attributes.filter((above) => above.some((l) => TEST_ATTRIBUTE.test(l)));
+                const what = `${rule.at}: the evidence of ${rule.id}, ${file}::${name},`;
+                if (!tests.length) problems.push(`${what} is not a test or a proof`);
+                else if (tests.every((above) => above.some((l) => /#\[\s*ignore\b/.test(l)))) problems.push(`${what} is ignored, so nothing runs it`);
             }
         }
     }

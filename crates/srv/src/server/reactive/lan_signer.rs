@@ -79,7 +79,7 @@ async fn resolve_from(state: &AppState, claimed: &str, install: Option<&str>) ->
     };
     // mDNS discovery is unauthenticated and a lookup answer is not signed, so an answer alone proves nothing.
     // A name is pinned only when a trusted install vouches for its key (a certificate); a LATER, DIFFERENT
-    // key is a red flag that moves the pin only by the same proof, never a silent update.
+    // key is a red flag that moves the pin only when the pin's own install vouches for it, never silently.
     let observed_key_b64 = BASE64.encode(&observed_key);
     let Ok(pin) = state.mstore.lan_peer_pubkey_pin_since(claimed) else {
         tracing::warn!(agent_id = %claimed, "LAN pubkey pin store unreadable: signature counted as failed");
@@ -87,7 +87,7 @@ async fn resolve_from(state: &AppState, claimed: &str, install: Option<&str>) ->
     };
     match pin {
         Some((pinned_key_b64, _)) => {
-            // TRUST-16: On the local network, a message signed with another key than the pinned one fails its check, unless a trusted install vouches for the new key.
+            // TRUST-16: On the local network, a message signed with another key than the pinned one fails, unless the pin's own install, or its successor, vouches for the new key.
             if pinned_key_b64 != observed_key_b64 {
                 if !lan_continuity::on_mismatch(state, claimed, &observed_key).await {
                     return SignerKey::Refused;
