@@ -125,11 +125,42 @@ async fn a_sign_in_that_cannot_be_moved_deletes_nothing() {
     // The CLI holds its refresh lock for longer than the merge waits.
     std::fs::create_dir(std::path::Path::new(&dir_of(&state, "old")).join(".oauth_refresh.lock")).unwrap();
 
-    let waiting = merge::run_in(&state, Some(&identities_root()));
+    let answer = call(&state, None, COMMAND_IDENTITY_ACCOUNT_SIGNED_IN, json!({ "account_id": "new" })).await.unwrap();
 
-    assert!(waiting.contains(&"new".to_string()), "the sign-in is told it is not moved yet");
+    assert_eq!(answer["account_id"], json!("old"), "the pane stays on the login its agent is on");
+    assert_eq!(answer["not_moved"], json!(true));
     assert_eq!(ids(&state), ["new", "old"]);
     assert!(holds(&state, "old", "before") && holds(&state, "new", "after"));
+
+    // The lock is let go, and the CLI has refreshed the old login meanwhile: the new sign-in still goes in.
+    std::fs::remove_dir(std::path::Path::new(&dir_of(&state, "old")).join(".oauth_refresh.lock")).unwrap();
+    wrote(&state, "old", "refreshed", 0);
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["old"]);
+    assert!(holds(&state, "old", "after"));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tokio::test]
+async fn a_sign_in_whose_account_has_no_address_yet_is_still_paired_with_the_one_held() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    // As the pane saves it: the address is only in the folder the CLI signed in to.
+    let mut new = state.id_store.identity_get("new").unwrap().unwrap();
+    new.context = json!({});
+    state.id_store.identity_delete("new").unwrap();
+    state.id_store.identity_upsert(&new).unwrap();
+    wrote(&state, "old", "before", 100);
+    wrote(&state, "new", "after", 0);
+    agent_def(&state, "a1");
+    state.identity_store.agent_identity_link("a1", "old", "claude").unwrap();
+
+    let answer = call(&state, None, COMMAND_IDENTITY_ACCOUNT_SIGNED_IN, json!({ "account_id": "new" })).await.unwrap();
+
+    assert_eq!(answer["account_id"], json!("old"));
+    assert!(holds(&state, "old", "after"));
 }
 
 #[tokio::test]

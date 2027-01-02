@@ -935,11 +935,18 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             let server = s.clone();
             let (cleared, account_id, config_dir, not_moved) = tokio::task::spawn_blocking(move || {
                 // An account already held is folded into one login first, so the rest is about the login that stays.
-                let not_moved = merge::run(&s).contains(&req.account_id);
-                let id = merge::kept_for(&req.account_id);
-                link_unlinked::link(&s, &id);
-                forget_address(&s, &id);
-                let cleared = clear_signed_out_panes(&s.mstore, &s.identity_store, &s.event_bus, &id);
+                merge::read_address(&s, &req.account_id);
+                let held = merge::run(&s).into_iter().find(|(login, _)| *login == req.account_id).map(|(_, kept)| kept);
+                let not_moved = held.is_some();
+                let id = held.unwrap_or_else(|| merge::kept_for(&req.account_id));
+                // Not moved yet: the login to stay on has no new sign-in, and nothing is linked to the new one.
+                let cleared = if not_moved {
+                    Vec::new()
+                } else {
+                    link_unlinked::link(&s, &id);
+                    forget_address(&s, &id);
+                    clear_signed_out_panes(&s.mstore, &s.identity_store, &s.event_bus, &id)
+                };
                 let dir = match s.id_store.identity_get(&id).ok().flatten().map(|a| a.secret_ref) {
                     Some(crate::backend::storage::store::SecretRef::OAuthConfigDir { dir }) => dir,
                     _ => String::new(),

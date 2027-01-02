@@ -20,7 +20,7 @@ use std::sync::Mutex;
 
 use crate::backend::storage::store::{IdentityAccount, SecretRef};
 use crate::identity::account_merge::{plan, Merge};
-use crate::identity::account_email::merge_key_from_oauth_dir;
+use crate::identity::account_email::{merge_key_from_oauth_dir, refresh_account_email};
 use crate::server::AppState;
 
 use super::key_account::is_link_of;
@@ -55,6 +55,19 @@ fn key_of(a: &IdentityAccount) -> Option<String> {
     }
 }
 
+/// A sign-in's CLI records the address in its folder. The account's row has none until something reads it, and
+/// logins are paired by it: read it now.
+pub(super) fn read_address(state: &AppState, id: &str) {
+    let Some(mut account) = state.id_store.identity_get(id).ok().flatten() else { return };
+    if let Some(email) = refresh_account_email(&mut account) {
+        for store in [&state.id_store, &state.identity_store] {
+            if let Err(e) = store.identity_set_context_email(id, &email) {
+                tracing::warn!(target: "identity", error = %e, "identity.merge: could not save a login's address");
+            }
+        }
+    }
+}
+
 /// The logins to merge now. The cheap look at the stored statuses finds nothing in the common case
 /// (one login per account), so the sign-in files are read only when a pair of logins may be copies.
 fn planned(state: &AppState) -> (Vec<IdentityAccount>, Vec<Merge>) {
@@ -74,21 +87,21 @@ fn planned(state: &AppState) -> (Vec<IdentityAccount>, Vec<Merge>) {
 }
 
 /// One pass. BLOCKING (store and file reads). Safe to run again at any time: it does what is left.
-/// Answers the logins left as they are because a newer sign-in could not be moved.
-pub(super) fn run(state: &AppState) -> Vec<String> {
+/// Answers, for each login left as it is because a newer sign-in could not be moved, the login to stay on.
+pub(super) fn run(state: &AppState) -> Vec<(String, String)> {
     let root = agentmux_common::DataPaths::from_env().map(|p| p.identities_dir());
     run_in(state, root.as_deref())
 }
 
 /// [`run`], with the folder a removed login's credentials must be inside (`None`: none is removed).
-pub(super) fn run_in(state: &AppState, identities_root: Option<&std::path::Path>) -> Vec<String> {
+pub(super) fn run_in(state: &AppState, identities_root: Option<&std::path::Path>) -> Vec<(String, String)> {
     let _pass = PASS.lock().unwrap_or_else(|e| e.into_inner());
     let (mut all, merges) = planned(state);
     let mut waiting = Vec::new();
     for m in merges {
         match renew::in_place(state, &mut all, m) {
             renew::Plan::Keep(m) => merge(state, identities_root, &all, &m),
-            renew::Plan::Wait(logins) => waiting.extend(logins),
+            renew::Plan::Wait { kept, logins } => waiting.extend(logins.into_iter().map(|login| (login, kept.clone()))),
         }
     }
     waiting
