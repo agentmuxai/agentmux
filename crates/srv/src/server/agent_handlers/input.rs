@@ -452,9 +452,10 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
         crate::server::app_api::person_activity::note(agentmux_common::time::now_ms());
     }
     tracing::info!(block_id = %cmd.blockid, "AgentInput");
-    // Sent: it is not the window's queued message any more, whatever becomes of it from here.
-    if let Some(id) = &cmd.message_id {
-        crate::sagas::queued_copy::forget(&cmd.blockid, id);
+    // Sent: it is not the window's queued message any more. One a quit put in a message box already starts nothing.
+    if cmd.message_id.as_deref().is_some_and(|id| !crate::sagas::queued_copy::sending(&cmd.blockid, id)) {
+        tracing::info!(block_id = %cmd.blockid, "sent after a quit put it in the message box: nothing to start");
+        return Ok(());
     }
     if let Some(answer) = crate::server::leaving_pane::catch(deps, &cmd) {
         return answer;

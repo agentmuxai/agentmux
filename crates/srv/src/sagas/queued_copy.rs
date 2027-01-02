@@ -10,8 +10,8 @@ use std::sync::{LazyLock, Mutex};
 
 use crate::server::held_input::Typed;
 
-/// How many ids of messages that went are remembered, for a copy that arrives after its message.
-const GONE_KEPT: usize = 200;
+/// How many ids each of the two lists below remembers.
+const IDS_KEPT: usize = 200;
 
 /// One message the window holds.
 struct Held {
@@ -25,7 +25,10 @@ struct Held {
 struct Copies {
     /// By the pane that holds them, oldest first.
     held: HashMap<String, Vec<Held>>,
+    /// Out of a window's queue, for a copy that arrives after its message.
     gone: VecDeque<(String, String)>,
+    /// Taken for a message box, for a send that arrives after that.
+    boxed: VecDeque<(String, String)>,
 }
 
 static COPIES: LazyLock<Mutex<Copies>> = LazyLock::new(Default::default);
@@ -48,17 +51,34 @@ pub(crate) fn keep(block_id: &str, message_id: &str, agent: Option<String>, mess
 
 /// It left the window's queue: it was sent to the agent, taken back, or put in a message box.
 pub(crate) fn forget(block_id: &str, message_id: &str) {
+    copies().forget(block_id, message_id);
+}
+
+/// The window sends `message_id` now, so its copy goes. `false`: a quit has put it in a message box, and nothing is to start
+/// for it. The window of that quit still sends it, as the quit ends its agent's turn.
+pub(crate) fn sending(block_id: &str, message_id: &str) -> bool {
     let mut copies = copies();
-    if let Some(held) = copies.held.get_mut(block_id) {
-        held.retain(|h| h.id != message_id);
-        if held.is_empty() {
-            copies.held.remove(block_id);
+    copies.forget(block_id, message_id);
+    !copies.boxed.iter().any(|(block, id)| block == block_id && id == message_id)
+}
+
+impl Copies {
+    fn forget(&mut self, block_id: &str, message_id: &str) {
+        if let Some(held) = self.held.get_mut(block_id) {
+            held.retain(|h| h.id != message_id);
+            if held.is_empty() {
+                self.held.remove(block_id);
+            }
         }
+        remember(&mut self.gone, block_id, message_id);
     }
-    if copies.gone.len() == GONE_KEPT {
-        copies.gone.pop_front();
+}
+
+fn remember(ids: &mut VecDeque<(String, String)>, block_id: &str, message_id: &str) {
+    if ids.len() == IDS_KEPT {
+        ids.pop_front();
     }
-    copies.gone.push_back((block_id.to_string(), message_id.to_string()));
+    ids.push_back((block_id.to_string(), message_id.to_string()));
 }
 
 /// The panes whose window holds something as queued.
@@ -68,5 +88,8 @@ pub(crate) fn blocks() -> Vec<String> {
 
 /// What the window of `block_id` still held, oldest first, each with its agent; it is held here no more.
 pub(crate) fn take(block_id: &str) -> Vec<(Option<String>, Typed)> {
-    copies().held.remove(block_id).unwrap_or_default().into_iter().map(|h| (h.agent, h.message)).collect()
+    let mut copies = copies();
+    let taken = copies.held.remove(block_id).unwrap_or_default();
+    taken.iter().for_each(|h| remember(&mut copies.boxed, block_id, &h.id));
+    taken.into_iter().map(|h| (h.agent, h.message)).collect()
 }

@@ -414,6 +414,25 @@ async fn a_quit_returns_what_the_window_still_held_and_nothing_that_was_sent() {
     assert_eq!(before.as_deref(), Some("typed to the agent this pane had before"), "to its own agent's box");
 }
 
+/// The quit ends the turn while the page is still there, and the page sends what it held. Started, that came back twice.
+#[tokio::test]
+async fn what_a_quit_returned_starts_nothing_when_the_window_still_sends_it() {
+    use crate::server::agent_handlers::{input::agent_input, AgentTurnDeps};
+    let state = test_state();
+    define_agent(&state);
+    let block = block_holding(&state, serde_json::json!([]));
+    crate::sagas::queued_copy::keep(&block, "late1", None, Typed { text: "queued".into(), ..Default::default() });
+    let quit = serde_json::json!({ "saved_for": "quit", "saved_at_ms": agentmux_common::time::now_ms() });
+    crate::server::service::session_restore::save_last_session_snapshot(&state.mstore, quit);
+    assert_eq!(return_waiting_typed(&state, &block).saved, 1);
+
+    let send = serde_json::json!({ "blockid": block, "message": "queued", "message_id": "late1", "held": true });
+    let window = crate::backend::rpc::engine::RpcContext::operator_for_tests();
+    agent_input(&AgentTurnDeps::from_state(&state), &window, serde_json::from_value(send).unwrap())
+        .await
+        .expect("srv has it: nothing is started");
+}
+
 /// macOS Dock Quit closes no window, so app exit is the only thing that reads the queues. What is held for an outage is not
 /// its business: that stays on the block and is sent after the next start.
 #[tokio::test]
