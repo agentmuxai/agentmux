@@ -591,3 +591,35 @@ async fn the_lead_of_a_worker_stopped_as_idle_is_told() {
     assert!(crate::backend::reactive::held_notes::holds(&lead_block, &key), "held for the lead's next turn");
     blockcontroller::delete_controller(&block);
 }
+
+/// A message's start waits for another start's turn (that one may be stopping an idle agent to make room). The person
+/// stops the agent meanwhile: it stays stopped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_that_waits_for_admission_leaves_an_agent_stopped_meanwhile_alone() {
+    use crate::server::app_api::agent_attach::{desired_of, set_desired, set_stopped_by_agentmux, DESIRED_STOPPED};
+    let mut state = test_state();
+    state.reactive_handler = Box::leak(Box::new(crate::backend::reactive::handler::ReactiveHandler::new()));
+    set_always_available(&state, true);
+    let uid = format!("admitted-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], &uid).await;
+    dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: block.clone() }).await;
+    set_stopped_by_agentmux(&state, &block, "idle with no view");
+
+    let another_start = admission().lock().await;
+    let req = crate::backend::reactive::InjectionRequest {
+        target_agent: uid.clone(),
+        source_agent: Some("sender-of-admitted".into()),
+        request_id: Some("m-admitted".into()),
+        message: "hello".into(),
+        delivery_tier: Some("host".into()),
+        ..Default::default()
+    };
+    crate::server::jekt_start::start_for_held(&state, &req, &uid);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    set_desired(&state, &block, DESIRED_STOPPED);
+    drop(another_start);
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    let now = desired_of(&state.mstore.get::<crate::backend::obj::Block>(&block).unwrap().unwrap());
+    assert_eq!(now.as_deref(), Some(DESIRED_STOPPED), "the person stopped it while it waited");
+}

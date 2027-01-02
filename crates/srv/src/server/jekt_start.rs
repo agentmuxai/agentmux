@@ -106,13 +106,15 @@ pub(super) async fn start_once(state: &AppState, uid: &str, sender_key: &str) ->
         return Ok(());
     };
     super::start_rate::allow(state, sender_key)?;
-    launch(state, uid).await
+    launch(state, uid, agentmux_common::time::now_ms_u64()).await
 }
 
 /// The start itself, once the sender's budget has been spent and the agent's slot is held.
-async fn launch(state: &AppState, uid: &str) -> Result<(), String> {
-    // `start_agent` makes the agent addressable (`make_addressable`) for every start, this one included.
-    super::app_api::agent_attach::start_agent(state, uid).await?;
+async fn launch(state: &AppState, uid: &str, looked_at_ms: u64) -> Result<(), String> {
+    // `start_agent` makes the agent addressable (`make_addressable`) for every start, this one included. A stop decided
+    // after `looked_at_ms` wins.
+    use super::app_api::agent_attach::{start_agent, UNLESS_STOPPED_SINCE};
+    UNLESS_STOPPED_SINCE.scope(looked_at_ms, Box::pin(start_agent(state, uid))).await?;
     Ok(())
 }
 
@@ -527,14 +529,18 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
                 return;
             }
         }
-        // The wait can be a minute: a person may have stopped the agent meanwhile.
-        if wanted_stopped(&state, &uid) && !lead_asked_since_stop(&state, &uid) {
-            tell_leader_it_waits(&state, &uid);
-            return miss_waiting_runs(&state, &uid);
+        // The wait can be a minute, and the start waits again for its turn: a person may stop the agent meanwhile.
+        let looked_at = agentmux_common::time::now_ms_u64();
+        let stays_stopped = || wanted_stopped(&state, &uid) && !lead_asked_since_stop(&state, &uid);
+        if !stays_stopped() {
+            match launch(&state, &uid, looked_at).await {
+                Ok(()) => return tracing::info!(target_uid = %uid, "message for a stopped agent: started it, the held message follows"),
+                Err(e) => tracing::warn!(target_uid = %uid, "message for a stopped agent: could not start it; what is held for it waits for the next start: {e}"),
+            }
         }
-        match launch(&state, &uid).await {
-            Ok(()) => tracing::info!(target_uid = %uid, "message for a stopped agent: started it, the held message follows"),
-            Err(e) => tracing::warn!(target_uid = %uid, "message for a stopped agent: could not start it; what is held for it waits for the next start: {e}"),
+        if stays_stopped() {
+            tell_leader_it_waits(&state, &uid);
+            miss_waiting_runs(&state, &uid);
         }
     });
     wait.map_or(HeldStart::Starting, HeldStart::Later)

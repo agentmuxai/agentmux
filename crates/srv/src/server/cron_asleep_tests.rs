@@ -166,10 +166,10 @@ fn offered_to_the_relay(target: &str) -> bool {
     crate::server::reactive::OFFERED.lock().unwrap().iter().any(|t| t == target)
 }
 
-/// An agent defined here: its schedule's message stays off the relay, unless the relay says that another computer runs it.
-/// A name defined nowhere here still goes there.
+/// An agent defined here: its schedule's message never goes to the relay, whoever or whatever ended the agent, also when the
+/// relay says that it runs on another computer. A name defined nowhere here still goes there.
 #[tokio::test]
-async fn a_schedules_message_goes_to_the_relay_only_for_an_agent_another_computer_runs() {
+async fn a_schedules_message_for_an_agent_defined_here_is_never_given_to_the_relay() {
     let missed = (run_state::MISSED, reason::TARGET_STOPPED);
 
     let asleep = parked_agent().await;
@@ -184,11 +184,11 @@ async fn a_schedules_message_goes_to_the_relay_only_for_an_agent_another_compute
     assert!(!offered_to_the_relay(&ended.uid), "not running, and nobody stopped it");
 
     let moved = another(&asleep).await;
-    set_stopped_by_agentmux(&moved.state, &moved.block, "idle with no view");
+    set_desired(&moved.state, &moved.block, DESIRED_STOPPED);
     crate::muxbus::wan_lease::note_not_holder(&moved.uid, &json!({ "held_by": { "host": "elsewhere-test", "channel": "stable" } }));
-    fire(&moved, &moved.uid, "skip").await;
-    assert!(offered_to_the_relay(&moved.uid), "another computer runs it");
-    assert_eq!(kept(&moved), 0);
+    let (_, run) = fire(&moved, &moved.uid, "skip").await;
+    assert_eq!(stands(&run), missed, "{run:?}");
+    assert!(!offered_to_the_relay(&moved.uid), "stopped here, and the relay says it runs elsewhere");
 
     fire(&moved, "nobody-by-that-name", "skip").await;
     assert!(offered_to_the_relay("nobody-by-that-name"), "it may be an agent of another computer");
