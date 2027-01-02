@@ -59,3 +59,24 @@ async fn readying_that_hangs_ends_the_sign_in() {
     let why = keeping_the_session(&mgr, "auth-x", Duration::from_millis(20), never).await.unwrap_err();
     assert!(why.contains("to get ready"), "{why}");
 }
+
+#[test]
+fn with_no_login_on_this_computer_the_saved_address_still_refuses_another_account() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().to_string_lossy().into_owned();
+    let account = IdentityAccount {
+        id: "a".into(),
+        name: "a".into(),
+        provider: "claude".into(),
+        kind: "oauth".into(),
+        display_name: String::new(),
+        secret_ref: SecretRef::OAuthConfigDir { dir: dir.clone() },
+        context: serde_json::json!({ "email": "a@example.com" }),
+        status: "valid".into(),
+        created_at: 0,
+        updated_at: 0,
+    };
+    let expected = expected_for(&[account], &dir);
+    assert!(other_account(&expected, &who("b@example.com", None)).is_some(), "the footer would keep naming the first");
+    assert!(other_account(&expected, &who("A@example.com", None)).is_none());
+}
