@@ -185,6 +185,7 @@ export async function logInAndConfirm(p: LogInAndConfirmParams): Promise<LoginCo
                     setAuthUrl: p.setAuthUrl,
                     log: p.log,
                     linkTarget: p.linkTarget,
+                    onAccountRegistered: p.onAccountRegistered,
                 },
                 account.id,
                 account.dir,

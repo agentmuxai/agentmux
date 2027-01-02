@@ -43,29 +43,116 @@ fn history_kept(state: &AppState, id: &str) -> bool {
     std::path::Path::new(&dir_of(state, id)).join("projects").join("chat.jsonl").exists()
 }
 
+/// Two more agents on login `id`, so the merge keeps it.
+fn busier(state: &AppState, id: &str) {
+    for agent in ["extra-1", "extra-2"] {
+        agent_def(state, agent);
+        state.identity_store.agent_identity_link(agent, id, "claude").unwrap();
+    }
+}
+
+fn sign_in_path(state: &AppState, id: &str) -> std::path::PathBuf {
+    std::path::Path::new(&dir_of(state, id)).join(".credentials.json")
+}
+
+/// The sign-in file of `id` holds `token` and was written `ago` seconds ago.
+fn wrote(state: &AppState, id: &str, token: &str, ago: u64) {
+    let body = format!(r#"{{"claudeAiOauth":{{"accessToken":"{token}","refreshToken":"r","expiresAt":4102444800000}}}}"#);
+    let path = sign_in_path(state, id);
+    std::fs::write(&path, body).unwrap();
+    let at = std::time::SystemTime::now() - std::time::Duration::from_secs(ago);
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(at).unwrap();
+}
+
+fn holds(state: &AppState, id: &str, token: &str) -> bool {
+    std::fs::read_to_string(sign_in_path(state, id)).is_ok_and(|body| body.contains(&format!("\"{token}\"")))
+}
+
+#[cfg(not(target_os = "macos"))]
 #[tokio::test]
-async fn signing_in_again_to_an_account_leaves_one_login_and_its_agents_move_to_it() {
+async fn signing_in_again_renews_the_login_the_agents_are_on_and_none_of_them_moves() {
     let state = test_state();
     login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
     login(&state, "new", "valid", "ME@example.com", "u1", "o1", 2);
+    wrote(&state, "old", "before", 100);
+    wrote(&state, "new", "after", 0);
     for agent in ["a1", "a2"] {
         agent_def(&state, agent);
         state.identity_store.agent_identity_link(agent, "old", "claude").unwrap();
     }
-    let old_dir = dir_of(&state, "old");
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "a1", "Agent a1", "old", None, true).await;
 
     merge::run_in(&state, Some(&identities_root()));
 
-    assert_eq!(ids(&state), ["new"], "the newest valid login is kept, the copy is gone");
-    assert_eq!(linked_account(&state, "a1"), ["new"]);
-    assert_eq!(linked_account(&state, "a2"), ["new"]);
-    assert!(state.identity_store.identity_get("old").unwrap().is_none(), "and its mirror row");
-    assert!(!std::path::Path::new(&old_dir).join(".credentials.json").exists(), "the copy's credentials are removed");
-    assert!(signed_in_file(&state, "new"), "the login kept still has its credentials");
-    assert!(std::path::Path::new(&old_dir).join("projects").join("chat.jsonl").exists(), "conversations stay");
-    assert!(history_kept(&state, "new"));
+    assert_eq!(ids(&state), ["old"], "the login in use stays, the new one is gone");
+    assert!(holds(&state, "old", "after"), "with the new sign-in in it");
+    assert_eq!(linked_account(&state, "a1"), ["old"]);
+    assert_eq!(linked_account(&state, "a2"), ["old"]);
+    assert_eq!(meta_of(&state, &block, "agent:desired"), serde_json::Value::Null, "nothing restarted");
+    assert_eq!(pending_of(&state, &block), None, "and no move waits for its turn to end");
+    cleanup(&[&block]);
 }
 
+#[cfg(not(target_os = "macos"))]
+#[tokio::test]
+async fn a_merge_cut_off_after_the_move_finishes_on_the_login_that_has_it() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    wrote(&state, "old", "after", 0);
+    std::fs::remove_file(sign_in_path(&state, "new")).unwrap();
+    agent_def(&state, "a1");
+    state.identity_store.agent_identity_link("a1", "old", "claude").unwrap();
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["old"]);
+    assert!(holds(&state, "old", "after"));
+    assert_eq!(linked_account(&state, "a1"), ["old"]);
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tokio::test]
+async fn a_sign_in_that_cannot_be_moved_deletes_nothing() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    wrote(&state, "old", "before", 100);
+    wrote(&state, "new", "after", 0);
+    agent_def(&state, "a1");
+    state.identity_store.agent_identity_link("a1", "old", "claude").unwrap();
+    // The CLI holds its refresh lock for longer than the merge waits.
+    std::fs::create_dir(std::path::Path::new(&dir_of(&state, "old")).join(".oauth_refresh.lock")).unwrap();
+
+    let waiting = merge::run_in(&state, Some(&identities_root()));
+
+    assert!(waiting.contains(&"new".to_string()), "the sign-in is told it is not moved yet");
+    assert_eq!(ids(&state), ["new", "old"]);
+    assert!(holds(&state, "old", "before") && holds(&state, "new", "after"));
+}
+
+#[tokio::test]
+async fn with_agents_on_both_logins_the_one_with_more_is_kept_and_no_file_is_taken() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    wrote(&state, "old", "before", 100);
+    wrote(&state, "new", "after", 0);
+    busier(&state, "old");
+    agent_def(&state, "a3");
+    state.identity_store.agent_identity_link("a3", "new", "claude").unwrap();
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    if cfg!(not(target_os = "macos")) {
+        assert_eq!(ids(&state), ["old"]);
+        assert_eq!(linked_account(&state, "a3"), ["old"]);
+        assert!(holds(&state, "old", "before"), "a login something runs on keeps its own file");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 #[tokio::test]
 async fn the_login_with_a_valid_sign_in_is_kept_over_a_newer_signed_out_one() {
     let state = test_state();
@@ -73,14 +160,12 @@ async fn the_login_with_a_valid_sign_in_is_kept_over_a_newer_signed_out_one() {
     login(&state, "dead", "needs_reauth", "me@example.com", "u1", "o1", 2);
     agent_def(&state, "ag");
     state.identity_store.agent_identity_link("ag", "dead", "claude").unwrap();
-    let dead_dir = dir_of(&state, "dead");
 
     merge::run_in(&state, Some(&identities_root()));
 
-    assert_eq!(ids(&state), ["good"], "the signed-out duplicate is removed");
-    assert_eq!(linked_account(&state, "ag"), ["good"], "its agent moved onto the login that works");
-    assert!(signed_in_file(&state, "good"));
-    assert!(!std::path::Path::new(&dead_dir).join(".credentials.json").exists());
+    assert_eq!(ids(&state), ["dead"], "the login the agent is on stays, with the sign-in that works");
+    assert_eq!(linked_account(&state, "ag"), ["dead"], "its agent did not move");
+    assert!(signed_in_file(&state, "dead"));
 }
 
 #[tokio::test]
@@ -196,6 +281,7 @@ async fn an_agent_stopped_on_purpose_is_linked_to_the_login_kept_and_stays_stopp
     let tab = new_tab(&state).await;
     let block = pane(&state, &tab, "ag", "Agent ag", "old", None, false).await;
     crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:desired", json!("stopped"))]);
+    busier(&state, "new");
 
     merge::run_in(&state, Some(&identities_root()));
 
@@ -259,6 +345,7 @@ async fn a_stopped_panes_auth_env_follows_it_to_the_login_kept() {
     let tab = new_tab(&state).await;
     let block = pane(&state, &tab, "ag", "Agent ag", "old", None, false).await;
     crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:desired", json!("stopped")), ("cmd:env", json!({ var: old_dir }))]);
+    busier(&state, "new");
 
     merge::run_in(&state, Some(&identities_root()));
 

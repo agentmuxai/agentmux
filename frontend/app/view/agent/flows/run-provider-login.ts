@@ -237,8 +237,8 @@ async function completeInAppLogin(
         persisted = await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log);
     }
     if (persisted) {
-        p.onAccountRegistered?.(minted.accountId, minted.dir);
-        await finalizeAccount(p, minted.accountId, minted.dir);
+        p.onAccountRegistered?.(persisted.accountId, persisted.dir);
+        await finalizeAccount(p, persisted.accountId, persisted.dir);
     } else {
         p.log(
             "auth",
@@ -303,11 +303,12 @@ export async function persistAndLinkAccount(
     accountId: string,
     dir: string,
 ): Promise<boolean> {
-    if (await persistSeededAccount(p.provider.id, accountId, dir, p.log)) {
-        await finalizeAccount(p, accountId, dir);
-        return true;
-    }
-    return false;
+    const held = await persistSeededAccount(p.provider.id, accountId, dir, p.log);
+    if (!held) return false;
+    // The caller was told of the new login up front: tell it which one stayed.
+    if (held.accountId !== accountId) p.onAccountRegistered?.(held.accountId, held.dir);
+    await finalizeAccount(p, held.accountId, held.dir);
+    return true;
 }
 
 /** A harness with no sign-in command (Gemini CLI): nothing is run. Its account is saved when what it signs in with is
@@ -328,9 +329,10 @@ async function linkWithoutSignIn(p: RunProviderLoginParams): Promise<ProviderLog
         // Can't tell: not a reason to hold the agent back.
     }
     // With no account registered, callers report "inapp-success" as "couldn't save the account".
-    if (minted && (await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log))) {
-        p.onAccountRegistered?.(minted.accountId, minted.dir);
-        await finalizeAccount(p, minted.accountId, minted.dir);
+    const held = minted ? await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log) : null;
+    if (held) {
+        p.onAccountRegistered?.(held.accountId, held.dir);
+        await finalizeAccount(p, held.accountId, held.dir);
     }
     return "inapp-success";
 }
@@ -811,8 +813,8 @@ export async function runProviderLogin(params: RunProviderLoginParams): Promise<
             persisted = await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log);
         }
         if (persisted) {
-            p.onAccountRegistered?.(minted.accountId, minted.dir);
-            await finalizeAccount(p, minted.accountId, minted.dir);
+            p.onAccountRegistered?.(persisted.accountId, persisted.dir);
+            await finalizeAccount(p, persisted.accountId, persisted.dir);
         } else {
             // Deliberately does NOT change the return value — callers gate
             // their own "Login successful" messaging on whether

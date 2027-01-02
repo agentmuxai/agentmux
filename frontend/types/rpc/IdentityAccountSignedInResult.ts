@@ -4,4 +4,16 @@
  * `identity.account.signed_in`: how many of the account's panes stopped
  * being signed out.
  */
-export type IdentityAccountSignedInResult = { cleared: number, };
+export type IdentityAccountSignedInResult = { cleared: number, 
+/**
+ * The login that holds the sign-in now: another than the one asked about when its account was already held.
+ */
+account_id: string, 
+/**
+ * That login's config dir.
+ */
+config_dir: string, 
+/**
+ * The new sign-in could not be moved to the login already held yet: both stay until it can.
+ */
+not_moved: boolean, };

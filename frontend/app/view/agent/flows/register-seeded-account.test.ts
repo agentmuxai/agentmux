@@ -156,7 +156,7 @@ describe("register-seeded-account", () => {
                 log,
             );
 
-            expect(res).toBe(true);
+            expect(res).toEqual({ accountId: "acc-789", dir: "/home/user/.agentmux/accounts/claude/acc-789" });
             expect(rpcMock.UpsertIdentityAccountCommand).toHaveBeenCalledWith("mock-tab-client", {
                 id: "acc-789",
                 name: "claude-oauth",
@@ -180,13 +180,21 @@ describe("register-seeded-account", () => {
             ]);
         });
 
+        it("answers with the login already held, when the sign-in was for an account AgentMux has", async () => {
+            const { log } = makeLogger();
+            rpcMock.UpsertIdentityAccountCommand.mockResolvedValueOnce({});
+            rpcMock.IdentityAccountSignedInCommand.mockResolvedValueOnce({ account_id: "held", config_dir: "/held-dir" });
+
+            expect(await persistSeededAccount("claude", "new", "/new-dir", log)).toEqual({ accountId: "held", dir: "/held-dir" });
+        });
+
         it("returns false, logs error, and does NOT call signedIn when UpsertIdentityAccountCommand fails", async () => {
             const { log, logs } = makeLogger();
             rpcMock.UpsertIdentityAccountCommand.mockRejectedValueOnce(new Error("database locked"));
 
             const res = await persistSeededAccount("claude", "acc-fail", "/path/to/dir", log);
 
-            expect(res).toBe(false);
+            expect(res).toBeNull();
             expect(rpcMock.IdentityAccountSignedInCommand).not.toHaveBeenCalled();
             expect(logs).toEqual([
                 {
@@ -202,7 +210,7 @@ describe("register-seeded-account", () => {
             rpcMock.UpsertIdentityAccountCommand.mockRejectedValueOnce("raw string upsert error");
 
             const res = await persistSeededAccount("claude", "acc-str", "/path/to/dir", log);
-            expect(res).toBe(false);
+            expect(res).toBeNull();
             expect(logs).toEqual([
                 {
                     channel: "auth",
@@ -220,7 +228,7 @@ describe("register-seeded-account", () => {
 
             const res = await persistSeededAccount("claude", "acc-warn", "/path/to/dir", log);
 
-            expect(res).toBe(true);
+            expect(res).toEqual({ accountId: "acc-warn", dir: "/path/to/dir" });
             expect(rpcMock.UpsertIdentityAccountCommand).toHaveBeenCalledTimes(1);
             expect(rpcMock.IdentityAccountSignedInCommand).toHaveBeenCalledTimes(1);
             expect(logs).toEqual([
@@ -243,7 +251,7 @@ describe("register-seeded-account", () => {
             rpcMock.IdentityAccountSignedInCommand.mockRejectedValueOnce("raw string signedIn warning");
 
             const res = await persistSeededAccount("claude", "acc-str", "/path/to/dir", log);
-            expect(res).toBe(true);
+            expect(res).toEqual({ accountId: "acc-str", dir: "/path/to/dir" });
             expect(logs).toEqual([
                 {
                     channel: "auth",

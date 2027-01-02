@@ -46,6 +46,7 @@ mod machine;
 mod merge;
 mod moves;
 mod put_right;
+mod renew;
 mod resume;
 mod switch;
 mod switch_error;
@@ -154,6 +155,12 @@ pub struct IdentityAccountSignedInReq {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct IdentityAccountSignedInResult {
     pub cleared: u32,
+    /// The login that holds the sign-in now: another than the one asked about when its account was already held.
+    pub account_id: String,
+    /// That login's config dir.
+    pub config_dir: String,
+    /// The new sign-in could not be moved to the login already held yet: both stay until it can.
+    pub not_moved: bool,
 }
 
 use failover::IdentityAccountSetFailoverReq;
@@ -297,7 +304,7 @@ fn refresh() {
         apply(&rt.state, effect);
     }
     switch::apply_pending(&rt.state);
-    merge::run(&rt.state);
+    let _ = merge::run(&rt.state);
     failover::run(&rt.state, &panes);
     login_expiry::run(&rt.state, &panes);
     login_recheck::run(&rt.state, &panes);
@@ -926,17 +933,25 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             }
             // The agents of the account's provider that have no account are linked to it first, so the clearing reaches them (#50889).
             let server = s.clone();
-            let cleared = tokio::task::spawn_blocking(move || {
-                link_unlinked::link(&s, &req.account_id);
-                forget_address(&s, &req.account_id);
-                clear_signed_out_panes(&s.mstore, &s.identity_store, &s.event_bus, &req.account_id)
+            let (cleared, account_id, config_dir, not_moved) = tokio::task::spawn_blocking(move || {
+                // An account already held is folded into one login first, so the rest is about the login that stays.
+                let not_moved = merge::run(&s).contains(&req.account_id);
+                let id = merge::kept_for(&req.account_id);
+                link_unlinked::link(&s, &id);
+                forget_address(&s, &id);
+                let cleared = clear_signed_out_panes(&s.mstore, &s.identity_store, &s.event_bus, &id);
+                let dir = match s.id_store.identity_get(&id).ok().flatten().map(|a| a.secret_ref) {
+                    Some(crate::backend::storage::store::SecretRef::OAuthConfigDir { dir }) => dir,
+                    _ => String::new(),
+                };
+                (cleared, id, dir, not_moved)
             })
             .await
             .map_err(|e| e.to_string())?;
             let count = cleared.len();
             resume::start(cleared, agentmux_common::time::now_ms());
             crate::server::restart_resume::sign_in_returned(&server);
-            Ok(IdentityAccountSignedInResult { cleared: u32::try_from(count).unwrap_or(u32::MAX) })
+            Ok(IdentityAccountSignedInResult { cleared: u32::try_from(count).unwrap_or(u32::MAX), account_id, config_dir, not_moved })
         }
     });
     // The mark is for the operator's window and for agents: it changes where agents are moved
