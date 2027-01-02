@@ -260,7 +260,7 @@ async fn a_start_that_waited_leaves_an_agent_stopped_meanwhile_alone() {
     crate::server::start_rate::forget_starts("drone");
     crate::server::start_rate::record_start_at("drone", agentmux_common::time::now_ms_u64().saturating_sub(57_000));
 
-    let (_, run) = fire(&agent, &agent.uid, "skip").await;
+    let (job_id, run) = fire(&agent, &agent.uid, "skip").await;
     assert_eq!(stands(&run), (run_state::PENDING, reason::HELD), "{run:?}");
     assert_eq!(desired(&agent).as_deref(), Some(DESIRED_STOPPED), "the start waits");
     set_desired(&agent.state, &agent.block, DESIRED_STOPPED);
@@ -271,4 +271,5 @@ async fn a_start_that_waited_leaves_an_agent_stopped_meanwhile_alone() {
     passes(&agent).await;
     assert_eq!((desired(&agent).as_deref(), heard(&agent), kept(&agent)), (Some(DESIRED_STOPPED), 0, 0));
     assert_eq!(stands(&run_of(&agent, &run.id)), (run_state::MISSED, reason::TARGET_STOPPED));
+    assert_eq!(agent.state.mstore.cron_get(&job_id).unwrap().unwrap().missed_count, 1, "the schedule counts the miss");
 }

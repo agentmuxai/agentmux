@@ -116,10 +116,10 @@ impl RunLedger {
     }
 
     /// The agent run `run_id`'s held message waits for was stopped before it could be started: the copy goes, and the run
-    /// stands as a fire to a stopped agent does.
-    pub fn held_target_stopped(&self, run_id: &str) {
+    /// stands as a fire to a stopped agent does. Answers the run as it waited.
+    pub fn held_target_stopped(&self, run_id: &str) -> Option<JobRun> {
         let _one_at_a_time = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(run) = self.held_run(run_id).filter(|run| run.reason == reason::HELD) else { return };
+        let run = self.held_run(run_id).filter(|run| run.reason == reason::HELD)?;
         if let Some(Err(e)) = self.mstore.as_ref().map(|m| m.jekt_held_delete_unread(run_id)) {
             tracing::warn!(run_id, error = %e, "jobs: couldn't withdraw a held message");
         }
@@ -130,6 +130,7 @@ impl RunLedger {
             tracing::warn!(run_id, error = %e, "jobs: couldn't record a run as missed for a stopped agent");
         }
         self.run_changed(run_id);
+        Some(run)
     }
 
     /// A person stopped the turn run `run_id`'s kept message was in.

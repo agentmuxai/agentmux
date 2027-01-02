@@ -509,8 +509,8 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
     if state.reactive_handler.has_uid_registration(target_uid) {
         return HeldStart::Starting;
     }
-    let (state, uid, req) = (state.clone(), target_uid.to_string(), req.clone());
-    let sender = sender_key(&req);
+    let (state, uid) = (state.clone(), target_uid.to_string());
+    let sender = sender_key(req);
     // The sender's budget is spent here, before the answer, so the answer says what will happen: a refused
     // start used to be found only in the background, after the sender had been told it was starting.
     let wait = match super::start_rate::allow_timed(&state, &sender) {
@@ -528,7 +528,7 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
             }
         }
         // The wait can be a minute: a person may have stopped the agent meanwhile.
-        if wanted_stopped(&state, &uid) && !urgent_from_lead(&state.mstore, &req, &uid) {
+        if wanted_stopped(&state, &uid) && !lead_asked_since_stop(&state, &uid) {
             tell_leader_it_waits(&state, &uid);
             return miss_waiting_runs(&state, &uid);
         }
@@ -540,11 +540,19 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
     wait.map_or(HeldStart::Starting, HeldStart::Later)
 }
 
+/// Whether a message held for the stopped agent `uid` still asks for it: urgent, from its lead, and sent after the stop.
+/// A stop answers what was sent before it ([`all_wait_for_a_start`]).
+fn lead_asked_since_stop(state: &AppState, uid: &str) -> bool {
+    let block = super::app_api::agent_block::find_agent_block_by_uid(&state.mstore, uid).ok().flatten();
+    let stopped_at = block.and_then(|b| super::app_api::agent_attach::stopped_at_ms(&b.block.oid));
+    let rows = state.mstore.jekt_held_for_target(uid, crate::backend::storage::jekt_held::HELD_PER_TARGET as usize).unwrap_or_default();
+    rows.iter().any(|row| stopped_at.is_none_or(|at| row.sent_at_ms > at as i64) && urgent_from_lead(&state.mstore, &request_from_held(row), uid))
+}
+
 /// The jobs' messages held for an agent stopped before its start: each run is missed, as a fire to a stopped agent is.
 fn miss_waiting_runs(state: &AppState, uid: &str) {
-    let Some(runs) = state.cron_scheduler.runs() else { return };
     let rows = state.mstore.jekt_held_for_target(uid, crate::backend::storage::jekt_held::HELD_PER_TARGET as usize).unwrap_or_default();
-    rows.iter().filter(|row| super::job_actions::is_a_jobs(row)).for_each(|row| runs.held_target_stopped(&row.request_id));
+    rows.iter().filter(|row| super::job_actions::is_a_jobs(row)).for_each(|row| state.cron_scheduler.held_target_stopped(&row.request_id));
 }
 
 /// How long until an agent that a scheduled prompt waits for, and that is not there, is started again.

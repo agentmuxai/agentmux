@@ -775,3 +775,15 @@ async fn a_held_digest_that_expires_after_a_failed_try_says_nothing_more() {
     assert_eq!(still_held(&w), 0, "expired");
     assert_eq!(notes_to(&w.lead_pane), 1, "and nothing more for a digest");
 }
+
+/// A start that waited goes on for a stopped agent only when its lead asked urgently after the stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_start_goes_on_only_for_an_urgent_message_sent_after_the_stop() {
+    let w = stopped_worker().await;
+    assert!(!lead_asked_since_stop(&w.state, &w.worker), "nobody asked");
+    let row = InjectionRequest { source_agent: Some(w.lead.clone()), audit_source_uid: w.lead.clone(), ..message(&w.worker, "old-ask", None, Some("urgent")) };
+    keep(&w.state, &w.worker, &row, 60_000, "");
+    assert!(!lead_asked_since_stop(&w.state, &w.worker), "sent before the stop, which answers it");
+    held_ask(&w, "new-ask").await;
+    assert!(lead_asked_since_stop(&w.state, &w.worker), "asked again since");
+}
