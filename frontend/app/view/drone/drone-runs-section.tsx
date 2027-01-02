@@ -70,7 +70,7 @@ function endedOnPurpose(row: RunRow): "stopped" | "replaced" | null {
 /** The result as it is said: its word, colour and glyph. */
 function shownResult(row: RunRow): { label: string; tone: PillTone; glyph: string } {
     const cut = endedOnPurpose(row);
-    if (cut) return { label: t(`jobsFormat.run.${cut}`), tone: "neutral", glyph: "cancelled" };
+    if (cut) return { label: t(cut === "stopped" ? "drone.runs.resultStopped" : "drone.runs.resultReplaced"), tone: "neutral", glyph: "cancelled" };
     return { label: RESULT_LABELS[row.result]?.() ?? row.result, tone: RESULT_TONES[row.result] ?? "neutral", glyph: row.result };
 }
 

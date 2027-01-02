@@ -68,8 +68,8 @@ afterEach(() => {
 describe("a run's details", () => {
     it("say a stopped or replaced run as that, not as missed, done or failed", () => {
         for (const [over, word] of [
-            [{ result: "missed", state: "missed", reason: "stopped" }, "Shed · stopped"],
-            [{ result: "done", state: "finished", infra: "interrupted", reason: "overlap" }, "Shed · replaced"],
+            [{ result: "missed", state: "missed", reason: "stopped" }, "Shed · Stopped"],
+            [{ result: "done", state: "finished", infra: "interrupted", reason: "overlap" }, "Shed · Replaced"],
         ] as const) {
             const text = detailOf({ ...over, ended_at_ms: 2_000, failing: false });
             expect(text).toContain(word);
