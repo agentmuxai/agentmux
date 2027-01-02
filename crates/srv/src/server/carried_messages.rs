@@ -12,10 +12,13 @@ use std::time::{Duration, Instant};
 
 use super::agent_handlers::{run_agent_turn_joining, AgentTurnDeps, TurnRegistration};
 use super::app_api::agent_attach::{DESIRED_STOPPED, META_DESIRED};
+use super::lan_gate::jekt::may_message;
 use super::{jekt_held, AppState};
 use crate::backend::blockcontroller::waiting_others::{self, WaitingOther};
+use crate::backend::message_origin::OriginRelation;
 use crate::backend::obj::{meta_get_string, Block};
 use crate::backend::reactive::{held_notes, is_transient_delivery_error};
+use crate::backend::storage::StoreError;
 use crate::backend::supervisor::send_gate::NO_LONGER_WANTED;
 use crate::backend::worker_failure_note::as_held_try;
 use crate::backend::reactive::queued_copy::Undelivered;
@@ -119,10 +122,37 @@ async fn give_in_order(state: &AppState, uid: &str, block_id: &str) {
     while !lock(&MOVING).contains_key(uid) {
         end_expired(state, uid).await;
         let Some(message) = waiting_others::next_for(uid) else { return };
+        match may_still_come(state, uid, block_id, &message) {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::info!(uid, block_id, "a message that went with the agent is from someone it is not shared with now; dropped");
+                message.origin.copy.discarded();
+                waiting_others::given(uid, &message);
+                drop(crate::backend::worker_failure_note::take_failed_note(&id_of(uid, &message)));
+                continue;
+            }
+            // It stays, for the next look.
+            Err(e) => return tracing::warn!(uid, error = %e, "can't read who the agent is shared with"),
+        }
         if !give(state, &deps, uid, block_id, &message).await {
             return;
         }
     }
+}
+
+/// Whether agent `uid` may be given `message` now: another person's only while they are paired and the agent is shared with them.
+fn may_still_come(state: &AppState, uid: &str, block_id: &str, message: &WaitingOther) -> Result<bool, StoreError> {
+    let Some(person) = message.origin.person.as_ref().filter(|p| p.relation == OriginRelation::Other) else { return Ok(true) };
+    if state.mstore.agent_def_get(uid)?.is_some() {
+        return may_message(state, &person.id, uid);
+    }
+    // An agent with no definition is shared by the name it goes by.
+    for name in state.reactive_handler.names_for_block(block_id) {
+        if may_message(state, &person.id, &name)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn id_of(uid: &str, message: &WaitingOther) -> String {
