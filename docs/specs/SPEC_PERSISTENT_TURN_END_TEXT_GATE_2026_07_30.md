@@ -13,6 +13,8 @@ more work…" notification that papers over this symptom), `settled-grace.ts` (t
 detection this spec reduces the frequency of), PR #1757 (`b3b3ff50`, origin of the heuristic this
 spec tightens).
 
+**Update 2027-01-02:** a streamed reply's `assistant` lines carry no `stop_reason`; it arrives after them in `message_delta`. Ending the turn at such a line showed "Worked" (Escape did nothing) while a tool call was still coming. The translator now waits for `message_delta`, or `message_stop` if no reason came. Lines with no fragments behave as before.
+
 ---
 
 ## 1. Background — how "turn done" is detected today

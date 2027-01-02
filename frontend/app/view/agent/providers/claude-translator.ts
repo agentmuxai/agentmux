@@ -237,6 +237,8 @@ export class ClaudeTranslator implements OutputTranslator {
     private textOwner: string | null = null;
     private thinkingOwner: string | null = null;
     private readonly drawnWords = new DrawnWords();
+    /** A streamed final-looking line was read with no stop reason: `message_delta`, which follows it, has it. */
+    private endAwaitsStop = false;
 
     translate(rawEvent: any): StreamEvent[] {
         if (!rawEvent || typeof rawEvent !== "object") return [];
@@ -248,7 +250,7 @@ export class ClaudeTranslator implements OutputTranslator {
 
         // Case 2: Wrapped in {"type":"stream_event","event":{...}}
         if (rawEvent.type === "stream_event" && rawEvent.event) {
-            return this.translateInnerEvent(rawEvent.event);
+            return this.translateInnerEvent(rawEvent.event, rawEvent.parent_tool_use_id == null);
         }
 
         // Case 3: Top-level "assistant" event (complete message)
@@ -383,6 +385,7 @@ export class ClaudeTranslator implements OutputTranslator {
     }
 
     reset(): void {
+        this.endAwaitsStop = false;
         this.streamingMessageId = null;
         this.openMessageId = null;
         this.streamedText.clear();
@@ -418,6 +421,7 @@ export class ClaudeTranslator implements OutputTranslator {
             this.thinkingPending = false;
             this.streamingMessageId = null;
             this.openMessageId = null;
+            if (rawEvent.parent_tool_use_id == null) this.endAwaitsStop = false;
             this.forgetFragments();
         }
     }
@@ -516,9 +520,11 @@ export class ClaudeTranslator implements OutputTranslator {
         return anthropicTypes.includes(event.type);
     }
 
-    private translateInnerEvent(event: any): StreamEvent[] {
+    private translateInnerEvent(event: any, mainThread = true): StreamEvent[] {
         switch (event.type) {
             case "message_start":
+                // The next reply drops an end still awaited. A helper's doesn't: the parent's may still be coming.
+                if (mainThread && event.message?.role === "assistant") this.endAwaitsStop = false;
                 return this.handleMessageStart(event);
 
             case "content_block_start":
@@ -532,9 +538,12 @@ export class ClaudeTranslator implements OutputTranslator {
 
             case "message_stop":
                 this.openMessageId = null;
-                return [];
+                // No stop reason came: end it, as for a line with none.
+                return mainThread ? this.endAwaited(undefined) : [];
 
             case "message_delta":
+                return mainThread && event.delta?.stop_reason ? this.endAwaited(event.delta.stop_reason) : [];
+
             case "ping":
                 // Metadata events - discard
                 return [];
@@ -545,16 +554,8 @@ export class ClaudeTranslator implements OutputTranslator {
     }
 
     /**
-     * Top-level "assistant" event contains the complete message.
-     *
-     * Text and thinking are drawn here when no fragments of that kind arrived for the message: a live feed that
-     * streams them has already drawn them (drawing again would duplicate the nodes), but a pane that fills from the
-     * transcript poll, and a replay, never get fragments, and the complete line is the only place the reply is.
-     * Where the fragments drawn are only part of a block (`isShort`), the whole of it takes their place.
-     *
-     * Tool_use blocks are always extracted: they carry the final parsed params that content_block_start +
-     * content_block_stop may not have fully resolved yet. Node-ID deduplication in useAgentStream handles the case
-     * where the tool node was already added via streaming.
+     * The complete `assistant` line. Text and thinking are drawn from it only as far as fragments haven't (a poll or a
+     * replay has no fragments). Tool calls are always taken from it, for their final params; node ids deduplicate them.
      */
     private handleAssistantMessage(message: any, mainThread = true, apiError = false): StreamEvent[] {
         if (!message || !Array.isArray(message.content)) return [];
@@ -563,8 +564,7 @@ export class ClaudeTranslator implements OutputTranslator {
         let hasToolUse = false;
         let hasText = false;
         const id = typeof message.id === "string" ? message.id : null;
-        // A line the CLI makes itself (an API error) is no part of a reply that broke off before it: that one stays
-        // as it is, and neither this line nor the next reply is held back for its fragments.
+        // The CLI's own line (an API error) is no part of a reply cut off before it: neither waits for its fragments.
         const synthetic = mainThread && (apiError || message.model === "<synthetic>");
         const ownRow = synthetic && (this.textFragments.length > 0 || this.thinkingFragments.length > 0);
         if (synthetic) {
@@ -610,14 +610,22 @@ export class ClaudeTranslator implements OutputTranslator {
             this.textPending = false;
             this.thinkingPending = false;
         }
-        // A persistent CLI sends `result` only at teardown, so a turn ends on the main thread's own final reply: one with
-        // text (SPEC_PERSISTENT_TURN_END_TEXT_GATE_2026_07_30) whose stop_reason is not "tool_use" (narration before a tool
-        // call is its own text-only frame). A missing stop_reason still ends it, or older CLIs stick at Working. A helper's
-        // reply never does: the parent may still be in a tool call. A second end from `result` is a no-op.
+        // Not every CLI sends `result` after a turn, so one also ends on the main thread's own final reply: one with
+        // text (SPEC_PERSISTENT_TURN_END_TEXT_GATE_2026_07_30) whose stop_reason is not "tool_use". A streamed line has
+        // none yet: wait for it, or narration before a tool call ends a turn that goes on. Unstreamed with none still
+        // ends it, or older CLIs stick at Working. A helper's reply never does. A second end from `result` is a no-op.
+        if (mainThread && hasToolUse) this.endAwaitsStop = false;
         if (mainThread && !hasToolUse && hasText && message.stop_reason !== "tool_use" && !apiError) {
-            events.push({ type: "session_end", stats: {} });
+            if (message.stop_reason == null && textStreamed && !synthetic) this.endAwaitsStop = true;
+            else events.push({ type: "session_end", stats: {} });
         }
         return events;
+    }
+
+    private endAwaited(stopReason: string | undefined): StreamEvent[] {
+        if (!this.endAwaitsStop) return [];
+        this.endAwaitsStop = false;
+        return stopReason === "tool_use" ? [] : [{ type: "session_end", stats: {} }];
     }
 
     /**
