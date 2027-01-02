@@ -250,7 +250,12 @@ async function print(run, id) {
     w.send("pace 50"); // the watching itself takes processor time from the app
     const before = w.last ? brightShare(w.last) : null;
     const t0 = await command(w, OS === "windows" ? `cmd /c type ${file}` : `cat ${file}`);
-    const done = await w.until((m) => (m.event === "frame" && m.px && m.t > t0 && brightShare(m) >= 0.33 ? m : null), 240000);
+    // The text can be on screen before the Enter is acknowledged: look at the frames already held too, each once.
+    let next = 0;
+    const done = await w.until(() => {
+        while (next < w.frames.length) { const f = w.frames[next++]; if (f.px && f.t > t0 && brightShare(f) >= 0.33) return f; }
+        return null;
+    }, 240000);
     w.send("pace 0");
     picture(id, "printed", done ?? w.last);
     let grid = null;
