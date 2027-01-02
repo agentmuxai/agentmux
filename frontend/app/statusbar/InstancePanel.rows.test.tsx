@@ -255,6 +255,7 @@ describe("an open window's opacity slider", () => {
         cleanup();
         await renderPanel();
         expect(rows()[1].querySelector(".instance-panel-opacity-value")!.textContent).toBe("42%");
+        expect(slider(rows()[1])!.getAttribute("aria-valuetext")).toBe("42%"); // read out as shown
         expect(slider(rows()[1])!.min).toBe("0");
         expect(slider(rows()[1])!.max).toBe("13");
         expect(slider(rows()[1])!.step).toBe("1");

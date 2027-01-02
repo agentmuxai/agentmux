@@ -8,7 +8,7 @@
  * found the way every other action on a provider's CLI finds it.
  */
 
-import { createBlock } from "@/app/store/block-layout-actions";
+import { createNewPaneBlock } from "@/app/store/block-layout-actions";
 import { pushNotification } from "@/app/store/flash-notifications";
 import { t } from "@/app/i18n/i18n";
 import { PROVIDERS } from "../providers/catalog";
@@ -38,7 +38,7 @@ export async function runMuseSandboxSetup(): Promise<boolean> {
     if (!muse) return false;
     try {
         const { cli_path } = await resolveProviderCli(muse, "");
-        await createBlock({ meta: museSandboxSetupMeta(cli_path, t("museSandbox.paneTitle")) });
+        await createNewPaneBlock({ meta: museSandboxSetupMeta(cli_path, t("museSandbox.paneTitle")) });
         return true;
     } catch (e) {
         pushNotification({

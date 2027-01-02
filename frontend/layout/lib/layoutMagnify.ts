@@ -16,6 +16,7 @@ import { effectiveStack, removeMemberFromStack } from "./stackMembers";
 import { setTransform } from "./utils";
 import type { LayoutModel } from "./layoutModel";
 import { clearLeafRevealGate } from "@/app/store/tab-reveal";
+import { blockHoverPanels } from "@/app/drag/drag-session";
 import { sendViewIntent } from "./layoutIntents";
 import { askBeforeClose, beginClosing, beginLeaving, endClosing, endLeaving } from "./layoutClosing";
 import { afterFrame, closeTraceRing, type CloseTrace } from "./closeTrace";
@@ -39,6 +40,7 @@ export function magnifyNodeToggle(model: LayoutModel, nodeId: string, setState =
         ...(focused ? {} : { focused: false }),
     };
 
+    blockHoverPanels();
     // Unset the last ephemeral node id to ensure the magnify animation sits on top of the layout.
     model.lastEphemeralNodeId = undefined;
 
@@ -125,6 +127,7 @@ export async function closeNode(model: LayoutModel, nodeId: string, opts?: { con
     if (!closing) closingNodes.set(model, (closing = new Set()));
     if (closing.has(nodeId)) return;
     closing.add(nodeId);
+    blockHoverPanels();
     // The pane says it is closing from this frame on, before the close's first await
     // (SPEC_PANE_CLOSING_INDICATOR_AND_FASTER_CLOSE_2026_10_28.md §2).
     const leaf = findNode(model.treeState.rootNode, nodeId);
@@ -250,7 +253,10 @@ async function closeNodeOnce(
     // reports the error after; still in the tree means nothing changed and the error is the close's own.
     let commitError: unknown;
     try {
-        hold(() => model.treeReducer(deleteAction));
+        hold(() => {
+            blockHoverPanels();
+            model.treeReducer(deleteAction);
+        });
     } catch (err) {
         if (findNode(model.treeState.rootNode, nodeId)) throw err;
         commitError = err;

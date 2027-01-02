@@ -104,6 +104,9 @@ export function applyOutcome(s: LoginState, outcome: ProviderLoginOutcome, linkC
         case "inapp-ended":
             s.setError("The sign-in ended before it finished. Try again; if it asks for a code, paste the whole code.");
             break;
+        case "inapp-replaced":
+            s.setError("Another sign-in started, so this one stopped. Try again when that one is done.");
+            break;
         case "browser-unavailable":
             s.setError(t("login.browserUnavailable"));
             break;

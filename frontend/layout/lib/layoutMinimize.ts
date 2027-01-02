@@ -3,6 +3,7 @@
 
 import { findNode, walkNodes } from "./layoutNode";
 import { isNodeLocked, isEffectivelyMinimized, reportLayoutViolations } from "./layoutInvariants";
+import { blockHoverPanels } from "@/app/drag/drag-session";
 import type { LayoutModel } from "./layoutModel";
 import { LayoutTreeActionType, type LayoutNode, type LayoutTreeMinimizeNodeAction } from "./types";
 
@@ -173,6 +174,7 @@ export function restoreMaximizedNode(model: LayoutModel, nodeId: string) {
 /** One commit: the intent (local prediction, sent to srv), then the layout
  *  doctor's check with the toggle's attribution (issue #2179). */
 function commitToggle(model: LayoutModel, type: LayoutTreeActionType.Minimize | LayoutTreeActionType.Restore, nodeId: string) {
+    blockHoverPanels();
     model.treeReducer({ type, nodeId } as LayoutTreeMinimizeNodeAction);
     reportLayoutViolations(
         model.treeState.rootNode,

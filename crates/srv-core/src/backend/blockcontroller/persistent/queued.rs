@@ -11,6 +11,7 @@ use super::PersistentInner;
 use crate::backend::blockcontroller::waiting_typed::{text_of_line, typed_words_of_line};
 use crate::backend::cli_native::sent::Unread;
 use crate::backend::message_origin::RecordOrigin;
+use crate::backend::reactive::queued_copy::Undelivered;
 
 /// A single entry in `pending_send_messages`: the formatted stdin JSON
 /// payload plus whether it's already been persisted to the blockfile.
@@ -39,6 +40,8 @@ pub(super) struct QueuedMessage {
 
 impl QueuedMessage {
     pub(super) fn fresh(seq: u64, json_str: String, record: RecordOrigin) -> Self {
+        // A queue holds it from here: without saying so, no disk copy is made of a message that starts a program.
+        record.origin.copy.queued();
         Self { seq, json_str, already_persisted: false, record: Some(record) }
     }
 
@@ -116,7 +119,24 @@ pub(super) enum QueueDrainClaim {
     RetryFlush,
 }
 
+/// The pane had a turn open, also one the program started itself: what was just written joined it or waits behind it.
+pub(super) fn mark_behind(written: &[Deferred], was_active: bool) {
+    if was_active {
+        written.iter().for_each(|queued| queued.record.origin.copy.own_turn(false));
+    }
+}
+
 impl PersistentInner {
+    /// The person pressed Stop. While the program starts, what waits for that start ends as stopped too.
+    pub(super) fn stopped_by_signal(&mut self) {
+        if self.spawning_in_progress || !self.sent.has_begun_a_turn() {
+            let queued = self.pending_send_messages.iter().filter_map(|m| m.record.as_ref());
+            let all = queued.chain(self.deferred_deliveries.iter().map(|d| &d.record));
+            all.for_each(|record| record.origin.copy.undelivered(Undelivered::Stopped));
+        }
+        self.sent.stopped();
+    }
+
     /// Whether anything waits in the deferred queue. What does, says when it is written (`reactive::queued_copy`).
     pub(super) fn still_queued(&self) -> bool {
         // The newest is what was just added, or was told already.

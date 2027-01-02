@@ -48,7 +48,7 @@ vi.mock("@/app/motion/resize-contract", () => ({
     withHeightContinuity: (_el: HTMLElement, fn: () => void) => (log("withHeightContinuity"), fn()),
 }));
 vi.mock("@/app/store/block-layout-actions", () => ({
-    createBlock: async (req: unknown) => (log(`createBlock ${JSON.stringify(req)}`), "new-block"),
+    createNewPaneBlock: async (req: unknown) => (log(`createNewPaneBlock ${JSON.stringify(req)}`), "new-block"),
 }));
 vi.mock("@/app/store/global", () => ({ openLink: (url: string) => log(`openLink ${url}`) }));
 vi.mock("@/app/util/editor-open", () => ({

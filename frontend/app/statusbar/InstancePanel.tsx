@@ -60,6 +60,9 @@ interface InstancePanelProps {
 
 const POPOVER_WIDTH = 320;
 
+// The store follows a drag tick by tick; the row's own value stands in until it has one.
+const opacityText = (label: string, rowOpacity: () => number) => `${Math.round((liveWindowOpacity(label) ?? rowOpacity()) * 100)}%`;
+
 // Inline opacity control — shares one row with the window/pane name
 // (docs/specs/instance-panel-floating-panes.md §3.3). `persistWindowId`
 // present → window rows persist to `window:opacity` meta on release;
@@ -88,7 +91,7 @@ const OpacityControl = (p: {
                 max={OPACITY_STEPS.length - 1}
                 step={1}
                 value={OPACITY_STEPS.indexOf(nearestStep(p.currentOpacity()))}
-                aria-valuetext={`${Math.round(p.currentOpacity() * 100)}%`}
+                aria-valuetext={opacityText(p.label, p.currentOpacity)}
                 title={t("instancePanelParts.opacity")}
                 aria-label={t("instancePanelParts.opacity")}
                 // The AgentMux logo's Opacity sets the same value through
@@ -109,10 +112,7 @@ const OpacityControl = (p: {
                 }
             />
             <span class="instance-panel-opacity-value">
-                {/* Live store value tracks the drag tick-by-tick; falls back
-                    to the row's resolved opacity when the store has no entry
-                    yet this session. */}
-                {Math.round((liveWindowOpacity(p.label) ?? p.currentOpacity()) * 100)}%
+                {opacityText(p.label, p.currentOpacity)}
             </span>
         </span>
     </Show>

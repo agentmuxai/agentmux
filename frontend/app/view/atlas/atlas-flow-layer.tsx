@@ -87,7 +87,6 @@ function FlowMark(props: { flow: AtlasFlow; mark: Mark | undefined }): JSX.Eleme
                                                 y={curve().label.y - CHIP_H}
                                                 width={(labelHalfWidth(label()) + CHIP_PAD) * 2}
                                                 height={CHIP_H * 2}
-                                                rx="4"
                                             />
                                             <text class="atlas-flow__label" x={curve().label.x} y={curve().label.y}>
                                                 {label()}
@@ -106,7 +105,6 @@ function FlowMark(props: { flow: AtlasFlow; mark: Mark | undefined }): JSX.Eleme
                                 y={ring().y - RING_GAP}
                                 width={NODE_W + RING_GAP * 2}
                                 height={(ring().h ?? NODE_H) + RING_GAP * 2}
-                                rx="6"
                             />
                         )}
                     </Show>

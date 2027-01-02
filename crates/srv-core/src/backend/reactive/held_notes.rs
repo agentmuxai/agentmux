@@ -1,22 +1,11 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! srv's informational `[AgentMux]` notes wait for the agent's next turn
-//! instead of starting one. A note sent as input is a turn of its own: when
-//! MuxBus and the model API went down together, every agent spent minutes
-//! retrying a turn for a note that asked nothing of it, and the user's own
-//! messages queued behind those turns.
+//! srv's `[AgentMux]` notes that ask nothing wait for the agent's next message instead of starting a turn: with the model API down,
+//! such a turn only fails, and a person's own words queue behind it. They go after that message's text ([`attach`]). A pane
+//! keeps one for each key, the newest, and at most [`MAX_PER_PANE`]. A terminal agent gets none.
 //!
-//! A held note goes with the next message the agent's pane is given by
-//! anything else (the user's input, a jekt, a broadcast, a scheduled prompt),
-//! after that message's own text ([`attach`], taken by
-//! `blockcontroller::deliver_agent_message_from` and
-//! `agent_handlers::run_agent_turn_joining`). A pane holds one note per key,
-//! a newer one replacing the older, and at most [`MAX_PER_PANE`]. A terminal
-//! agent typed into by keystrokes is never given held notes.
-//!
-//! A note the agent must get now (a worker's report to its leader, the answer
-//! to its own request) goes through `Handler::deliver_system_note` instead.
+//! A note the agent must have now goes through `Handler::deliver_system_note`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;

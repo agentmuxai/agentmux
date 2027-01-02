@@ -119,7 +119,21 @@ export function SliderControl(p: {
 }): JSX.Element {
     const field = useField();
     const [local, setLocal] = createSignal(p.value);
-    createEffect(() => setLocal(p.value));
+    // A write comes back late: while the slider is being moved, it must not pull the thumb back.
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let settling: ReturnType<typeof setTimeout> | null = null;
+    createEffect(on(() => p.value, (v) => { if (timer == null && settling == null) setLocal(v); }));
+    const stopTimers = () => {
+        if (timer != null) clearTimeout(timer);
+        if (settling != null) clearTimeout(settling);
+        timer = settling = null;
+    };
+    onCleanup(stopTimers);
+    const commit = (v: number) => {
+        timer = null;
+        settling = setTimeout(() => { settling = null; setLocal(p.value); }, 1000);
+        p.onChange(v);
+    };
     // Where the thumb sits for a value: with `stops`, at the nearest one.
     const at = (v: number) => (p.stops ? p.stops.indexOf(nearestStep(v, p.stops)) : v);
     const shown = () => p.format?.(local()) ?? String(Math.round(local() * 100) / 100);
@@ -134,8 +148,6 @@ export function SliderControl(p: {
             { defer: true }
         )
     );
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    onCleanup(() => { if (timer != null) clearTimeout(timer); });
     return (
         <div class="setting-slider">
             <input
@@ -150,8 +162,8 @@ export function SliderControl(p: {
                     const raw = parseFloat(e.currentTarget.value);
                     const v = p.stops ? p.stops[raw] : raw;
                     setLocal(v);
-                    if (timer != null) clearTimeout(timer);
-                    timer = setTimeout(() => { timer = null; p.onChange(v); }, 180);
+                    stopTimers();
+                    timer = setTimeout(() => commit(v), 180);
                 }}
             />
             <span class="setting-slider-val">{shown()}</span>

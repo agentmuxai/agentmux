@@ -163,6 +163,8 @@ export interface ProviderDefinition {
     // `openclaw models auth login --provider <id>`. The host's
     // `run_cli_login` reads this flag and chooses the PTY branch.
     requiresLoginTty?: boolean;
+    /** The login command opens its own sign-in page, so on this computer AgentMux opens none (`force-login.ts`). */
+    loginOpensBrowser?: boolean;
     /** When false, the sign-in panel hides the paste-code step. A device login finishes once the person confirms in the browser. Omitted means the step is shown. */
     pasteLoginCode?: boolean;
     // Set when this provider's login subcommand is known to NEVER print a

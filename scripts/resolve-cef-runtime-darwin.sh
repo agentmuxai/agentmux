@@ -16,16 +16,17 @@
 # ----------------
 #   1. $AGENTMUX_CEF_RUNTIME_DIR_DARWIN — explicit override
 #      (set when bundling a custom or patched framework).
-#   2. $HOME/cef-build/darwin/<arch>/                       — the
-#      cef-build standard layout (analogous to Linux's
-#      $HOME/cef-build/chromium_git/chromium/src/out/Release_GN_x64/).
-#   3. cef-dll-sys cargo cache — first match of
-#      <repo>/target/{release,debug}/build/cef-dll-sys-*/out/cef_macos_<arch>/
-#      Release first so dev/package builds don't pick up a stale debug
-#      framework.
+#   2. The runtime pinned in scripts/cef-build/cef-runtime-pins.sh: the cef-build tree
+#      $HOME/cef-build/darwin/<arch>/ if it is that version, else the cached download of the release.
+#      Another version is not used (the host would die at launch): AGENTMUX_CEF_ALLOW_LOCAL_BUILD=1 overrides.
+#
+# The pin is Apple silicon: an Intel Mac uses a local build whatever its version, with a warning.
+# cargo's target/ is never a source: a framework there is left over from an older CEF.
 #
 # Each candidate is validated by checking for
 # `<candidate>/Chromium Embedded Framework.framework/Chromium Embedded Framework`.
+#
+# Tested by scripts/resolve-cef-runtime-darwin.test.sh, with no CEF, Mac or network.
 #
 # Output
 # ------
@@ -40,109 +41,152 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PINS_FILE="${AGENTMUX_CEF_PINS_FILE:-$REPO_ROOT/scripts/cef-build/cef-runtime-pins.sh}"
+CACHE_ROOT="${AGENTMUX_CEF_RUNTIME_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/agentmux/cef-runtime}"
+FRAMEWORK="Chromium Embedded Framework.framework"
+BINARY="Chromium Embedded Framework"
 
-# Codex P1 on PR #3231: candidates below were validated by file PRESENCE only
-# — never by version. A pre-existing local ~/cef-build/darwin tree from before
-# a CEF milestone bump would be silently accepted, producing a runtime/
-# binding-version mismatch bundle. Same technique
-# scripts/resolve-cef-runtime.sh's Linux twin uses (see its own comment for
-# the cross-platform verification this was based on): `grep -a` for CEF's
-# plain-text version string, which is embedded as readable bytes in the
-# framework binary the same way it is in libcef.so/libcef.dll. Warns rather
-# than hard-fails — matches this script's own existing warn-not-fail posture
-# (no hard-fail path exists here at all outside the explicit-override case);
-# CI's scripts/verify-cef-version.sh remains the hard gate for anything shipped.
-expected_cef_major() {
-    local metadata pkg_id full target
-    case "$ARCH" in
-        aarch64) target="aarch64-apple-darwin" ;;
-        x86_64)  target="x86_64-apple-darwin" ;;
-        *) return 1 ;;
-    esac
-    metadata="$(cargo metadata --manifest-path "$REPO_ROOT/Cargo.toml" --filter-platform "$target" --format-version 1 2>/dev/null)" || return 1
-    pkg_id="$(printf '%s' "$metadata" | jq -r '
-        .resolve.nodes[] | select(.id | startswith("path+file://") and contains("/agentmux-cef#"))
-        | .deps[] | select(.name == "cef") | .pkg
-    ' 2>/dev/null)"
-    [ -n "$pkg_id" ] || return 1
-    full="$(printf '%s' "$metadata" | jq -r --arg pkg "$pkg_id" '.packages[] | select(.id == $pkg) | .version' 2>/dev/null)"
-    printf '%s' "$full" | sed -n 's/^\([0-9][0-9]*\).*/\1/p'
-}
-
-check_version() {
-    local dir="$1" fw="$dir/Chromium Embedded Framework.framework/Chromium Embedded Framework"
-    local expected_major actual_major
-    expected_major="$(expected_cef_major)" || return 0
-    [ -n "$expected_major" ] || return 0
-    actual_major="$(grep -a -o "${expected_major}\.[0-9]*\.[0-9]*" "$fw" 2>/dev/null | head -1 | cut -d. -f1)"
-    if [ -z "$actual_major" ]; then
-        echo "WARNING: could not confirm the framework at $dir is CEF ${expected_major}.x" >&2
-        echo "         (expected the version string embedded in the binary; found none matching)." >&2
-        echo "         If this is a stale pre-upgrade build, task bundle:darwin will ship a" >&2
-        echo "         runtime/binding mismatch. Rebuild per" >&2
-        echo "         docs/cef-build/build-patched-framework-macos.md if in doubt." >&2
-    fi
-}
-
-# cef-dll-sys's build script writes its output to `cef_macos_aarch64`
-# (Rust's `target_arch` convention), NOT `cef_macos_arm64` (Apple's
-# ecosystem convention). The script HAS to match that directory layout
-# or the cargo-cache fallback silently misses every candidate. The fact
-# that `crates/cef/src/sidecar.rs:386` separately maps `aarch64 →
-# arm64` is for the agentmux-srv binary FILENAME, not directory naming
-# — different concern. Don't "fix" this to arm64; verified empirically:
-#   $ ls target/release/build/cef-dll-sys-*/out/ | grep cef_macos
-#   cef_macos_aarch64
+# `cef-build` names the arch as Rust does (`aarch64`), not as Apple does
+# (`arm64`): the directory under ~/cef-build/darwin/ follows it.
 case "$(uname -m)" in
     arm64)   ARCH="aarch64" ;;
     x86_64)  ARCH="x86_64"  ;;
     *) echo "❌ unsupported macOS arch: $(uname -m)" >&2; exit 1 ;;
 esac
 
-# `validate_dir <dir> [kind]` — print to stdout and exit 0 if `<dir>` contains
-# a usable framework. Returns 1 (no output) otherwise. `kind=cargo-cache`
-# skips the version check below — that candidate is always exactly whatever
-# Cargo.lock resolved, so checking it is redundant (unlike an
-# operator/dev-built tree, which can silently go stale across a CEF bump).
-validate_dir() {
-    local dir="$1" kind="${2:-cef-build}"
-    if [ -f "$dir/Chromium Embedded Framework.framework/Chromium Embedded Framework" ]; then
-        echo "[resolve-cef-runtime-darwin] using: $dir" >&2
-        [ "$kind" = "cargo-cache" ] || check_version "$dir"
-        printf '%s\n' "$dir"
-        exit 0
+PIN_TAG=""
+if [ -f "$PINS_FILE" ]; then
+    # shellcheck source=/dev/null
+    source "$PINS_FILE"
+    PIN_TAG="${CEF_MACOS_RUNTIME_TAG:-}"
+fi
+PIN_VERSION=""
+if [ -n "$PIN_TAG" ]; then
+    PIN_VERSION="$(printf '%s' "$PIN_TAG" | sed -n 's/^cef-macos-arm64-\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\(\.[0-9][0-9]*\)\{0,1\}\).*$/\1/p')"
+fi
+# Whether the pinned release is one this Mac can run.
+PIN_FETCHABLE=0
+case "$PIN_TAG" in
+    cef-macos-arm64-*) if [ "$ARCH" = "aarch64" ]; then PIN_FETCHABLE=1; fi ;;
+esac
+
+TMP_DIR=""
+cleanup() {
+    if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
+        rm -rf "$TMP_DIR"
     fi
-    return 1
+    return 0
+}
+trap cleanup EXIT
+
+say() {
+    echo "[resolve-cef-runtime-darwin] $*" >&2
 }
 
-# 1. Explicit override
+# `usable <dir>` — 0 when it holds a framework.
+usable() {
+    [ -f "$1/$FRAMEWORK/$BINARY" ]
+}
+
+# `has_pinned_version <dir>` — the framework embeds the pinned version.
+has_pinned_version() {
+    [ -n "$PIN_VERSION" ] && grep -a -q -F "$PIN_VERSION" "$1/$FRAMEWORK/$BINARY" 2>/dev/null
+}
+
+# `use_dir <dir> <why>` — print the path on stdout, the reason on stderr.
+use_dir() {
+    say "using $2: $1"
+    printf '%s\n' "$1"
+    exit 0
+}
+
+# --- 1. Explicit override. A set value that does not work is an error: falling
+#     through would bundle another runtime than the one asked for.
 if [ -n "${AGENTMUX_CEF_RUNTIME_DIR_DARWIN:-}" ]; then
-    validate_dir "$AGENTMUX_CEF_RUNTIME_DIR_DARWIN" || true
+    if usable "$AGENTMUX_CEF_RUNTIME_DIR_DARWIN"; then
+        use_dir "$AGENTMUX_CEF_RUNTIME_DIR_DARWIN" "AGENTMUX_CEF_RUNTIME_DIR_DARWIN"
+    fi
     echo "❌ AGENTMUX_CEF_RUNTIME_DIR_DARWIN is set but the framework is missing:" >&2
-    echo "   expected: $AGENTMUX_CEF_RUNTIME_DIR_DARWIN/Chromium Embedded Framework.framework/Chromium Embedded Framework" >&2
+    echo "   expected: $AGENTMUX_CEF_RUNTIME_DIR_DARWIN/$FRAMEWORK/$BINARY" >&2
     exit 1
 fi
 
-# 2. Standard cef-build layout
-validate_dir "$HOME/cef-build/darwin/$ARCH" || true
+# --- 2a. A local ~/cef-build tree, when it is the pinned version.
+LOCAL_DIR="$HOME/cef-build/darwin/$ARCH"
+if usable "$LOCAL_DIR"; then
+    if has_pinned_version "$LOCAL_DIR"; then
+        use_dir "$LOCAL_DIR" "the local build (matches pin $PIN_VERSION)"
+    fi
+    if [ -z "$PIN_VERSION" ]; then
+        use_dir "$LOCAL_DIR" "the local build (no pin to check against)"
+    fi
+    if [ "$PIN_FETCHABLE" != "1" ] || [ "${AGENTMUX_CEF_ALLOW_LOCAL_BUILD:-0}" = "1" ]; then
+        echo "WARNING: the framework at $LOCAL_DIR is not the pinned CEF $PIN_VERSION." >&2
+        echo "         If it is older than the bindings, the host will not start." >&2
+        use_dir "$LOCAL_DIR" "the local build (not the pinned version)"
+    fi
+    say "the local build at $LOCAL_DIR is not the pinned CEF $PIN_VERSION; not using it"
+fi
 
-# 3. cef-dll-sys cargo cache — release first (production / `task dev` builds
-# pass `--release` to cargo), then debug as a fallback. The shebang pins us
-# to bash, so an unmatched glob iterates over the literal pattern; the
-# `[ -d "$cand" ]` guard handles that without needing nullglob.
-for profile in release debug; do
-    for cand in "${CARGO_TARGET_DIR:-$REPO_ROOT/target}/$profile/build/cef-dll-sys-"*"/out/cef_macos_$ARCH"; do
-        [ -d "$cand" ] || continue
-        validate_dir "$cand" cargo-cache || true
-    done
-done
+# --- 2b. The pinned runtime, downloaded once into a cache keyed by its tag.
+fetch_pin() {
+    local dest="$CACHE_ROOT/$PIN_TAG" archive="${AGENTMUX_CEF_RUNTIME_ARCHIVE:-}"
+    if [ -z "$archive" ] && [ "${AGENTMUX_CEF_SKIP_FETCH:-0}" = "1" ]; then
+        return 1
+    fi
+    # Unpacked inside the cache, so the final move stays on one filesystem.
+    mkdir -p "$CACHE_ROOT"
+    TMP_DIR="$(mktemp -d "$CACHE_ROOT/.fetch.XXXXXX")"
+    if [ -z "$archive" ]; then
+        archive="$TMP_DIR/runtime.tar.gz"
+        local url="https://github.com/agentmuxai/cef/releases/download/$PIN_TAG/$PIN_TAG.tar.gz"
+        say "downloading pinned runtime $PIN_TAG"
+        if ! curl --proto '=https' --tlsv1.2 --retry 3 --location --silent --show-error --fail \
+            --output "$archive" "$url"; then
+            say "download failed: $url"
+            return 1
+        fi
+    fi
+    bash "$REPO_ROOT/scripts/cef-build/verify-runtime-archive.sh" "$archive" "$PIN_TAG" "$PINS_FILE" >&2 || return 1
+    mkdir -p "$TMP_DIR/unpacked"
+    if ! tar -xzf "$archive" -C "$TMP_DIR/unpacked"; then
+        say "ERROR: could not unpack $archive"
+        return 1
+    fi
+    local fw src
+    fw="$(find "$TMP_DIR/unpacked" -maxdepth 3 -type d -name "$FRAMEWORK" | head -n 1)"
+    if [ -z "$fw" ]; then
+        say "ERROR: no $FRAMEWORK inside the $PIN_TAG archive"
+        return 1
+    fi
+    src="$(dirname "$fw")"
+    if ! has_pinned_version "$src"; then
+        say "ERROR: the framework in $PIN_TAG does not embed pinned version ${PIN_VERSION:-unknown}"
+        return 1
+    fi
+    rm -rf "$dest"
+    mkdir -p "$dest"
+    # A rename: the framework's Versions/ symlinks stay as the archive made them.
+    mv "$fw" "$dest/"
+}
 
-echo "❌ No Chromium Embedded Framework.framework found in any candidate location:" >&2
+if [ "$PIN_FETCHABLE" = "1" ]; then
+    CACHED="$CACHE_ROOT/$PIN_TAG"
+    if usable "$CACHED" && has_pinned_version "$CACHED"; then
+        use_dir "$CACHED" "pinned runtime $PIN_TAG (cached)"
+    fi
+    if fetch_pin; then
+        use_dir "$CACHED" "pinned runtime $PIN_TAG"
+    fi
+    say "could not obtain pinned runtime $PIN_TAG"
+fi
+
+echo "❌ No usable Chromium Embedded Framework.framework:" >&2
 echo "   1. \$AGENTMUX_CEF_RUNTIME_DIR_DARWIN (unset)" >&2
-echo "   2. \$HOME/cef-build/darwin/$ARCH" >&2
-echo "   3. cef-dll-sys cargo cache (target/{release,debug}/build/cef-dll-sys-*/out/cef_macos_$ARCH/)" >&2
+echo "   2. $LOCAL_DIR (absent, or not the pinned version)" >&2
+echo "   3. pinned runtime ${PIN_TAG:-no pin in $PINS_FILE} (cache: $CACHE_ROOT)" >&2
 echo "" >&2
-echo "   Build the cef-dll-sys download step first (cargo build -p agentmux-cef" >&2
-echo "   triggers it), or set AGENTMUX_CEF_RUNTIME_DIR_DARWIN to a directory" >&2
-echo "   containing the framework." >&2
+echo "   Allow the download from github.com, or set AGENTMUX_CEF_RUNTIME_DIR_DARWIN" >&2
+echo "   to a directory containing the framework" >&2
+echo "   (docs/cef-build/build-patched-framework-macos.md)." >&2
 exit 1

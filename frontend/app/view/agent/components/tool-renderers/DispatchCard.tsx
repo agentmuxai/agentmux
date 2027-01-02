@@ -14,7 +14,7 @@
  */
 
 import { Show, type JSX } from "solid-js";
-import { createBlock } from "@/app/store/block-layout-actions";
+import { createNewPaneBlock } from "@/app/store/block-layout-actions";
 import type { AgentDispatch } from "../../../swarm/swarm-model";
 import type { ToolNode } from "../../../../agent-model/types";
 import { renderAgent, renderTask, renderWorkflow } from "./builtins";
@@ -40,7 +40,7 @@ function renderFallback(node: ToolNode): JSX.Element {
 }
 
 function openSwarmPane(): void {
-    createBlock({ meta: { view: "swarm" } });
+    void createNewPaneBlock({ meta: { view: "swarm" } });
 }
 
 function DispatchCardView(props: { dispatch: AgentDispatch }): JSX.Element {

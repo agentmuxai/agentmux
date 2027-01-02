@@ -55,6 +55,8 @@ export function useAgentLaunchStatus(p: {
         blockId: p.blockId,
         provider: p.provider,
         log: p.log,
+        // Left until the restart ends, the old refusal shows again as "Signed out" for a moment.
+        onRefusalAnswered: () => clearFailure(p.paneModel, { reason: "recovered", onlyCode: "auth", system: true }),
         onLoginSuccess: (email, unconfirmed) => {
             // A setup wizard that just closed (Hermes) has not shown it configured anything: the message sent again will.
             if (unconfirmed) signIn.answered("Setup closed. Your message is being sent again to check it.", "info");

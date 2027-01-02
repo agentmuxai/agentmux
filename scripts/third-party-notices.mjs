@@ -457,10 +457,17 @@ export function buildNotices({ repoRoot, jsPackages, rustPackages, rustError, sh
 // runtime builds don't produce one, so it's checked in, gzipped, per version.
 const CHROMIUM_CREDITS_DIR = path.join("licenses", "chromium");
 
-/** Chromium's credits HTML for the pinned CEF version. Returns { html, problems }. */
-export function chromiumCredits(repoRoot, rustPackages) {
+// The CEF line Linux is compiled against, which is older than the one Cargo.lock names.
+function linuxCefLine(repoRoot) {
+  const pins = fs.readFileSync(path.join(repoRoot, "scripts", "cef-build", "cef-runtime-pins.sh"), "utf8");
+  return pins.match(/^CEF_LINUX_LINE="([^"]+)"/m)?.[1];
+}
+
+/** Chromium's credits HTML for the CEF version this platform builds with. Returns { html, problems }. */
+export function chromiumCredits(repoRoot, rustPackages, platform = process.platform) {
   if (!rustPackages) return { html: null, problems: [] };
-  const cef = rustPackages.find((p) => p.name === "cef-dll-sys")?.version.split("+")[1];
+  const locked = rustPackages.find((p) => p.name === "cef-dll-sys")?.version;
+  const cef = locked && (platform === "linux" ? linuxCefLine(repoRoot) : locked)?.split("+")[1];
   if (!cef) return { html: null, problems: ["cef-dll-sys not found, so Chromium's credits can't be chosen"] };
   const file = path.join(CHROMIUM_CREDITS_DIR, `credits-cef-${cef}.html.gz`);
   const full = path.join(repoRoot, file);

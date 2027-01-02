@@ -65,8 +65,8 @@ fn cannot_run_answer(request_id: &str, target: &str, why: &str) -> serde_json::V
 const CANNOT_RUN: &str = "cannot_run";
 
 /// Whether a verified message from another machine waits for an agent that can't work, as a local one does, and for one defined
-/// here that is not running (this machine answered the sender's lookup for it, so it keeps the message; a peer never starts it,
-/// `jekt_start::may_start`). An agent defined nowhere here is left to the routing tiers (`route_for_absent`).
+/// here that is not running (this machine answered the sender's lookup for it, so it keeps the message; a peer starts it only
+/// when AgentMux stopped it by itself, `jekt_start::may_start_sleeping`). An agent defined nowhere here is left to the routing tiers (`route_for_absent`).
 fn peer_waits(reason: HoldReason, req: &InjectionRequest, resp: &crate::backend::reactive::types::InjectionResponse) -> bool {
     let waits = matches!(reason, HoldReason::NeedsLogin | HoldReason::Limited | HoldReason::Starting)
         || (reason == HoldReason::NotRunning && req.delivery_tier.as_deref() == Some("lan"));
@@ -840,11 +840,9 @@ pub(crate) fn hold_wan_for_unavailable(
     kept
 }
 
-/// A relayed message that is not held ([`hold_wan_for_unavailable`] keeps a verified peer's) to an agent here
-/// that can't work now (out of quota, or signed out): not to be injected, because the turn it starts ends in
-/// an error. `true` tells the caller to give the message back to the relay, which offers it again on a later
-/// pull; nothing is stored here, so a message with no proof of its sender never reaches the hold table, whose
-/// replay would raise its tier. A periodic `cron` fire is left to the old path.
+/// A relayed message not held, to an agent here that can't work now (out of quota, signed out): injected, it starts a turn
+/// that ends in an error, so `true` has the caller give it back to the relay. Store nothing: replaying a held copy would
+/// raise the tier of a message with no proof of its sender. A periodic `cron` fire is left to the old path.
 pub(crate) fn give_back_for_unavailable(
     mstore: &crate::backend::storage::store::Store,
     handler: &crate::backend::reactive::handler::ReactiveHandler,

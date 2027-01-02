@@ -279,6 +279,7 @@ impl Seen {
                     Ok(false) => {}
                 }
             }
+            // TRUST-15: A signature proves its sender for one delivery only.
             Self::fail_verdicts(req);
             tracing::warn!(source = %key.0, target = %key.1, msgid = %key.2, "signed jekt already delivered here; counted as failed");
             return Some(Claim::found(key, false));

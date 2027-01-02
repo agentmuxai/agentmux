@@ -19,12 +19,14 @@ export const GATES = [
     { id: "time-helpers", name: "no hand-rolled epoch time", cmd: ["node", "scripts/check-time-helpers.mjs"] },
     { id: "untyped-rpc-handlers", name: "no untyped RPC handlers", cmd: ["node", "scripts/check-untyped-rpc-handlers.mjs"] },
     { id: "comment-hygiene", name: "new comments: no review history, no long blocks", cmd: ["node", "scripts/check-comment-hygiene.mjs"] },
+    { id: "rules", name: "rules pages, code, tests and specs agree", cmd: ["node", "scripts/check-rules.mjs"], fix: "change the rule on its page, in the code and in its test together" },
     { id: "locale-order", name: "locale keys in one order (report only until the re-sort)", cmd: ["node", "scripts/check-locale-order.mjs"] },
     { id: "no-swarm-strings", name: "no visible text says Swarm", cmd: ["node", "scripts/check-no-swarm-strings.mjs"] },
     { id: "instant-path", name: "palette before-paint path has no layout read or host call", cmd: ["node", "scripts/check-instant-path.mjs"] },
     { id: "workdir-writes", name: "workdir writes through workdir_fs", cmd: ["node", "scripts/check-workdir-writes.mjs"] },
     { id: "audio-creators", name: "sounds through the sound service", cmd: ["node", "scripts/check-audio-creators.mjs"] },
     { id: "no-cef-version", name: "no CEF version in the overview", cmd: ["bash", "scripts/check-no-cef-version-in-overview.sh"] },
+    { id: "cef-runtime-pins", name: "the pinned CEF runtimes agree", cmd: ["bash", "scripts/cef-build/check-runtime-pins.sh"] },
     { id: "product-text", name: "shipped text names no private setup", cmd: ["node", "scripts/check-product-text.mjs"] },
     { id: "rust-pin", name: "Rust version pinned everywhere", cmd: ["node", "scripts/check-rust-pin.mjs"] },
     { id: "test-support-off", name: "no build enables the test-only feature", cmd: ["node", "scripts/check-test-support-off.mjs"] },
@@ -189,6 +191,8 @@ export const NOT_RUN = Object.fromEntries(
         "scripts/check-taskfile-target-dir.test.sh",
         "scripts/check-taskfile-dev-cargo-env.test.sh",
         "scripts/resolve-cef-runtime.test.sh",
+        "scripts/resolve-cef-runtime-darwin.test.sh",
+        "scripts/cef-build/prepare-cef-sdk.test.sh",
     ].map((script) => [script, "self-test of a build, packaging or CI script; it only matters to a PR that edits that script, and CI runs it"]),
 );
 

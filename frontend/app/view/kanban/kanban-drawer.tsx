@@ -10,7 +10,7 @@ import { Button, IconButton, MenuTrigger, Select, SidePanel, TextArea } from "@/
 import { tip } from "@/app/element/tip";
 import { t as tr } from "@/app/i18n/i18n";
 import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
-import { createBlock } from "@/app/store/block-layout-actions";
+import { createNewPaneBlock } from "@/app/store/block-layout-actions";
 import { openLink } from "@/app/store/misc-utils";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -40,6 +40,7 @@ import type {
     KanbanAfter,
     KanbanAgent,
     KanbanBoardInfo,
+    KanbanEpic,
     KanbanEvent,
     KanbanTask,
     KanbanTaskDetail,
@@ -148,6 +149,11 @@ interface DrawerProps {
     onClose: () => void;
     onOpenAgent: (blockId: string) => void;
     onOpenTask: (id: string) => void;
+    /** The epic this task is in. */
+    epic?: KanbanEpic;
+    onEpicChanged?: () => void;
+    /** The epics could not be read, so this task may be in one and not say so. */
+    epicUnread?: boolean;
     /** A link opened this task (kanban-section-state.ts `linked`): its place is shown once, then `onPlaced`. */
     place?: { focus: boolean } | null;
     onPlaced?: () => void;
@@ -276,7 +282,7 @@ function createDrawerState(props: DrawerProps): DrawerState {
     const [giveTo, setGiveTo] = createSignal("");
     // Cancelling a spec: its build is cancelled too, unless unticked (then held).
     const [cancelBuild, setCancelBuild] = createSignal(true);
-    const openFollowers = () => (isResearchKind(t().kind) ? waitingChain(t(), props.model.board()?.tasks ?? []) : []);
+    const openFollowers = () => (isResearchKind(t().kind) ? waitingChain(t(), props.model.everything()?.tasks ?? []) : []);
     // The document a task wrote, or, for a build, the one its spec wrote.
     const docs = () => {
         const own = t().card.doc ? [{ label: "", path: t().card.doc as string }] : [];
@@ -455,7 +461,7 @@ function DrawerDocs(props: { m: DrawerState }): JSX.Element {
                                 density="compact"
                                 tone="quiet"
                                 icon="file-lines"
-                                onClick={() => void createBlock({ meta: { view: "editor", file: d.path } })}
+                                onClick={() => void createNewPaneBlock({ meta: { view: "editor", file: d.path } })}
                             >
                                 {tr("kanban.drawer.open")}
                             </Button>
@@ -799,6 +805,26 @@ export function KanbanDrawer(props: DrawerProps): JSX.Element {
             onClose={m.props.onClose}
         >
             <DrawerFacts m={m} />
+            <Show when={props.epicUnread}>
+                <div class="kanban-drawer__row" role="alert">
+                    {tr("kanban.epics.taskUnread")}
+                </div>
+            </Show>
+            <Show when={props.epic}>
+                {(epic) => (
+                    <div class="kanban-drawer__row">
+                        <span>{tr("kanban.epics.partOf", { ref: epic().epic_ref, name: epic().name })}</span>
+                        <Button
+                            density="compact"
+                            tone="quiet"
+                            busy={m.busy()}
+                            onClick={() => m.act({ action: "epic_take_out", id: props.task.id }).then(() => props.onEpicChanged?.())}
+                        >
+                            {tr("kanban.epics.takeOut")}
+                        </Button>
+                    </div>
+                )}
+            </Show>
             <DrawerAbout m={m} />
 
             <KanbanAfterSection model={props.model} task={m.t()} onOpen={props.onOpenTask} />

@@ -109,8 +109,8 @@ async function confirmContainerSignIn(isCancelled: () => boolean, deadlineMs: nu
         await sleep(2000);
         try {
             const status = await loginBackend().status();
-            if (mine !== undefined && status.generation !== mine) return { kind: "not-detected", stage: "inapp" };
-            if (!status.active) return status.credential_changed ? { kind: "signed-in", email: null } : { kind: "not-detected", stage: "inapp" };
+            if (mine !== undefined && status.generation !== mine) return { kind: "not-detected", stage: "replaced" };
+            if (!status.active) return status.credential_changed ? { kind: "signed-in", email: null } : { kind: "not-detected", stage: "ended" };
         } catch {
             // keep polling on transient RPC errors
         }
@@ -127,7 +127,7 @@ export type LoginConfirmation =
     | { kind: "save-failed" }
     /** Nothing signed in before the window closed, or the user cancelled.
      *  `stage`: what was open at the time. */
-    | { kind: "not-detected"; stage: "link" | "inapp" | "terminal" | "terminal-closed" | "unchanged" }
+    | { kind: "not-detected"; stage: "link" | "inapp" | "ended" | "replaced" | "terminal" | "terminal-closed" | "unchanged" }
     /** The sign-in got as far as it could, but could not be kept (see login-store-notice.ts). Not "too slow". */
     | { kind: "not-stored"; why: NotStoredWhy }
     /** Browser-only login could not produce a URL; no terminal was opened. */
@@ -200,8 +200,11 @@ export async function logInAndConfirm(p: LogInAndConfirmParams): Promise<LoginCo
             // The wizard closed; no check says it configured anything, so this is not a confirmed sign-in.
             return { kind: "signed-in", email: null, unconfirmed: true };
         case "inapp-timeout":
-        case "inapp-ended":
             return { kind: "not-detected", stage: "inapp" };
+        case "inapp-ended":
+            return { kind: "not-detected", stage: "ended" };
+        case "inapp-replaced":
+            return { kind: "not-detected", stage: "replaced" };
         case "inapp-no-keychain":
             return { kind: "not-stored", why: "no-keychain" };
         case "inapp-unfinished":

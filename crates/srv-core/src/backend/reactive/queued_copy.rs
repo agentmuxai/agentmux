@@ -1,12 +1,11 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! A message that so far waits only in memory, and how it left there. A controller that queues one says so
-//! ([`QueuedCopy::queued`]) and says when it has written it ([`QueuedCopy::written`]); whoever keeps the disk copy
-//! holds the [`CopyTicket`]. The marker travels inside the message's `MessageOrigin`, so a queue that drops the message
-//! (a stop, a shutdown, any path) ends it as [`QueuedEnd::Lost`] without saying anything, or as [`QueuedEnd::TryFailed`]
-//! once a turn has begun with it. Two rules stand above that: a turn a person stopped never starts its message again
-//! ([`CopyTicket::stop`]), and a queue starts no turn with a message that is over ([`QueuedCopy::is_over`]).
+//! A message that waits only in a controller's memory, and how it left there. The controller says when it queues one
+//! ([`QueuedCopy::queued`]) and when it has written it ([`QueuedCopy::written`]); the keeper of the disk copy holds the
+//! [`CopyTicket`]. The mark travels in the message's `MessageOrigin`, so any path that drops the message ends it as
+//! [`QueuedEnd::Lost`], or [`QueuedEnd::TryFailed`] once a turn began with it. But a turn a person stopped never starts its message
+//! again ([`CopyTicket::stop`]), and no turn starts with a message that is over ([`QueuedCopy::is_over`]).
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -57,6 +56,8 @@ struct State {
     deadline_ms: Option<i64>,
     /// The agent's program has it: its time no longer runs out.
     handed_over: bool,
+    /// The turn it is in holds nothing else. Not set when that can't be told.
+    own_turn: bool,
 }
 
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -104,6 +105,17 @@ impl CopyTicket {
 
     pub fn set_deadline(&self, at_ms: i64) {
         lock(&self.0).deadline_ms = Some(at_ms);
+    }
+
+    /// Its run was stopped: no turn starts with it and it is never given again. `true` when a turn of its own has it,
+    /// which the caller is to end; a turn that may hold other work is left alone.
+    pub fn call_back(&self) -> bool {
+        let own = {
+            let state = lock(&self.0);
+            state.own_turn && matches!(state.end, None | Some(QueuedEnd::Written))
+        };
+        finish(&self.0, QueuedEnd::Discarded);
+        own
     }
 
     /// Whether both are of one message.
@@ -197,6 +209,13 @@ impl QueuedCopy {
     pub fn taken_back(&self) {
         if let Some(marker) = &self.0 {
             lock(&marker.0).handed_over = false;
+        }
+    }
+
+    /// Whether the turn it goes in is its own: written into an idle program, or it starts a turn now.
+    pub fn own_turn(&self, own: bool) {
+        if let Some(marker) = &self.0 {
+            lock(&marker.0).own_turn = own;
         }
     }
 

@@ -13,6 +13,7 @@ import { scaledMs, shouldReduceMotion } from "@/app/motion/motion";
 import { mergeInto } from "@/app/motion/primitives";
 import { DURATION_BASE_MS, DURATION_MODERATE_MS } from "@/app/motion/tokens";
 import { holdsTypedText } from "@/app/view/editor/editor-unsaved";
+import { blockHoverPanels } from "@/app/drag/drag-session";
 import { findExpandedMergeTargets, findMinimizeMergeTarget } from "./layoutMinimizeMerge";
 import type { LayoutModel } from "./layoutModel";
 import { findNode, findNodeByBlockId } from "./layoutNode";
@@ -38,6 +39,7 @@ export function mergeIntoNeighbour(model: LayoutModel, nodeId: string): boolean 
     const reduceMotion = shouldReduceMotion("transition");
     const from = reduceMotion ? undefined : pillRects(node.data.blockId, [...deals.values()].flat());
     // The nearest pane's deal goes last, so the focus the last move leaves is where the first tab went.
+    blockHoverPanels();
     let any = false;
     for (const [targetBlockId, ids] of [...deals].reverse()) {
         const moved = moveBlocksInStack(model, ids, targetBlockId);

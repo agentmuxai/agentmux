@@ -106,6 +106,7 @@ function BacklogGroupView(props: {
     windowMin?: number;
     /** The task whose drawer is open: its card is drawn wherever it is. */
     openId?: string | null;
+    oneRepository?: boolean;
 }): JSX.Element {
     let el: HTMLDivElement | undefined;
     // Dropped here: at the end of this list's manual order, whatever sort the section shows (D10).
@@ -172,6 +173,7 @@ function BacklogGroupView(props: {
                         agents={props.agents}
                         colors={props.colors}
                         onOpen={props.onOpen}
+                        oneRepository={props.oneRepository}
                     />
                 )}
             />
@@ -249,6 +251,8 @@ interface BoardProps {
     narrow?: boolean;
     /** The narrow list's bar of links to its sections and Collapse all, at the head of the list (not in a lane). */
     sectionBar?: boolean;
+    /** The board's tasks, filtered or not, are of one repository: its name tells nothing. */
+    oneRepository?: boolean;
     /** The stages collapsed to a strip, by id (wide layout only; the narrow list folds its own). */
     collapsed?: readonly string[];
     /** Collapse or expand a stage; without it the board has no collapse control. */
@@ -615,24 +619,39 @@ function ColumnCount(shown: { s: BoardState; stage: KanbanStage; count: number }
     const { props, review, over } = s;
     // Review's load is said on the stage that shows Review, whatever it is called.
     const hasReview = stage.takes.includes("review");
+    const more = () => {
+        if (!hasReview) return [];
+        const { specs, count, oldestMs } = review();
+        return [
+            ...(specs > 0 ? [tr("kanbanBoard.column.specs", { count: specs })] : []),
+            ...(count > 0 ? [tr("kanbanBoard.collapsed.oldest", { age: formatAge(oldestMs) })] : []),
+        ];
+    };
+    const hover = () => {
+        const limit = hasReview && over() ? [tr("kanbanBoard.column.moreThan", { n: props.reviewLimit })] : [];
+        return [...more(), ...limit].join(" · ") || undefined;
+    };
     return (
         <span
             class="kanban-column__count"
             classList={{ "kanban-column__count--over": hasReview && over() }}
-            {...tip(hasReview && over() ? tr("kanbanBoard.column.moreThan", { n: props.reviewLimit }) : undefined)}
+            {...tip(hover())}
         >
-            {shown.count}
-            <Show when={hasReview && review().specs > 0}>
-                {" · "}
-                {tr("kanbanBoard.column.specs", { count: review().specs })}
+            {/* "60/20" only when this view holds them all: a search or a lane counts fewer than the board's load. */}
+            <Show when={hasReview && over()} fallback={shown.count}>
+                <Show
+                    when={shown.count === props.reviewTotal}
+                    fallback={
+                        <>
+                            <i class="fa-solid fa-triangle-exclamation" aria-hidden="true" /> {shown.count}
+                        </>
+                    }
+                >
+                    {`${shown.count}/${props.reviewLimit}`}
+                </Show>
             </Show>
-            <Show when={hasReview && review().count > 0}>
-                {" · "}
-                {tr("kanbanBoard.collapsed.oldest", { age: formatAge(review().oldestMs) })}
-            </Show>
-            <Show when={hasReview && over()}>
-                {" · "}
-                {tr("kanbanBoard.column.over", { n: props.reviewLimit })}
+            <Show when={more().length > 0}>
+                <span class="kanban-column__more">{` · ${more().join(" · ")}`}</span>
             </Show>
         </span>
     );
@@ -640,7 +659,16 @@ function ColumnCount(shown: { s: BoardState; stage: KanbanStage; count: number }
 
 function card(s: BoardState, t: () => KanbanTask) {
     const { props } = s;
-    return <KanbanCard task={t()} now={props.now} agents={props.agents} colors={props.colors} onOpen={props.onOpen} />;
+    return (
+        <KanbanCard
+            task={t()}
+            now={props.now}
+            agents={props.agents}
+            colors={props.colors}
+            onOpen={props.onOpen}
+            oneRepository={props.oneRepository}
+        />
+    );
 }
 
 /** A waiting stage: one group per agent, each a drop target. A stage that shows Backlog always shows Anyone,
@@ -667,6 +695,7 @@ function WaitingList({ s, stage, keep }: { s: BoardState; stage: KanbanStage; ke
                                 onOpen={props.onOpen}
                                 windowMin={s.windowMin()}
                                 openId={keep()}
+                                oneRepository={props.oneRepository}
                             />
                         )}
                     </Show>

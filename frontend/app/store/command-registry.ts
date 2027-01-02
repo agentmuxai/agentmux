@@ -4,11 +4,12 @@
 // Global command registry — the single source of truth for all palette commands.
 // Both the Ctrl+P UI and the `run_command` IPC endpoint use this registry.
 
+import { askForFirstStart, firstStartOffered, foremanKnown } from "@/app/store/first-start-state";
 import { t } from "@/app/i18n/i18n";
 import { atoms, getApi } from "@/app/store/global";
 import { paneIsPinned, togglePin } from "@/app/store/pin-actions";
 import { focusedLayoutModel, focusedPaneBlockId } from "@/app/store/pin-focus";
-import { createBlock } from "@/app/store/block-layout-actions";
+import { createNewPaneBlock } from "@/app/store/block-layout-actions";
 import { handleSplitHorizontal, handleSplitVertical } from "@/app/store/keymodel-blockcreate";
 import { switchTab } from "@/app/store/keymodel-nav";
 import { createTab } from "@/app/store/tab-actions";
@@ -56,6 +57,8 @@ export interface CommandEntry {
     provider?: string;
     /** An agent's stored identity colour (`#rrggbb`): the palette draws it in the theme's identity tone, as the agent's pane, tab and Swarm row do. */
     identity?: string;
+    /** An agent on another computer: listed after this computer's in the same group. */
+    elsewhere?: boolean;
     /** More words the palette's search matches, beyond the label. */
     keywords?: string;
     /** Secondary text the palette shows after the label, and searches (an agent's seat and state). */
@@ -155,7 +158,7 @@ function registerOpenCommands(): void {
         get label() { return t("keys.open.terminal"); },
         category: "Open",
         icon: "terminal",
-        execute: () => createBlock({ meta: { view: "term", controller: "shell" } }),
+        execute: () => createNewPaneBlock({ meta: { view: "term", controller: "shell" } }),
     });
     commandRegistry.register({
         id: "open:agent",
@@ -164,7 +167,7 @@ function registerOpenCommands(): void {
         icon: "robot",
         iconColor: "#cc785c",
         execute: () =>
-            createBlock({ meta: { view: "agent", controller: "cmd", cmd: "", "cmd:args": [], "cmd:interactive": true, "cmd:runonstart": false } }),
+            createNewPaneBlock({ meta: { view: "agent", controller: "cmd", cmd: "", "cmd:args": [], "cmd:interactive": true, "cmd:runonstart": false } }),
     });
     // Settings, the Vault, Connectors, Memory, Kanban, the Swarm, System Info and Files: from the deep-link registry.
     for (const entry of destinationCommands()) commandRegistry.register(entry);
@@ -273,7 +276,7 @@ function registerOpenViewCommands(): void {
         category: "Open",
         icon: "server",
         // A new Connectors pane on its Remotes section, so several can be open.
-        execute: () => createBlock({ meta: { view: "connectors", "connectors:section": "remotes" } }),
+        execute: () => createNewPaneBlock({ meta: { view: "connectors", "connectors:section": "remotes" } }),
     });
 }
 
@@ -720,6 +723,15 @@ function registerAppCommands(): void {
         execute: () => fireAndForget(() => openViewForPerson("toolchain", "palette")),
     });
     commandRegistry.register({
+        id: "help:first-start",
+        get label() { return t("firstStart.command"); },
+        category: "Help",
+        icon: "wand-magic-sparkles",
+        keywords: "setup foreman choose ai sign in",
+        when: () => firstStartOffered() && !foremanKnown(),
+        execute: async () => askForFirstStart(await createNewPaneBlock({ meta: { view: "agent" } })),
+    });
+    commandRegistry.register({
         id: "help:docs",
         get label() { return t("cmd.help.docs"); },
         category: "Help",
@@ -796,7 +808,7 @@ window.addEventListener("agentmux-open-agent", (async (e: CustomEvent) => {
         return;
     }
     try {
-        const { createBlock } = await import("@/app/store/block-layout-actions");
+        const { createNewPaneBlock } = await import("@/app/store/block-layout-actions");
         const { RpcApi } = await import("@/app/store/rpc-api");
         const { TabRpcClient } = await import("@/app/store/rpc-util");
         const meta: Record<string, unknown> = { view: "agent", agentId };
@@ -814,7 +826,7 @@ window.addEventListener("agentmux-open-agent", (async (e: CustomEvent) => {
         } catch {
             // zoom lookup is best-effort — open the pane at default zoom
         }
-        const blockId = await createBlock({ meta });
+        const blockId = await createNewPaneBlock({ meta });
         console.log(`[open-agent] created agent pane ${blockId} for agent ${agentId}`);
     } catch (err) {
         console.error("[open-agent] failed:", err);

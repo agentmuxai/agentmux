@@ -405,10 +405,12 @@ Layer B is where both incidents happened. Nothing checks it.
    [`scripts/cef-build/cef-runtime-pins.sh`](scripts/cef-build/cef-runtime-pins.sh) (all three platforms, read by releases
    and by any build with a blank `cef-runtime-tag`) and
    [`scripts/cef-build/windows-runtime-pin.sh`](scripts/cef-build/windows-runtime-pin.sh) (what local Windows builds fetch
-   and accept). Bump them together, from **one** fork commit. The release job
-   requires the two Windows pins to be identical, but across Windows, Linux and macOS it
-   compares only the leading milestone, so tags can agree on the
-   milestone and still come from different fork commits with different carry-sets.
+   and accept). Bump them together, from **one** fork commit. The check a release
+   runs ([`check-runtime-pins.sh`](scripts/cef-build/check-runtime-pins.sh)) requires
+   the two Windows pins to be identical, Windows and macOS to share a milestone, and
+   the Linux tag to be on the milestone of `CEF_LINUX_LINE`, which may be an older
+   one. It compares only the leading milestone, so tags can agree on it and still
+   come from different fork commits with different carry-sets.
 
 ## Version Management (Changesets)
 

@@ -108,6 +108,24 @@ describe("forceProviderLogin", () => {
         expect(hub.openPane).toHaveBeenCalledWith(URL, undefined);
     });
 
+    // Claude Code opens its own page, so a second one from AgentMux is a second tab for one click.
+    it.each([
+        { when: "on this computer", testMode: false, env: {}, opensAgentMux: false, silenced: false },
+        { when: "in test mode, for an agent's pane", testMode: true, env: { AGENTMUX_AGENT_ID: "korp" }, opensAgentMux: true, silenced: true },
+        { when: "in test mode, with no agent", testMode: true, env: {}, opensAgentMux: false, silenced: false },
+    ])("a CLI that opens its own page gets one page $when", async ({ testMode, env, opensAgentMux, silenced }) => {
+        hub.testMode.on = testMode;
+        hub.runCliLogin.mockResolvedValue(URL);
+        const claude = { ...provider, id: "claude", loginOpensBrowser: true } as any;
+        const setAuthUrl = vi.fn();
+
+        await forceProviderLogin({ provider: claude, cliPath: "x", authEnv: env, setAuthUrl, log: vi.fn() });
+
+        expect(hub.openPane.mock.calls.length).toBe(opensAgentMux ? 1 : 0);
+        expect(hub.runCliLogin.mock.calls[0][2].BROWSER).toBe(silenced ? "true" : undefined);
+        expect(setAuthUrl).toHaveBeenCalledWith(URL);
+    });
+
     it("NEVER consults the auth-status check (the whole point of forcing)", async () => {
         hub.runCliLogin.mockResolvedValue(URL);
         await forceProviderLogin({ provider, cliPath: "x", authEnv: {}, setAuthUrl: vi.fn(), log: vi.fn() });

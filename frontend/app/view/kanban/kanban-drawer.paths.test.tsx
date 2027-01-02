@@ -10,7 +10,7 @@ import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
-    createBlock: vi.fn(),
+    createNewPaneBlock: vi.fn(),
     openLink: vi.fn(),
 }));
 
@@ -21,7 +21,7 @@ vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 vi.mock("@/app/store/misc-utils", () => ({ openLink: h.openLink }));
 vi.mock("@/app/store/block-layout-actions", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/app/store/block-layout-actions")>()),
-    createBlock: h.createBlock,
+    createNewPaneBlock: h.createNewPaneBlock,
 }));
 // Newest-first is the live order; reversed here so the drawer is seen to use it.
 vi.mock("./kanban-agent-order", () => ({ agentsByRecentUse: (a: unknown[]) => [...a].reverse() }));
@@ -150,7 +150,7 @@ function mount(t: KanbanTask, opts: Opts = {}) {
         opts.detail instanceof Promise ? opts.detail : Promise.resolve({ task: t, events: [], ...opts.detail })
     );
     const board = opts.others ? { tasks: [t, ...opts.others] } : null;
-    const model = { act, detail, board: () => board, error: () => null } as unknown as KanbanModel;
+    const model = { act, detail, board: () => board, everything: () => board, error: () => null } as unknown as KanbanModel;
     const onClose = vi.fn();
     const onOpenAgent = vi.fn();
     const onOpenTask = vi.fn();
@@ -440,7 +440,7 @@ describe("KanbanDrawer: documents", () => {
         expect(heading("Document")).toBeTruthy();
         expect(document.querySelector(".kanban-drawer__doc")?.textContent).toBe("docs/specs/SPEC_X.md");
         fireEvent.click(button("Open"));
-        expect(h.createBlock).toHaveBeenCalledWith({ meta: { view: "editor", file: "docs/specs/SPEC_X.md" } });
+        expect(h.createNewPaneBlock).toHaveBeenCalledWith({ meta: { view: "editor", file: "docs/specs/SPEC_X.md" } });
     });
 
     it("shows the spec a build starts after, labelled with the spec", () => {
@@ -469,7 +469,7 @@ describe("KanbanDrawer: documents", () => {
             "research #4: b.md",
         ]);
         fireEvent.click(screen.getAllByRole("button", { name: "Open" })[2]);
-        expect(h.createBlock).toHaveBeenCalledWith({ meta: { view: "editor", file: "b.md" } });
+        expect(h.createNewPaneBlock).toHaveBeenCalledWith({ meta: { view: "editor", file: "b.md" } });
     });
 
     it("skips what starts first when it is no spec or wrote nothing", () => {

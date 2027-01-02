@@ -23,7 +23,7 @@ vi.mock("@/app/store/mps", () => {
     return { ...mock, onMuxEvent };
 });
 
-import { compactionCountdownText, contextTitle, ctxBand } from "../components/context-bandwidth";
+import { compactionCountdownText, contextDetails, ctxBand } from "../components/context-bandwidth";
 import { useContextMeter } from "./useContextReading";
 
 const live = (over: Partial<ContextReading> = {}): ContextReading => ({
@@ -220,7 +220,7 @@ describe("useContextMeter", () => {
             const { meter } = mount(live({ tokens: 195_000, model: "gemini-3.8-flash", window: 200_000 }), { meta: { agentProvider } });
             const point = meter.autoCompact();
             expect(point).toEqual({ kind: "unknown" });
-            expect(contextTitle(195_000, 200_000, undefined, point)).not.toMatch(/compact/i);
+            expect(contextDetails(195_000, 200_000, undefined, point).map((line) => line.textKey ?? line.text).join("")).not.toMatch(/compact/i);
             expect(compactionCountdownText(195_000, 200_000, point)).toBeNull();
             // The colour is by the window itself.
             expect(ctxBand(195_000, 200_000, point)).toBe("critical");

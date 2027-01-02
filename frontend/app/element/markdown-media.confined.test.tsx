@@ -42,7 +42,7 @@ vi.mock("@/app/element/local-media", async () => {
 });
 vi.mock("@/app/element/open-message-file", () => ({ openMessageFile: (path: string, blockId: string | undefined) => h.opened.push([path, blockId]) }));
 vi.mock("@/app/util/editor-open", () => ({ openInEditorPaneOnScreen: async (path: string) => (h.editor.push(path), true) }));
-vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: async (req: unknown) => (h.created.push(req), "new-block") }));
+vi.mock("@/app/store/block-layout-actions", () => ({ createNewPaneBlock: async (req: unknown) => (h.created.push(req), "new-block") }));
 vi.mock("@/app/store/global", () => ({ openLink: () => {} }));
 vi.mock("@/app/element/tip", () => ({ tip: (text: string) => ({ "data-tip": text }) }));
 vi.mock("@/element/ui", () => ({

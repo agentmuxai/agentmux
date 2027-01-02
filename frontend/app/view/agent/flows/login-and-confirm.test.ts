@@ -84,6 +84,8 @@ describe("logInAndConfirm — outcomes that settle inside runProviderLogin", () 
         // A setup wizard with no status command: its terminal closed, which does not show it configured anything.
         ["terminal-wizard-ended", undefined, { kind: "signed-in", email: null, unconfirmed: true }],
         ["inapp-timeout", undefined, { kind: "not-detected", stage: "inapp" }],
+        ["inapp-ended", undefined, { kind: "not-detected", stage: "ended" }],
+        ["inapp-replaced", undefined, { kind: "not-detected", stage: "replaced" }],
         ["terminal-timeout", undefined, { kind: "not-detected", stage: "terminal" }],
         ["terminal-closed", undefined, { kind: "not-detected", stage: "terminal-closed" }],
         ["terminal-unchanged", undefined, { kind: "not-detected", stage: "unchanged" }],
@@ -264,7 +266,7 @@ describe("logInAndConfirm — a container agent's sign-in", () => {
         hub.loginStatus.mockResolvedValue({ active: false, credential_changed: false, generation: 1 });
         const failed = logInAndConfirm(container());
         await vi.advanceTimersByTimeAsync(2_500);
-        expect(await failed).toEqual({ kind: "not-detected", stage: "inapp" });
+        expect(await failed).toEqual({ kind: "not-detected", stage: "ended" });
         hub.loginStatus.mockReset().mockResolvedValue({ active: true, credential_changed: false, generation: 1 });
         const slow = logInAndConfirm(container());
         await vi.advanceTimersByTimeAsync(LOGIN_COMPLETION_TIMEOUT_MS + 5_000);
@@ -279,6 +281,6 @@ describe("logInAndConfirm — a container agent's sign-in", () => {
             .mockResolvedValue({ active: false, credential_changed: true, generation: 2 });
         const done = logInAndConfirm(container());
         await vi.advanceTimersByTimeAsync(4_000);
-        expect(await done).toEqual({ kind: "not-detected", stage: "inapp" });
+        expect(await done).toEqual({ kind: "not-detected", stage: "replaced" });
     });
 });

@@ -31,5 +31,13 @@ export function agentBackdrop(stored: string, colorHex: string): BackdropMeta | 
     }
 }
 
+/** Whether a pane's `backdrop` is still the one that came with its `border` colour, not another the pane was given. */
+export function followsBorder(backdrop: unknown, border: string | number | null | undefined): boolean {
+    const slot = slotOf(border);
+    if (!slot || slot.neutral) return backdrop == null;
+    const record = parseBackdrop(backdrop);
+    return record?.kind === "builtin" && record.id === slot.id;
+}
+
 /** What to keep with the agent for a pick made on one of its panes. */
 export const storedBackdrop = (record: BackdropMeta | null): string => (record ? JSON.stringify(record) : NO_BACKDROP);

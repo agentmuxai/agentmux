@@ -116,7 +116,7 @@ function unavailableResult(): SlashResult {
 
 /** Never report success for a login that didn't complete
  *  (retro-agent-auth-relogin-noop-2026-07-01 §5.1). */
-function notDetectedResult(stage: "link" | "inapp" | "terminal" | "terminal-closed" | "unchanged"): SlashResult {
+function notDetectedResult(stage: "link" | "inapp" | "ended" | "replaced" | "terminal" | "terminal-closed" | "unchanged"): SlashResult {
     switch (stage) {
         case "unchanged":
             return {
@@ -138,8 +138,11 @@ function notDetectedResult(stage: "link" | "inapp" | "terminal" | "terminal-clos
                 kind: "error",
                 message: t("slashCmd.login.terminalNotDetected"),
             };
+        case "ended":
+            return { kind: "error", message: t("slashCmd.login.ended") };
         case "inapp":
-            // Another surface's login took the host's single login slot.
+        case "replaced":
+            // Out of time, or another surface's login took the one login slot.
             return { kind: "ok" };
     }
 }

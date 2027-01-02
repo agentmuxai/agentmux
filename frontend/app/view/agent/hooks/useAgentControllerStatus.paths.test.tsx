@@ -98,6 +98,7 @@ vi.mock("../flows/login-window", () => ({
 }));
 
 import { registerShellDrawer } from "../flows/shell-sign-in";
+import { requestSignIn } from "../flows/sign-in-request";
 import {
     useAgentControllerStatus,
     type UseAgentControllerStatus,
@@ -1568,5 +1569,35 @@ describe("what the hook adds to the pane's flows", () => {
         });
         await status.startLaunchFlow();
         expect(hub.runLaunchFlow).not.toHaveBeenCalled();
+    });
+});
+
+describe("a sign-in asked for before the pane had its agent (first start)", () => {
+    it("runs once when the launch finds the CLI signed out, and not on the next launch", async () => {
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            requestSignIn(BLOCK);
+            await status.startLaunchFlow();
+            await vi.waitFor(() => expect(hub.logInAndConfirm).toHaveBeenCalledTimes(1));
+            await status.startLaunchFlow();
+            await flush();
+            expect(hub.logInAndConfirm).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    it("never starts in a pane that did not ask, or whose agent was already signed in", async () => {
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            requestSignIn(BLOCK);
+            hub.runLaunchFlow.mockResolvedValue("success");
+            await status.startLaunchFlow();
+            hub.runLaunchFlow.mockResolvedValue("auth_failed");
+            await status.startLaunchFlow();
+            await flush();
+            expect(hub.logInAndConfirm).not.toHaveBeenCalled();
+        });
     });
 });

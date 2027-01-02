@@ -89,6 +89,19 @@ async fn the_model_vendor_base_url_is_inherited_unless_the_caller_sets_or_clears
     assert_eq!(cleared.model_vendor_base_url, "", "an empty string clears what the template set");
 }
 
+// An agent AgentMux has spoken for must not start a model turn of its own.
+#[tokio::test]
+async fn a_greeted_agent_is_not_listed_for_an_introduction() {
+    let state = test_state();
+    template(&state, "tpl-greet", "host", "");
+
+    let plain = clone_of(&state, serde_json::json!({ "template_id": "tpl-greet", "name": "Introduces" })).unwrap();
+    let greeted = clone_of(&state, serde_json::json!({ "template_id": "tpl-greet", "name": "Greeted", "greeted": true })).unwrap();
+
+    assert!(state.mstore.agent_intro_is_pending(&plain.id).unwrap());
+    assert!(!state.mstore.agent_intro_is_pending(&greeted.id).unwrap());
+}
+
 #[tokio::test]
 async fn an_agent_made_with_an_account_is_listed_for_that_account_before_its_first_launch() {
     use crate::backend::storage::identities::SecretRef;

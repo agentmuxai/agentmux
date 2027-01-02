@@ -41,8 +41,8 @@ import { usePaneTabVisibility } from "@/app/block/pane-tab-visibility";
 import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 import type { PaneTabSelectionApi } from "./pane-tab-selection";
 import { createStripReveal, findTab, registerStripWithPane } from "./strip-reveal-controller";
-import { STRIP_EDGE_FADE_PX } from "./strip-reveal";
 import { outerStripScroller } from "./strip-scroller";
+import { revealInStrip, STRIP_EDGE_FADE_PX } from "./strip-reveal";
 import { foreignDropHighlightFor, foreignDropRootFor, incomingTabLabel, useForeignTabDrop, type PaneTabBodyDrop } from "./pane-tab-foreign-drop";
 import { useStripScrollInput, useStripWidthAnimation } from "./pane-tab-strip-hooks";
 import { dropPositionForPointerX, pillTooltipContent, usePillDrag, usePillFlash, usePillGestures, usePillProgress, type DocTabDrag, type PaneTabTooltipProps } from "./pane-tab-pill";
@@ -373,7 +373,44 @@ function AddButton<T>(props: { strip: PaneTabStripProps<T> }): JSX.Element {
 export function PaneTabStrip<T>(props: PaneTabStripProps<T>): JSX.Element {
     const s: StripState = createStripState(props);
 
-    const { foreignHover, flash, incoming, highlightStrip } = useForeignTabDrop(props, () => s.refs.strip);
+    const { foreignHover, incoming, restoreScroll } = useForeignTabDrop(props, () => s.refs.strip);
+    let restoredScrollLeft: number | undefined;
+    createEffect(() => {
+        const strip = s.refs.strip;
+        const active = foreignHover();
+        const label = incoming();
+        if (!strip || !active || !label) {
+            if (!active && restoredScrollLeft !== undefined && restoreScroll()) {
+                (outerStripScroller(strip)?.el ?? strip).scrollLeft = restoredScrollLeft;
+            }
+            if (!active) restoredScrollLeft = undefined;
+            return;
+        }
+        const scrollBox = outerStripScroller(strip)?.el ?? strip;
+        if (restoredScrollLeft === undefined) restoredScrollLeft = scrollBox.scrollLeft;
+        queueMicrotask(() => {
+            if (!foreignHover()) return;
+            const incomingTab = strip.querySelector<HTMLElement>(".pane-tab--incoming");
+            const outer = outerStripScroller(strip);
+            if (!incomingTab) return;
+            const revealBox = outer?.el ?? strip;
+            const reveal = () => {
+                revealInStrip(revealBox, incomingTab, !outer, {
+                    edgeClearance: outer?.scroller.edgeFadePx ?? STRIP_EDGE_FADE_PX,
+                });
+            };
+            // The header range's scroll width includes the pill only after the
+            // incoming strip has completed its layout pass.
+            if (outer) {
+                const revealAfterLayout = (frames: number) => {
+                    if (!foreignHover()) return;
+                    reveal();
+                    if (frames < 8) requestAnimationFrame(() => revealAfterLayout(frames + 1));
+                };
+                requestAnimationFrame(() => revealAfterLayout(0));
+            } else reveal();
+        });
+    });
 
     useStripWidthAnimation({
         stripEl: () => s.refs.strip,
@@ -391,9 +428,6 @@ export function PaneTabStrip<T>(props: PaneTabStripProps<T>): JSX.Element {
         <div
             class="pane-tab-strip"
             classList={{
-                "pane-tab-strip--foreign-hover": foreignHover() && highlightStrip(),
-                "pane-tab-strip--no-blink": foreignHover() && highlightStrip() && flash() === "steady",
-                "pane-tab-strip--no-invert": foreignHover() && highlightStrip() && flash() === "plain",
                 "has-more-left": s.edges.moreLeft() && !s.edges.fadeless(),
                 "has-more-right": s.edges.moreRight() && !s.edges.fadeless(),
                 "pane-tab-strip--flush-left": s.edges.flushLeft(),

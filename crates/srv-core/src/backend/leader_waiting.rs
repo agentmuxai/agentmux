@@ -456,6 +456,7 @@ fn decide_with_note(store: &Store, env: &dyn Env, row: &WaitingRow, lead: &Lead,
 
 /// Raise the messages their lead has not answered in [`WAIT_SECS`] to the person, and tell their agents. How many.
 pub fn raise_overdue(store: &Store, env: &dyn Env, now: i64) -> usize {
+    // TRUST-41: A message its lead leaves unanswered for 30 minutes goes to the person.
     let Ok(overdue) = store.jekt_waiting_overdue(now, WAIT_SECS) else { return 0 };
     let raised: Vec<_> = overdue
         .iter()

@@ -30,6 +30,7 @@ mod move_key_request;
 mod move_ops;
 mod moved_ops;
 pub(crate) mod op;
+pub(crate) mod peer_agents;
 pub(crate) mod peer_tasks;
 mod disk_cleanup_op;
 pub(crate) mod log_ops;

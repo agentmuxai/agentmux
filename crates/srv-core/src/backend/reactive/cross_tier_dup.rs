@@ -1,13 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The same message arriving twice, once over the LAN and once through the cloud relay.
-//!
-//! A sender that does not hear the LAN delivery's answer in time sends the message again through the relay, so the receiver
-//! gets two copies (each with its own message id) and each one starts a turn. A copy that arrives by the other network tier
-//! within [`WINDOW_MS`] of one with the same sender, recipient and words is that duplicate and is not delivered again; the
-//! sender is told it was delivered, which it was. Two copies by the same tier are never merged: a person or agent that says
-//! the same thing twice over one path meant to.
+//! One message arriving twice, over the LAN and through the relay: a sender that hears no answer from the LAN in time sends it
+//! again the other way. A copy by the other tier within [`WINDOW_MS`], with the same sender, recipient and words, is not
+//! delivered again, and its sender is told it was delivered. Two copies by one tier both arrive: somebody meant them.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, VecDeque};
@@ -60,11 +56,9 @@ fn tier_of(tier: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether the other network tier already delivered this message to `target` (the resolved pane's id, not a name that can be re-bound): `tier` is the tier of the copy that has just
-/// arrived (`"lan"` or `"wan"`; any other is never a duplicate). Nothing is noted here: a copy is a duplicate only of a
-/// message that was delivered ([`note_delivered`]), so a delivery that failed is still retried by the other tier. A match is
-/// used up: one delivered message makes one copy a duplicate (the oldest still waiting for one), never every later message with
-/// the same words.
+/// Whether the other network tier already delivered this message to `target`, a pane's id, as a name can move. `tier` is the one
+/// this copy came by; only "lan" and "wan" can have a duplicate. Only a delivery counts ([`note_delivered`]), so one that failed
+/// is still tried by the other tier; and it counts once, so a later message with the same words arrives.
 pub fn is_cross_tier_duplicate(target: &str, source: &str, tier: &str, text: &str, now_ms: u64) -> bool {
     let Some(tier) = tier_of(tier) else { return false };
     if text.trim().is_empty() {

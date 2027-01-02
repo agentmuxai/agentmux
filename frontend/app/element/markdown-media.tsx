@@ -19,7 +19,7 @@ import { openMessageFile } from "@/app/element/open-message-file";
 import { t } from "@/app/i18n/i18n";
 import { formatBytes } from "@/util/format-bytes";
 import { MarkdownContentBlockType } from "@/app/element/markdown-util";
-import { createBlock } from "@/app/store/block-layout-actions";
+import { createNewPaneBlock } from "@/app/store/block-layout-actions";
 import { openLink } from "@/app/store/global";
 import { markStart } from "@/perf";
 import { openInEditorPaneOnScreen } from "@/app/util/editor-open";
@@ -128,7 +128,7 @@ export function openMediaInEditor(path: string, owner?: MediaOwner): void {
     }
     fireAndForget(async () => {
         if (await openInEditorPaneOnScreen(path, { followFolder: true })) return;
-        await createBlock({ meta: { view: "editor", file: path, "editor:follow_folder": true } });
+        await createNewPaneBlock({ meta: { view: "editor", file: path, "editor:follow_folder": true } });
     });
 }
 

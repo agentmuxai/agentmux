@@ -1,27 +1,11 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Delivery to a slug an agent was renamed from
-//! (`docs/specs/SPEC_FORK_SLUG_MIGRATION_2026_10_22.md` Phase 1): a name
-//! nothing is registered under is asked of the store, and a former slug
-//! reaches its agent's registration by UID. Tried only after every live name
-//! and current slug has missed, so it never takes a name from its holder, and
-//! it adds nothing to a delivery that resolves as before. Only delivery asks
-//! for it (`resolve_target`, [`Handler::get_delivery_target`],
-//! [`Handler::lookup_delivery_target`]); `get_agent` and `lookup_by_name`,
-//! which authenticate and act as an agent, never answer a former slug.
+//! A slug an agent was renamed from still receives, and never speaks (SPEC_FORK_SLUG_MIGRATION_2026_10_22.md Phase 1).
 //!
-//! And a former slug never speaks: [`refuse_former_slug_sender`] holds that
-//! rule for every delivery, whichever path brought it. The handler applies it
-//! to each message it delivers (`deliver_audited`), so a path that hands the
-//! handler a request directly can't skip it; the server applies it too while
-//! verifying, before a request is forwarded.
-//!
-//! The resolver answers for a display name an agent was renamed from too, by
-//! its route (`Store::former_name_owner`), under the same rules: delivery
-//! only, never a sender. When a rename retires the display name a running
-//! pane is registered under, [`renamed`] moves the registration to the new one.
-//!
+//! It is tried only after every live name and current slug has missed, so it takes no name from its holder, and only for
+//! delivery: `get_agent` and `lookup_by_name`, which authenticate, never answer one. [`refuse_former_slug_sender`] runs in
+//! the handler for every delivery and in the server before a forward. A former display name is treated the same.
 //! A child of `handler`, for its private maps.
 
 use std::collections::HashMap;
@@ -88,6 +72,7 @@ pub fn refuse_former_slug_sender(
         tier = req.delivery_tier.as_deref().unwrap_or("host"),
         "jekt claims a name its agent was renamed from; a former name can't sign, counting it unverified"
     );
+    // TRUST-19: A message sent under a name its agent no longer has fails its check.
     req.sig_verified = Some(false);
     true
 }

@@ -507,7 +507,7 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
         // Told `expired` only by the call that removed it unread: one the inbox marked read since was received.
         let removed = tokio::task::spawn_blocking(move || mstore.jekt_held_delete_unread(&id)).await.ok().and_then(Result::ok).unwrap_or(false);
         crate::backend::agent_resolve::record_uid_fallback("jekt.held_sender_expired");
-        if let Some(owed) = row.owed().filter(|_| removed) {
+        for owed in row.all_owed().into_iter().filter(|_| removed) {
             owed.send(crate::backend::jekt_receipts::State::Expired);
         }
         if removed {
@@ -538,6 +538,10 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
     // recomputed: the replay addresses the target by UID, and the slug-keyed
     // recompute would lose a forced escalation.
     let mut req = request_from_held(&row);
+    if !super::job_actions::prove_from_schedule(state, &row, &mut req) {
+        release_claim(state, &row.request_id).await;
+        return ReplayOutcome::Deferred;
+    }
     super::jekt_files::prepare(&mut req).await;
     let charged = req.clone();
     // Named, so that once the lead has been told why a try failed, the next ones say nothing.
@@ -546,6 +550,7 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
         Err(_) => state.reactive_handler.inject_held(req),
     });
     super::jekt_files::settle(&charged, resp.success);
+    super::jekt_queued::record_kept(state, &row.request_id);
     let mstore = state.mstore.clone();
     let id = row.request_id.clone();
     if resp.success {
@@ -598,6 +603,7 @@ async fn claim_for_delivery(state: &AppState, row: HeldJekt) -> Option<HeldJekt>
 /// How this pass ends for a claimed row that isn't to go now: a job's message, while Pause all is on or once its job
 /// was paused or deleted. `None` delivers.
 async fn kept_back(state: &AppState, row: &HeldJekt) -> Option<ReplayOutcome> {
+    super::job_actions::given_back(state, row);
     match super::job_actions::held_send(state, row) {
         crate::backend::cron::HeldSend::Go => None,
         crate::backend::cron::HeldSend::Wait => {
@@ -704,7 +710,7 @@ async fn finish_delivered(state: &AppState, row: &HeldJekt) {
     crate::backend::reactive::start_wait::end_for_agent(&row.target_uid);
     remove_row(state, &row.request_id).await;
     crate::backend::agent_resolve::record_uid_fallback("jekt.held_delivered");
-    if let Some(owed) = row.owed() {
+    for owed in row.all_owed() {
         owed.send(crate::backend::jekt_receipts::State::Delivered);
     }
     // A held urgent resend that has now landed: the copies it replaced are told too.

@@ -3,7 +3,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const createBlock = vi.hoisted(() => vi.fn(async () => "block-1"));
+const createNewPaneBlock = vi.hoisted(() => vi.fn(async () => "block-1"));
 const getPlatform = vi.hoisted(() => vi.fn(() => "linux"));
 const pushNotification = vi.hoisted(() => vi.fn());
 const resync = vi.hoisted(() => vi.fn(async () => {}));
@@ -21,7 +21,7 @@ vi.mock("@/app/store/flash-notifications", async (importOriginal) => ({
 }));
 vi.mock("@/app/store/block-layout-actions", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/app/store/block-layout-actions")>()),
-    createBlock,
+    createNewPaneBlock,
 }));
 vi.mock("@/util/platformutil", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/util/platformutil")>()),
@@ -33,8 +33,8 @@ import { runnableVendorCommand, runVendorInstaller, vendorInstallerMeta } from "
 
 describe("running a vendor's own installer", () => {
     beforeEach(() => {
-        createBlock.mockReset();
-        createBlock.mockResolvedValue("block-1");
+        createNewPaneBlock.mockReset();
+        createNewPaneBlock.mockResolvedValue("block-1");
         pushNotification.mockClear();
         resync.mockClear();
         getPlatform.mockReturnValue("linux");
@@ -71,13 +71,13 @@ describe("running a vendor's own installer", () => {
 
     it("opens the pane on the click, and nothing for a provider AgentMux may not run", async () => {
         expect(await runVendorInstaller(PROVIDERS.agy)).toBe(true);
-        expect(createBlock).toHaveBeenCalledTimes(1);
-        expect(createBlock).toHaveBeenCalledWith({
+        expect(createNewPaneBlock).toHaveBeenCalledTimes(1);
+        expect(createNewPaneBlock).toHaveBeenCalledWith({
             meta: expect.objectContaining({ cmd: "/bin/sh", "cmd:args": ["-c", PROVIDERS.agy.unixInstallCommand] }),
         });
-        createBlock.mockClear();
+        createNewPaneBlock.mockClear();
         expect(await runVendorInstaller(PROVIDERS.opencode)).toBe(false);
-        expect(createBlock).not.toHaveBeenCalled();
+        expect(createNewPaneBlock).not.toHaveBeenCalled();
     });
 
     // The pane's meta says not to run on start, so this one forced start is the only run it ever gets: a resync after
@@ -95,7 +95,7 @@ describe("running a vendor's own installer", () => {
     });
 
     it("says so when the pane could not be opened", async () => {
-        createBlock.mockRejectedValueOnce(new Error("no tab"));
+        createNewPaneBlock.mockRejectedValueOnce(new Error("no tab"));
         expect(await runVendorInstaller(PROVIDERS.agy)).toBe(false);
         expect(pushNotification).toHaveBeenCalledWith(expect.objectContaining({ type: "error", message: "no tab" }));
     });

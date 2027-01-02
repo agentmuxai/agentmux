@@ -77,15 +77,16 @@ fn held_ids(state: &AppState) -> Result<Vec<String>, ChatError> {
     }
 }
 
-/// [`held_ids`] as they count in what `peer` says. To a computer of another person, an id this computer took from another of its own and
-/// no longer goes by is that other computer's, not me.
+/// [`held_ids`] as they count in what `peer` says. To a computer of another person, an id this computer no longer goes by is not me
+/// when it took it from another of its own or replaced it with a new one. The id that computer knows this one by is `Ids::me`.
 fn held_toward(state: &AppState, peer: &Pairing) -> Result<Vec<String>, ChatError> {
     let mut held = held_ids(state)?;
     let Some(wan) = wan(state).filter(|_| peer.relation == Relation::Other) else { return Ok(held) };
     let unread = |e: crate::backend::storage::error::StoreError| ChatError::Forbidden(format!("this machine's person ids could not be read: {e}"));
     let current = wan.lan_person_get().map_err(unread)?.map(|(id, _)| id);
-    let taken = wan.lan_person_taken().map_err(unread)?;
-    held.retain(|id| Some(id) == current.as_ref() || !taken.contains(id));
+    let mut left = wan.lan_person_taken().map_err(unread)?;
+    left.extend(wan.lan_person_given_up().map_err(unread)?);
+    held.retain(|id| Some(id) == current.as_ref() || !left.contains(id));
     Ok(held)
 }
 

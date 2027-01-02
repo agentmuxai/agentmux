@@ -1110,7 +1110,7 @@ describe("runProviderLogin — awaited in-app session (awaitTier1Completion)", (
         await vi.advanceTimersByTimeAsync(2_000);
         const outcome = await promise;
 
-        expect(outcome).toBe("inapp-timeout");
+        expect(outcome).toBe("inapp-replaced");
         // The whole point: must not reap a login that isn't this attempt's.
         expect(hub.cancelCliLogin).not.toHaveBeenCalled();
     });
@@ -1298,7 +1298,7 @@ describe("runProviderLogin — awaited in-app session (awaitTier1Completion)", (
         await vi.advanceTimersByTimeAsync(4_000);
         const outcome = await promise;
 
-        expect(outcome).toBe("inapp-timeout");
+        expect(outcome).toBe("inapp-replaced");
         expect(hub.upsertIdentityAccount).not.toHaveBeenCalled();
         // The whole point: must NOT reap a login that isn't this attempt's.
         expect(hub.cancelCliLogin).not.toHaveBeenCalled();
@@ -1347,7 +1347,7 @@ describe("runProviderLogin — a sign-in that cannot be stored", () => {
         await vi.advanceTimersByTimeAsync(0);
         const outcome = await promise;
 
-        expect(outcome).toBe("inapp-timeout");
+        expect(outcome).toBe("inapp-replaced");
         expect(hub.cancelCliLogin).not.toHaveBeenCalled();
     });
 
@@ -1388,7 +1388,7 @@ describe("runProviderLogin — a sign-in that cannot be stored", () => {
         await vi.advanceTimersByTimeAsync(22_000);
         const outcome = await promise;
 
-        expect(outcome).toBe("inapp-timeout");
+        expect(outcome).toBe("inapp-replaced");
         expect(hub.cancelCliLogin).not.toHaveBeenCalled();
     });
 

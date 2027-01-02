@@ -14,6 +14,7 @@
  * the pane fetch anything.
  */
 
+import { remoteTargetOf } from "@/app/store/remote-pane-guard";
 import { handBackVideo, openMediaInEditor, type MarkdownMediaOpts, type MediaGallery } from "@/app/element/markdown-media";
 import { createContext, createSignal, Show, useContext, type Accessor, type JSX } from "solid-js";
 import { MessageImageLightbox } from "./components/MessageImageLightbox";
@@ -92,8 +93,8 @@ export function mediaForRow(
  * The agent pane's render-path contexts in one place: dormancy, the
  * working directory its own messages resolve images against — the actual
  * launch cwd (`cmd:cwd`) first, else the
- * definition's `working_directory` — and, for a host agent, what "Open in
- * editor" needs (`agent-open-in-editor.tsx`).
+ * definition's `working_directory` — and what a tool call's file needs to
+ * open (`agent-open-in-editor.tsx`).
  */
 export function AgentPaneProviders(props: {
     dormant: Accessor<boolean>;
@@ -105,9 +106,7 @@ export function AgentPaneProviders(props: {
     children: JSX.Element;
 }): JSX.Element {
     const baseDir = (): string => (props.block()?.meta?.["cmd:cwd"] as string) || props.agent()?.working_directory || "";
-    // Only for an agent known to run on this host: a container agent's paths
-    // are inside its container. The pane's own `agentMode` says which at once;
-    // its definition, which may still be loading (or gone), only when known.
+    // Only when known to run on this host: the pane's `agentMode` says at once, its definition may still be loading.
     const onHost = (): boolean => {
         const mode = props.block()?.meta?.["agentMode"];
         const kind = parseRuntimeKind(mode);
@@ -115,9 +114,15 @@ export function AgentPaneProviders(props: {
         const type = props.agent()?.agent_type;
         return type != null && !isContainerAgentType(type);
     };
+    // Another computer's agent, or one over SSH: a path of theirs is never opened as a path of this computer.
+    const elsewhere = (): boolean => {
+        const meta = props.block()?.meta;
+        const connection = meta?.["connection"];
+        return remoteTargetOf(meta) != null || (typeof connection === "string" && connection !== "" && connection !== "local");
+    };
     const files = (): AgentPaneFiles | undefined => {
         const blockId = props.block()?.oid;
-        return blockId && onHost() ? { blockId, baseDir: baseDir() } : undefined;
+        return blockId && !elsewhere() ? { blockId, baseDir: baseDir(), confined: !onHost() } : undefined;
     };
     return (
         <AgentDormancyProvider dormant={props.dormant}>

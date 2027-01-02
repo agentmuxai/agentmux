@@ -315,7 +315,7 @@ export function showStartupError(message: string): void {
 
     const card = document.createElement("div");
     card.style.cssText =
-        "max-width:560px;margin:14vh auto 0;padding:28px 32px;border-radius:12px;background:#17181b;" +
+        "max-width:560px;margin:14vh auto 0;padding:28px 32px;border-radius:0;background:#17181b;" +
         "border:1px solid rgba(255,255,255,0.08);box-shadow:0 8px 40px rgba(0,0,0,0.5);" +
         `font-family:${FONT};color:#e8e8e8;`;
 
@@ -352,7 +352,7 @@ export function showStartupError(message: string): void {
     const restore = document.createElement("button");
     restore.textContent = `⟳ ${t("startupError.restore")}`;
     restore.style.cssText =
-        "padding:9px 18px;border-radius:7px;border:none;font-size:13px;font-weight:600;" +
+        "padding:9px 18px;border-radius:0;border:none;font-size:13px;font-weight:600;" +
         "background:#4c8dff;color:#fff;";
     restore.onclick = () => {
         restore.disabled = true;
@@ -365,7 +365,7 @@ export function showStartupError(message: string): void {
     const copyBtn = document.createElement("button");
     copyBtn.textContent = t("instancePanel.copyDetails");
     copyBtn.style.cssText =
-        "padding:9px 18px;border-radius:7px;border:1px solid rgba(255,255,255,0.15);font-size:13px;font-weight:600;" +
+        "padding:9px 18px;border-radius:0;border:1px solid rgba(255,255,255,0.15);font-size:13px;font-weight:600;" +
         "background:transparent;color:rgba(255,255,255,0.8);";
     copyBtn.onclick = () => {
         copyBtn.disabled = true;
@@ -391,7 +391,7 @@ export function showStartupError(message: string): void {
     const pre = document.createElement("pre");
     pre.textContent = message;
     pre.style.cssText =
-        "margin:10px 0 0;background:#0d0e10;padding:12px;border-radius:7px;overflow-x:auto;" +
+        "margin:10px 0 0;background:#0d0e10;padding:12px;border-radius:0;overflow-x:auto;" +
         "white-space:pre-wrap;font-size:12px;color:rgba(255,255,255,0.7);";
     details.appendChild(pre);
 

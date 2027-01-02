@@ -34,7 +34,9 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
-        KanbanListCommand: async () => {
+        KanbanListCommand: async (_c: unknown, req: { epics_only?: boolean }) => {
+            // The Epics view's own read (kanban-epics.test.tsx): no epics, and not part of what these pin.
+            if (req.epics_only) return {};
             h.log.push("rpc KanbanList");
             if (h.listFails) throw new Error("srv is down");
             return h.board;
@@ -104,6 +106,7 @@ vi.mock("./kanban-board", () => ({
                 narrow: p.narrow,
                 collapsed: p.collapsed,
             });
+        (h as any).oneRepository = () => p.oneRepository;
         return (
             <div class="stub-board" data-id={id}>
                 <pre>{shown()}</pre>
@@ -570,5 +573,13 @@ describe("the narrow layout", () => {
         h.log.push(`${KANBAN_NARROW_PX + 1} px: ${narrow()}`);
         view.unmount();
         await expect(out()).toMatchFileSnapshot(snap("narrow"));
+    });
+});
+
+describe("the repository on cards", () => {
+    it("does not call a board one repository when some of its tasks have none", async () => {
+        h.board.tasks = [task(1, "open"), task(2, "open", {}, { repo: "" })];
+        await mount();
+        expect((h as any).oneRepository()).toBe(false);
     });
 });

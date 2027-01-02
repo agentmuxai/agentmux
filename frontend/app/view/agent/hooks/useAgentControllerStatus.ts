@@ -30,6 +30,7 @@ import { refusedSendOf } from "../failure/refused-send";
 import { srvHoldBeforeRestart } from "../offline/own-send";
 import { createMemo, onCleanup, type Accessor } from "solid-js";
 import { withLoginWindow } from "../flows/login-window";
+import { takeSignInRequest } from "../flows/sign-in-request";
 import { loginBackend } from "../flows/login-backend";
 import { newLoginId, paneLoginId } from "../flows/login-owner";
 import { getBlockMetaKeyAtom } from "@/app/store/global";
@@ -81,6 +82,8 @@ export interface UseAgentControllerStatusOptions {
     provider: Accessor<ProviderDefinition | undefined>;
     log: LogFn;
     onLoginSuccess?: (email: string | null, unconfirmed?: boolean) => void;
+    /** A sign-in succeeded and no other recovery is running: the pane's refused sign-in is answered, before the restart. */
+    onRefusalAnswered?: () => void;
     /** Forwarded to the launch flow — see `LaunchFlowOptions.onNotify`. */
     onNotify?: (text: string, style: "info" | "warning", kind?: "sign-in") => void;
     /** An account was bound to this agent (`bindExistingAccount`) and the move is in effect or will
@@ -433,6 +436,8 @@ async function startLaunchFlow(c: ControllerCtx) {
     } finally {
         dispatch({ type: "MountEnded" });
     }
+    // First start's button asked for the sign-in before this pane had its agent.
+    if (takeSignInRequest(opts.blockId) && result === "auth_failed") void relogin(c, { retryAfterLogin: false });
 }
 
 /**
@@ -605,6 +610,7 @@ async function onLoginSignedIn(c: ControllerCtx, id: number, retryAfterLogin: bo
     const { opts } = c;
     opts.log("auth", retryAfterLogin ? "Login successful — retrying…" : "Login successful");
     c.dispatch({ type: "LoginSucceeded", id });
+    if (c.store.snapshot().recoveryFlows <= 1) opts.onRefusalAnswered?.();
     const srvRunsIt = srvHoldBeforeRestart(opts.blockId); // Asked before the restart (own-send.ts).
     // Restart a stale process BEFORE anything is resent to it.
     await forceControllerRefresh(c);
@@ -630,6 +636,7 @@ function onContainerSignedIn(c: ControllerCtx, id: number, retryAfterLogin: bool
     const { opts } = c;
     opts.log("auth", "Signed in inside the agent's container");
     c.dispatch({ type: "LoginSucceeded", id });
+    if (c.store.snapshot().recoveryFlows <= 1) opts.onRefusalAnswered?.();
     opts.onLoginSuccess?.(email);
     c.dispatch({ type: "LoginRecoveryReleased", id });
     setAuthNotice(c, email ? t("containerSignIn.doneAs", { email }) : t("containerSignIn.done"));

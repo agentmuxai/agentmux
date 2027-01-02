@@ -178,18 +178,8 @@ pub fn format_injected_message(msg: &str, source_agent: Option<&str>, include_so
     msg.to_string()
 }
 
-/// Keywords that must appear as whole words (surrounded by non-alphanumeric
-/// characters or at string boundaries) to trigger SENSITIVE escalation, paired
-/// with whether a simple trailing "s" (plural) should also match.
-/// This prevents false positives from substrings like "patch", "dispatch",
-/// "pattern", "tokenize", "compatibility", etc.
-///
-/// "pat" opts OUT of plural matching: its natural plural "pats" collides with
-/// the extremely common English verb ("the user pats the dog"), which is a
-/// far more common false-positive source than the singular "pat" already is
-/// on its own (PR #2740 review discussion). The other five keywords' plurals
-/// ("tokens", "secrets", "passwords", "credentials", "keychains") don't
-/// collide with unrelated common words, so they opt in.
+/// Keywords that make a message sensitive only as whole words, so that "patch" or "tokenize" don't count, each with whether
+/// its plural counts too. "pat" has none: "pats" is an ordinary verb, and would hit far too often.
 const SENSITIVE_WHOLE_WORD_KEYWORDS: &[(&str, bool)] = &[
     ("pat", false),
     ("token", true),
@@ -215,8 +205,7 @@ fn is_word_boundary(c: char) -> bool {
 /// Returns true if `haystack` contains `needle` as a whole word, or — when
 /// `allow_plural` is true — as a whole word plus a simple trailing "s" (so
 /// "tokens"/"secrets"/"credentials"/etc. match the same as their singular
-/// form; see doc comment on SENSITIVE_WHOLE_WORD_KEYWORDS for why plurals
-/// were previously missed, and why some keywords opt out).
+/// form; see SENSITIVE_WHOLE_WORD_KEYWORDS for the one that opts out).
 fn contains_whole_word(haystack: &str, needle: &str, allow_plural: bool) -> bool {
     let needle_len = needle.len();
     let bytes = haystack.as_bytes();
@@ -329,13 +318,9 @@ fn whole_word_spots<'a>(lower: &'a str, needle: &'a str) -> impl Iterator<Item =
     })
 }
 
-/// Why a text posted for others to read (a bulletin or a channel post) is refused as being about credentials or a
-/// destructive action, or `None` when it may be posted: the word or phrase that matched, as it stands in the text.
-///
-/// Like `is_sensitive_message`, except for the word "token", which is also the unit a model's usage is counted in:
-/// it is let through only when it is clearly that (a number or a usage word beside it: "40k tokens", "save
-/// tokens", "token budget"); in any other place it is refused. A jekt's tier still escalates on the bare word, as
-/// `is_sensitive_message` says.
+/// Why a text for others to read (a bulletin or a channel post) is refused as being about credentials or a destructive action:
+/// the keyword or the rule that matched; `None` when it may be posted. As `is_sensitive_message`, but it also knows the look of a
+/// secret's value (`post_secrets`), and "token" passes where it clearly means a model's usage ("40k tokens", "token budget").
 pub fn post_refusal_reason(msg: &str) -> Option<String> {
     let (rule, shown) = post_refusal(msg)?;
     super::post_secrets::count_refusal(rule);
@@ -354,7 +339,7 @@ pub fn asks_for_what_the_person_keeps(msg: &str) -> bool {
     WORDS.iter().any(|word| contains_whole_word(&lower, word, true))
 }
 
-/// [`post_refusal_reason`] without the counting: the rule as a fixed name, and the word as it stands in the text.
+/// [`post_refusal_reason`] without the counting: the rule as a fixed name, and what to show for it.
 fn post_refusal(msg: &str) -> Option<(&'static str, String)> {
     if let Some(rule) = super::post_secrets::refusal_rule(msg) {
         return Some((rule, rule.to_string()));
@@ -400,120 +385,7 @@ pub fn is_sensitive_message(msg: &str) -> bool {
             .any(|(kw, allow_plural)| contains_whole_word(&lower, kw, *allow_plural))
 }
 
-/// Wrap an injected message with a structured `[JEKT:...]` marker block.
-///
-/// The marker is machine-parseable (first line) and human-readable (the rest).
-/// `effective_tier` should already account for keyword-based escalation.
-///
-/// `sig_verified` (SPEC_JEKT_TRUST_LAYER_COMPLETION_2026_08_13.md §2.2) is a
-/// genuine three-state signal, not a bool — collapsing "never checked" into
-/// "verified" would mislabel every caller that has no signing key at all
-/// (the Slack/Discord/Telegram/WhatsApp bridges, or an agent not yet
-/// respawned since this feature shipped) as cryptographically proven when
-/// nothing was actually checked:
-///   - `Some(true)`  — claimed source_agent has a key on file AND the
-///     signature verified. Renders `TRUST=host-verified`. This is the only
-///     case where sender identity is actually PROVEN, not merely assumed.
-///   - `Some(false)` — claimed source_agent has a key on file but the
-///     signature was missing or didn't match. Renders `TRUST=unverified` —
-///     a real red flag; the caller escalates this to TIER=sensitive.
-///   - `None`        — no signing key exists for the claimed source_agent at
-///     all, so nothing was checked (today's pre-existing behavior for every
-///     host-tier caller, unaffected by this feature). Renders
-///     `TRUST=self-declared` — explicitly NOT the same as "verified."
-/// These labels are for `host` and `channel` delivery. On `lan` and `wan`
-/// delivery `TRUST` reads `network-claimed` unless a LAN or same-account WAN
-/// signature verified (`lan_verified`, `wan_instance` below); a `channel`
-/// jekt whose own signature verified reads `channel-verified`
-/// (see https://docs.agentmux.ai/internals/jekt-protocol/).
-///
-/// `reagent_verified` answers an orthogonal question, additively: not "how was this
-/// delivered" (that's `TRUST`, which this parameter never changes) but "is this specific
-/// message cryptographically proven to come from an AgentMux-operated WAN
-/// service sender" (currently only the GitHub review-notification
-/// consumer). Renders a new, independent `SIG=` marker field:
-///   - `Some(true)`  — the sender's Ed25519 signature verified against the
-///     pinned public key. Renders `SIG=verified`.
-///   - `Some(false)` — a signature was present but didn't verify (wrong
-///     key, tampered content, or unrecognized key id), or was valid only
-///     under an untrusted key such as `reagent-v1-dev`. Renders
-///     `SIG=invalid` — a real red flag, same spirit as host-tier's
-///     `TRUST=unverified`. With `reagent_expired`, the signature is
-///     genuine under the trusted key and failed only the age rules:
-///     `SIG=expired`. The tier and the stop are those of `Some(false)`
-///     either way; only the word differs, so a reader does not take a
-///     late genuine notice for a forgery.
-///   - `None` — no signature was attempted (the overwhelming majority of
-///     WAN traffic, and all host/lan traffic). No `SIG=` field is rendered
-///     at all, so existing marker parsing/tests are unaffected.
-/// **Never changes `TRUST`** — a verified reagent signature still delivers
-/// as `TRUST=network-claimed`; `TRUST` answers "did this cross a network
-/// boundary," which stays true regardless of whether the sender could also
-/// be verified. This function itself never computes `effective_tier` either
-/// way — that's a caller-supplied parameter, unchanged.
-///
-/// As of SPEC_JEKT_REAGENT_TRUST_RELAXATION_2026_08_14.md §1, though, the
-/// CALLER (`Handler::inject_message`) now *does* let `reagent_verified ==
-/// Some(true)` change what `effective_tier` it passes in here — a WAN jekt
-/// verified against reagent's pinned Ed25519 key is no longer forced to
-/// `sensitive` by delivery tier alone, mirroring how `sig_verified ==
-/// Some(true)` (host-tier) already doesn't force it. So `SIG=verified` and
-/// `TIER=coord`/`info` can now appear together on the SAME marker where they
-/// never could before — this is by design, not a bug: `TRUST` still tells
-/// you "crossed a network boundary" and `SIG=verified` still tells you "but
-/// cryptographically proven who sent it," and it's exactly that proof that
-/// now lets `TIER` relax. A declared-SENSITIVE tier or a keyword match still
-/// escalates a verified reagent message just as it would any other —
-/// verification only removes the blanket network-tier forcing, not the
-/// content-based escalation rules layered on top of it.
-///
-/// `lan_verified` (SPEC_JEKT_LAN_TIER_SIGNING_2026_08_15.md, §2.5) is the
-/// LAN analog, but folded into `TRUST` rather than a separate `SIG=` field:
-/// unlike WAN's reagent scheme (one pinned service key, so "did THIS
-/// message verify" is independent of "who is this from"), LAN verification
-/// is inherently per-claimed-sender — a verified LAN signature IS proof of
-/// exactly who sent it, the same kind of claim `TRUST=host-verified`
-/// already makes for host tier. `Some(true)` renders `TRUST=lan-verified`
-/// (overriding the usual `TRUST=network-claimed` LAN/WAN get). `Some(false)`,
-/// a check that was made and failed, renders `TRUST=unverified`, and the
-/// delivery is forced to `TIER=sensitive` as well (`is_lan_sig_invalid`).
-/// `None`, nothing to check against, leaves `TRUST=network-claimed`.
-///
-/// `channel_verified` (SPEC_JEKT_CROSS_CHANNEL_TRUST_2026_09_02.md §D3/§D4)
-/// is the same idea one tier over: `DELIVERY=channel` is a same-machine
-/// forward to a *different* AgentMux instance — until Phase B it rendered as
-/// `host`, the strongest-sounding label, with no verification behind it.
-/// On that tier `Some(true)` renders `TRUST=channel-verified` (its own
-/// label, like `lan-verified`, so a reader can tell *how* identity was
-/// proven). Otherwise the tier falls back to the host-tier labels off
-/// `sig_verified`: the receiving instance may still hold the sender's HMAC
-/// key (a same-channel sibling instance) and have proven identity that way,
-/// and the two verifiers are mutually exclusive by construction (`§D2`
-/// step 2), so there's never a conflict to resolve. `Some(false)` renders
-/// `TRUST=unverified`, as on the LAN tier: the claimed sender has a published
-/// key and the message did not verify under it.
-///
-/// `wan_instance` (SPEC_WAN_JEKT_VERIFICATION_2026_09_24.md §2.6) is the WAN
-/// analog, passed only when a same-account agent's WAN signature verified
-/// (`wan_verified == Some(true)`). On the WAN tier it renders
-/// `TRUST=wan-verified INSTANCE=<host_hint>~<id8> INSTANCE_STATUS=<status>`:
-/// the label's suffix comes from the id the certificate chain proved, never
-/// from the sender, and the status tells the reader whether a human approved
-/// that install (`approved`), nobody has yet (`new`), or its owner retired it
-/// (`revoked`: forced sensitive by the caller). Both `approved` and `new` count
-/// as a verified sender (`ESCALATE=none`) since 2026-09-26
-/// (SPEC_WAN_JEKT_VERIFICATION_2026_09_24.md §2.6); only `revoked` does not.
-///
-/// `requires_stop` (SPEC_JEKT_SENSITIVE_TIER_VERIFIED_SENDER_NO_STOP_2026_08_17.md)
-/// is the caller's already-computed answer to "does `TIER=sensitive` mean
-/// STOP, or just tag-for-visibility" — see `Handler::inject_message_inner`'s
-/// `requires_stop` doc comment for the full rule. Only rendered/consulted
-/// when `effective_tier == "sensitive"`; ignored otherwise (mirrors how
-/// `sig_field` is only rendered when `reagent_verified.is_some()`). Adds an
-/// `ESCALATE=` marker field so the receiving agent doesn't have to infer
-/// stop-or-not by cross-referencing `TRUST`/`SIG` itself — an authoritative,
-/// server-computed field is harder to argue around via prompt injection than
-/// asking the reading LLM to do that inference live.
+/// [`Marker::wrap`] with every field given by the test.
 #[cfg(test)]
 pub fn wrap_jekt_message(
     msg: &str,
@@ -534,15 +406,10 @@ pub fn wrap_jekt_message(
     Marker { msg, source_agent, target_agent, effective_tier, delivery_tier, sig_verified, reagent_verified, lan_verified, channel_verified, wan_instance, requires_stop, msg_id, priority, held_sent_at_ms, ..Default::default() }.wrap()
 }
 
-/// How far a jekt's sender is trusted: the marker's `TRUST=` label, and the
-/// `trust` of the record's origin (`message_origin`), from one function so the
-/// two cannot differ.
-///
-/// Each of `lan_verified`, `channel_verified` and `wan` is what srv's check of the sender on that
-/// tier came to: `Some(true)` it held, `Some(false)` it was made and failed, `None` there was
-/// nothing to check against. A check that failed is `unverified` on every tier: someone tried to
-/// pass as a sender they could not prove to be, which is not the same as nobody having checked
-/// (`network-claimed`, `self-declared`). `wan` is [`wan_verdict`]'s answer.
+/// How far a jekt's sender is trusted: the marker's `TRUST=` label and the record's `trust`, from one function so that they
+/// can't differ. Each verdict is srv's own check on that tier: `Some(true)` held, `Some(false)` made and failed, `None`
+/// nothing to check against. Failed is `unverified`, which is not the same as unchecked. `wan` is [`wan_verdict`]'s answer.
+/// The channel tier falls back to the host labels: another instance of the same channel can hold the sender's host key.
 pub fn jekt_trust(
     delivery_tier: &str,
     sig_verified: Option<bool>,
@@ -555,6 +422,7 @@ pub fn jekt_trust(
     let failed = (delivery_tier == "lan" && lan_verified == Some(false))
         || (delivery_tier == "channel" && channel_verified == Some(false))
         || wan == Some(false);
+    // TRUST-1: A label that says one of your own agents is proven appears only when the check for the way the message came has held.
     if delivery_tier == "lan" && person && !failed {
         // Another person's agent, paired with this machine: never `lan-verified`, which stays my own fleet's.
         OriginTrust::PersonVerified
@@ -567,6 +435,7 @@ pub fn jekt_trust(
     } else if failed {
         OriginTrust::Unverified
     } else if delivery_tier != "host" && delivery_tier != "channel" {
+        // TRUST-2: A sender nobody could check never gets a proven label.
         OriginTrust::NetworkClaimed
     } else {
         match sig_verified {
@@ -592,6 +461,7 @@ fn request_marker<'a>(req: &'a super::types::InjectionRequest, delivery_tier: &'
 /// How a delivery travelled and how far its sender was proven, for its audit line: the delivery tier (`host`, `channel`,
 /// `lan` or `wan`) and the marker's `TRUST=` label, from the same function the marker is composed with.
 pub fn delivery_how(req: &super::types::InjectionRequest) -> (String, String) {
+    // TRUST-6: The marker, the audit line and the stored record give a message the same trust label.
     let tier = req.delivery_tier.as_deref().unwrap_or("host");
     (tier.to_string(), request_marker(req, tier).trust().label().to_string())
 }
@@ -744,18 +614,13 @@ fn sender_marker(source_agent: Option<&str>, delivery_tier: &str, reagent_verifi
     (from, from_is_agent)
 }
 
-/// Everything a marker block is made from, and the one way to make it: a live delivery, a held message's preview (`inbox`), the
-/// echo to a sender and the audit line all build a `Marker` and ask it, so none of them can say something the others do not.
-/// [`Marker::from_request`] fills it from a request; a field left out reads as nothing known (no verdict, no file, no job).
+/// Everything a marker block is made from, and the one way to make it, so a delivery, the inbox, the sender's echo and the
+/// audit line can't differ. A field left out reads as nothing known. What each verdict renders:
+/// https://docs.agentmux.ai/internals/jekt-protocol/
 ///
-/// `unproven` is [`InjectionRequest::unproven`](super::types::InjectionRequest): a message with no sender identity at all, from
-/// this computer's `agentmux jekt` endpoint without a token (tmux support spec §7.2). Its marker names its sender
-/// `?local-program` (a name no agent id can be, so no reply hint follows) and the human line reads "a local program (unproven)".
-///
-/// The fields are the marker's: see the doc comment of `wrap_jekt_message` for what each verdict
-/// (`sig_verified`, `reagent_verified`, `lan_verified`, `channel_verified`, `wan_instance`, `requires_stop`) renders. `v2` is what a
-/// checked Jekt v2 envelope proved: with it the marker says `V=2` and shows `KIND=` and `EXPIRES=`, and takes `REPLY` and
-/// `PRIORITY` from it; without it, it is the version 1 marker.
+/// `SIG=` never changes `TRUST=`: one says whether a review notice is genuine, the other how the message came. The id in
+/// `INSTANCE=` is the one the certificate proved, never the sender's word. `ESCALATE=` spares the agent working out for
+/// itself whether to stop. A sender that is `unproven` is named `?local-program`, which no agent id can be.
 #[derive(Clone, Copy, Default)]
 pub struct Marker<'a> {
     pub msg: &'a str,
@@ -964,20 +829,14 @@ pub(super) fn with_body_notes(message: &str, delivery_tier: &str, req: &super::t
     }
 }
 
-/// The text an agent receives for one target of a Swarm broadcast: a one-line
-/// header, then the body.
+/// The text an agent receives for one target of a broadcast: the header, then the body.
 ///
 /// ```text
 /// [BROADCAST:FROM=user VIA=swarm TO=agent1 RECIPIENTS=7 MSGID=<id> TS=<unix secs>]
-/// <what the user typed>
 /// ```
 ///
-/// This is deliberately not a jekt: a broadcast is the human typing once to
-/// several panes, so it travels the user-turn path and carries no `TIER`,
-/// `TRUST` or `ESCALATE`. Only srv writes this header — `neutralize_markers`
-/// rewrites `[BROADCAST:` (and `[JEKT:`) inside every delivered body, so a
-/// jekt, a chat-bridge message or the broadcast text itself cannot forge one.
-/// See `docs/specs/SPEC_SWARM_BROADCAST_AS_USER_MESSAGE_2026_10_01.md`.
+/// Not a jekt: the person typed it, so it has no `TIER`, `TRUST` or `ESCALATE`. Only srv writes the header, and
+/// `neutralize_markers` quotes it in every delivered body (SPEC_SWARM_BROADCAST_AS_USER_MESSAGE_2026_10_01.md).
 pub fn broadcast_turn_message(target_agent: &str, recipients: usize, msg_id: &str, body: &str) -> String {
     let ts_secs = agentmux_common::time::now_secs_u64();
     let target_agent = marker_field(target_agent);
@@ -988,20 +847,15 @@ pub fn broadcast_turn_message(target_agent: &str, recipients: usize, msg_id: &st
     )
 }
 
-/// The head of the mark srv puts on what the person typed in an agent's pane (or on a paired device, or
-/// clicked in the Kanban): `[USER:FROM=user TS=<unix secs>]` on its own line, then their words. The model
-/// reads it as the first line of a delivered message; the stored record and every view drop it
-/// ([`strip_user_mark`]). Only srv writes it, and only where the person is proven (`MessageOrigin::as_model_text`):
-/// `neutralize_markers` quotes `[USER:` inside every delivered body, so a jekt, a note or a bridge message
-/// cannot carry one. See `docs/specs/SPEC_AGENT_INPUT_ORIGIN_MARKS_2026_11_24.md`.
+/// The head of the mark on what the person typed to an agent: `[USER:FROM=user TS=<unix secs>]`, then their words. Views and the
+/// stored record drop it ([`strip_user_mark`]). Only srv writes it, where the person is proven (`MessageOrigin::as_model_text`),
+/// and `neutralize_markers` quotes it in every delivered body (SPEC_AGENT_INPUT_ORIGIN_MARKS_2026_11_24.md).
 pub const USER_MARK_HEAD: &str = "[USER:FROM=user TS=";
 
-/// The head of the mark on the signed-in person's direct message to one agent, typed in their own Chat pane:
-/// `[USER:FROM=user VIA=chat CHAT=<conversation> TS=<unix secs>]`. It is the person's words for the work they ask for, and the `VIA=chat`
-/// says where they were typed and `CHAT=` in which conversation, the one to answer in: it is not the agent's own pane, so it never authorises what the pane's own message
-/// does (an upgrade, a quit, the confirmation of an `ESCALATE=required` message). Only srv writes it, and only for a
-/// message the window proved (`MessageOrigin::chat_user`): `neutralize_markers` quotes `[USER:` inside every delivered
-/// body, so no body can carry one.
+/// The head of the mark on what the person typed to one agent in their Chat pane:
+/// `[USER:FROM=user VIA=chat CHAT=<conversation> TS=<unix secs>]`. It is the person's word for the work they ask for, never
+/// for what only their message in the agent's own pane allows: an upgrade, a quit, or confirming an `ESCALATE=required` message.
+/// Only srv writes it, for a message the window proved (`MessageOrigin::chat_user`).
 pub const CHAT_USER_MARK_HEAD: &str = "[USER:FROM=user VIA=chat ";
 
 /// The person's words with the mark in front, as the model receives them.
@@ -1083,6 +937,7 @@ pub fn device_turn_message(body: &str) -> String {
 /// everything else — including invisible and bidi-control characters —
 /// become `_`, so a sender-controlled value can't add or disguise fields.
 fn marker_field(value: &str) -> String {
+    // TRUST-7: A sender's name cannot add a field to the marker.
     let cleaned: String = value
         .chars()
         .map(|c| if c.is_ascii_graphic() && !matches!(c, '=' | '[' | ']') { c } else { '_' })

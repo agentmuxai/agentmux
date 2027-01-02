@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createBlock } from "@/app/store/block-layout-actions";
+import { createNewPaneBlock } from "@/app/store/block-layout-actions";
 import { openOrFocusPaneByView } from "@/app/store/block-component-registry";
 import { isSingletonView } from "@/app/store/widget-singleton";
 
@@ -12,5 +12,5 @@ import { isSingletonView } from "@/app/store/widget-singleton";
 export function openPane(blockdef: BlockDef, forceNew = false): Promise<unknown> {
     const view = blockdef.meta?.["view"] as string | undefined;
     if (view && !forceNew && isSingletonView(view)) return openOrFocusPaneByView(view, blockdef);
-    return createBlock(blockdef);
+    return createNewPaneBlock(blockdef);
 }

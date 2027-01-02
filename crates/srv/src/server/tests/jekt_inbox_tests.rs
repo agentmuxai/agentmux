@@ -177,3 +177,25 @@ async fn the_runtime_row_counts_the_messages_held_for_an_agent() {
     assert_eq!(state.mstore.jekt_held_mark_read("uid-held", &["held-1".to_string()], now_i).unwrap(), 1);
     assert_eq!(row("uid-held").held_for_you, Some(1), "a read message is no longer waiting");
 }
+
+/// A row that stands for two copies settles both when the agent reads it: each sender is owed its own receipt.
+#[tokio::test]
+async fn reading_a_merged_row_tells_every_copys_sender_it_was_delivered() {
+    use crate::backend::jekt_dedup::{answer_for, attach_store, Answer};
+    let state = crate::server::tests::test_state();
+    // The record receipts are noted in is one per process: whichever store it has, it is the one asked below.
+    attach_store(state.mstore.clone());
+    let now = agentmux_common::time::now_ms();
+    for (id, msg) in [("merged-1", "inbox-merged-msg-1"), ("merged-2", "inbox-merged-msg-2")] {
+        let wan_json = serde_json::json!({ "owed": { "msg": msg, "env": "env", "from": "agenty", "to": "sender", "digest": "digest", "expires": null } }).to_string();
+        let copy = HeldJekt { wan_json, ..held(id, "uid-merged", "one set of words", "", Some(true)) };
+        state.mstore.jekt_held_insert_once(&copy, now).unwrap();
+    }
+    assert_eq!(inbox(&state, "uid-merged", false).await.unwrap().count, 1, "kept as one row");
+
+    assert_eq!(mark_read(&state, "uid-merged", vec!["merged-1".into()]).await.unwrap(), 1);
+    for msg in ["inbox-merged-msg-1", "inbox-merged-msg-2"] {
+        let answer = answer_for("sender", "agenty", msg, "digest", "env-again", agentmux_common::time::now_secs()).unwrap();
+        assert!(matches!(answer, Answer::Receipt { state: crate::backend::jekt_receipts::State::Delivered, .. }), "{msg}: {answer:?}");
+    }
+}
