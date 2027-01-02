@@ -31,6 +31,7 @@ import {
 } from "./oauth-account-state";
 import { githubAppCan, githubAppCannot } from "./github-account-copy";
 import { GithubInstallationsSection } from "./GithubInstallationsSection";
+import { GoogleReconnect, GoogleReconnectOffer } from "./GoogleReconnect";
 import { GoogleServicesSection } from "./GoogleServicesSection";
 import { OAuthConnectPanel } from "./OAuthConnectPanel";
 import { t } from "@/app/i18n/i18n";
@@ -112,25 +113,11 @@ function SignInDetails(props: {
                 when={reconnecting()}
                 fallback={
                     <Show when={canReconnect(a())}>
-                        <div class="identity-key-actions">
-                            <Button tone="accent" icon="rotate-right" onClick={() => setReconnecting(true)}>
-                                {t("oauthAccount.reconnect")}
-                            </Button>
-                        </div>
+                        <ReconnectOffer account={a()} onReconnect={() => setReconnecting(true)} />
                     </Show>
                 }
             >
-                <OAuthConnectPanel
-                    provider={a().provider}
-                    accountId={a().id}
-                    scopes={reconnectScopes(a())}
-                    clientIdHint={a().context.oauth_client?.client_id}
-                    useBuiltinClient={isBrokeredGithub(a())}
-                    autoStart
-                    onRunning={(running) => props.onRunning?.(running)}
-                    onConnected={() => setReconnecting(false)}
-                    onCancel={() => setReconnecting(false)}
-                />
+                <ReconnectPanel account={a()} onRunning={props.onRunning} onDone={() => setReconnecting(false)} />
             </Show>
             <Show when={a().provider === "google" && props.services !== false}>
                 <GoogleServicesSection account={a()} />
@@ -141,6 +128,46 @@ function SignInDetails(props: {
                 <GithubInstallationsSection />
             </Show>
         </>
+    );
+}
+
+function ReconnectOffer(props: { account: Account; onReconnect: () => void }): JSX.Element {
+    const button = () => (
+        <div class="identity-key-actions">
+            <Button tone="accent" icon="rotate-right" onClick={() => props.onReconnect()}>
+                {t("oauthAccount.reconnect")}
+            </Button>
+        </div>
+    );
+    return (
+        <Show when={props.account.provider === "google"} fallback={button()}>
+            <GoogleReconnectOffer account={props.account}>{button()}</GoogleReconnectOffer>
+        </Show>
+    );
+}
+
+/** The sign-in a Reconnect runs: a Google one has its own, which leaves out what can't be asked of it. */
+function ReconnectPanel(props: { account: Account; onRunning?: (running: boolean) => void; onDone: () => void }): JSX.Element {
+    const a = () => props.account;
+    return (
+        <Show
+            when={a().provider === "google"}
+            fallback={
+                <OAuthConnectPanel
+                    provider={a().provider}
+                    accountId={a().id}
+                    scopes={reconnectScopes(a())}
+                    clientIdHint={a().context.oauth_client?.client_id}
+                    useBuiltinClient={isBrokeredGithub(a())}
+                    autoStart
+                    onRunning={(running) => props.onRunning?.(running)}
+                    onConnected={() => props.onDone()}
+                    onCancel={() => props.onDone()}
+                />
+            }
+        >
+            <GoogleReconnect account={a()} onRunning={props.onRunning} onDone={props.onDone} />
+        </Show>
     );
 }
 
