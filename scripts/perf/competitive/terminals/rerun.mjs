@@ -61,6 +61,14 @@ export function changeLines(now, last) {
     });
 }
 
+const hostOf = (runs) => runs.find((r) => r.kind === "host")?.result.id;
+
+/** Figures of another computer say nothing about a change. */
+export function otherHost(now, last) {
+    const [a, b] = [hostOf(now), hostOf(last)];
+    return a && b && a !== b ? `WARNING: the last time is from ${b}, this run from ${a}` : null;
+}
+
 const readRuns = (folder) => {
     const runs = join(folder, "runs");
     if (!existsSync(runs)) throw new Error(`${folder} has no runs folder`);
@@ -76,7 +84,8 @@ function main(args) {
     const lean = ["--warm", "5", "--print", "3", "--memory", "3", "--idle-seconds", "60", "--rows", "like"];
     const compare = fileURLToPath(new URL("./compare.mjs", import.meta.url));
     execFileSync(process.execPath, [compare, "all", ...lean, ...args], { stdio: "inherit" });
-    const lines = changeLines(readRuns(value("--out")), last).join("\n");
+    const now = readRuns(value("--out"));
+    const lines = [otherHost(now, last), ...changeLines(now, last)].filter(Boolean).join("\n");
     writeFileSync(join(value("--out"), "changes.md"), `${lines}\n`);
     console.log(lines);
 }

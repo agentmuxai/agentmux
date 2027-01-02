@@ -123,7 +123,13 @@ function hyprlandBackend(onMessage) {
             onMessage({ event: "combo", t });
         }
         else if (c === "enter") { await chord([28]); onMessage({ event: "entered", t }); }
-        else if (c === "front") { await focus(); onMessage({ event: "front", t: Date.now(), ok: Boolean(cur) }); }
+        else if (c === "front") {
+            const win = cur?.address;
+            await focus();
+            // ydotool types into whatever has the focus, so a window that exists is not enough.
+            const active = JSON.parse((await run("hyprctl", ["activewindow", "-j"])).toString("utf8")).address;
+            onMessage({ event: "front", t: Date.now(), ok: Boolean(win) && active === win });
+        }
         else if (c === "quiet") quiet = a === "1";
         else if (c === "pace") pace = Number(a);
         else if (c === "size" && cur) {

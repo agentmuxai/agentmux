@@ -255,7 +255,7 @@ async function print(run, id) {
     picture(id, "printed", done ?? w.last);
     let grid = null;
     try { grid = readFileSync(sizeFile).toString(OS === "windows" ? "utf16le" : "utf8").replace(/[^\d, x]/g, "").trim(); } catch { /* reported as missing */ }
-    return { printMs: done ? done.t - t0 : null, whiteBefore: before, grid };
+    return { printMs: done ? done.t - t0 : null, whiteBefore: before, grid, ...(done ? {} : { error: "the printed text was not seen" }) };
 }
 
 const shellsIn = (list) => list.filter((m) => SHELLS.test(m.name)).length;
@@ -270,6 +270,7 @@ async function warmRun(p, seq) {
         await firstWindow(run);
         const t = await typed(run, id);
         result = { ...windowTimes(run, id), ...t };
+        if (t.typedMs == null) result.error = "no typed letter was seen";
         const last = run.watch.last;
         result.windowPx = last ? [last.w * 2, last.h * 2] : null;
         result.pictures = run.watch.pictures;
@@ -335,11 +336,15 @@ async function memoryRun(p, state, seq, idle) {
         // A process whose memory the system does not show would count as nothing: the figure is not whole, so the run fails.
         const unread = [...missed].filter(([, times]) => times >= 3).map(([name]) => name);
         if (unread.length) { result.unread = unread; throw new Error(`the memory of ${unread.join(", ")} can not be read, so the sum is too low`); }
+        // An app that ended, or lost a terminal, would count as a small figure.
+        const terminals = { one: 1, five: 5 }[state];
+        if (count.includes(0) || (terminals && result.shells !== terminals)) throw new Error(`the app ended or lost its layout: ${result.processes} processes, ${result.shells} terminals`);
         if (idle) {
             const a = await cpuSeconds((await run.tree()).map((m) => m.pid));
             const t0 = Date.now();
             await sleep(Number(opts["idle-seconds"]) * 1000);
             const b = await cpuSeconds((await run.tree()).map((m) => m.pid));
+            if (!b.size) throw new Error("the app ended during the idle measurement");
             const secs = (Date.now() - t0) / 1000;
             let used = 0;
             for (const [pid, t] of b) used += t - (a.get(pid) ?? 0);
@@ -355,20 +360,29 @@ async function scene(n, name = n === 0 ? "default" : n === 1 ? "one" : "five") {
     for (const p of products) {
         const id = `scene-${name}-${p.id}`;
         const [w, h] = opts.size.split("x").map(Number);
-        const { run, blocks } = await p.scene(n, (o) => start(p, o), async (r) => shellsIn(await r.tree()));
-        const sized = await run.watch.ask(`size ${w} ${h}`, "sized");
-        await sleep(3000);
-        picture(id, "laid-out", run.watch.last);
-        const shells = shellsIn(await run.tree());
-        const ended = await stop(run, 8000);
-        save(id, { id, kind: "scene", product: p.id, result: { blocks, shells, size: sized?.size ?? null, ended } });
+        let run = null, shells = 0;
+        try {
+            const { blocks } = await p.scene(n, async (o) => (run = await start(p, o)), async (r) => shellsIn(await r.tree()));
+            const sized = await run.watch.ask(`size ${w} ${h}`, "sized");
+            await sleep(3000);
+            picture(id, "laid-out", run.watch.last);
+            shells = shellsIn(await run.tree());
+            const ended = await stop(run, 8000);
+            save(id, { id, kind: "scene", product: p.id, result: { blocks, shells, size: sized?.size ?? null, ended } });
+        } catch (e) {
+            if (run) await stop(run, 3000);
+            throw e;
+        }
         // The runs after it would be saved under a terminal count they did not have.
         if (n && shells !== n) throw new Error(`${p.name} shows ${shells} terminals, not ${n}: run the command again`);
     }
 }
 
+/** Which computer the folder's runs are from. */
+const saveHost = async () => save("host", { id: "host", kind: "host", result: { ...(await driver.hostInfo({ id: opts.host })), totalMemory: totalmem(), node: process.version, loadavg: loadavg() } });
+
 async function first() {
-    save("host", { id: "host", kind: "host", result: { ...(await driver.hostInfo({ id: opts.host })), totalMemory: totalmem(), node: process.version, loadavg: loadavg() } });
+    await saveHost();
     for (const p of products) {
         const id = `first-${p.id}`;
         if (has(id)) continue;
@@ -390,6 +404,7 @@ const tryRun = async (name, run) => { try { await run(); } catch (e) { log(`${na
 
 async function all() {
     const N = Number(opts.memory);
+    await saveHost();
     await scene(0);
     // `--rows like` leaves out what does not compare like with like: the apps do not open with the same scene.
     for (let i = 1; opts.rows !== "like" && i <= N; i++) for (const p of products) await tryRun(`memoryRun ${p.id}`, () => memoryRun(p, "default", i, false));
