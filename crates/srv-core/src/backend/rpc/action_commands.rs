@@ -325,13 +325,13 @@ pub const ALWAYS: &[&str] = &[
 
 /// The window's own view and bookkeeping state.
 pub const UNLESS_OPERATOR: &[&str] = &[
-    "agentqueuedcopy",
     "agent.input-draft",
     "agent.input-history-append",
     "agent.input-history-clear",
     "agent.input-history-delete",
     "agent.input-history-restore",
     "agent.input-history-trash",
+    "agentqueuedcopy",
     "agentquit",
     "agentshutdown",
     "agentshutdownpreview",
