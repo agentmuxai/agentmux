@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { gestureSource } from "@/app/drag/gesture";
+import { blockHoverPanels } from "@/app/drag/drag-session";
 import { getSettingsKeyAtom } from "@/app/store/block-atom-cache";
 import { getMagnifiedSizeAtom } from "./magnified-size";
 import { focusManager } from "@/app/store/focusManager";
@@ -775,6 +776,7 @@ export class LayoutModel {
     }
 
     updateTree(balanceTree = true) {
+        blockHoverPanels();
         updateTreeImpl(this, balanceTree);
     }
 
