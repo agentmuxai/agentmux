@@ -53,14 +53,62 @@ pub(crate) fn return_waiting_typed(state: &AppState, block_id: &str) -> Returned
     let queued = crate::backend::blockcontroller::get_controller(block_id).map(|c| c.take_waiting_typed()).unwrap_or_default();
     let held = held_input::held_typed(&block.meta);
     let held_any = !held.is_empty();
-    let messages = gather(queued, held);
+    // Only in a quit, whose closes ask no page. In any other close the page puts its own queue away.
+    let quitting = crate::server::service::session_closed::quit_under_way(&state.mstore);
     let agent_id = meta_get_string(&block.meta, "agentId", "");
+    let copied = if quitting { take_copied(&state.mstore, block_id, &agent_id) } else { Vec::new() };
+    let messages = gather(queued, copied, held);
     let returned = save(&state.mstore, &agent_id, &messages, "").returned;
     // Once: what reached the draft is no longer held, so a second Shut down doesn't add it again.
     if held_any && returned.unsaved == 0 {
         held_input::forget_held(&state.mstore, &state.event_bus, block_id);
     }
     returned
+}
+
+/// Runs app exit's `teardown` of the panes `ids`. A quit can end the app without closing any window (macOS Dock Quit), so
+/// what waits for their agents goes into their drafts here: the queues before the teardown takes the controllers, and after it
+/// what each process was given and never began with. Nothing is taken unless a quit is under way, as a srv that restarts under
+/// a page that stays leaves the page to send. What is held for an outage stays on its block, for the next start to send.
+pub(crate) async fn across_app_exit(state: &AppState, ids: &[String], teardown: impl std::future::Future<Output = ()>) {
+    let waited: Vec<_> = ids.iter().filter_map(|id| Some((id, return_queued_at_quit(state, id)?))).collect();
+    teardown.await;
+    // Together, under one limit: one after another, many hung processes would outlast the launcher's backstop.
+    let left = waited.into_iter().map(|(id, (ctrl, waited))| return_left_by_process(state, id, ctrl, waited));
+    // A teardown that hit its cap can leave a process running: don't wait on it.
+    if tokio::time::timeout(LEFT_WAIT, futures_util::future::join_all(left)).await.is_err() {
+        tracing::warn!("app exit: didn't learn what some agent's process never began with");
+    }
+    // And for a pane with no controller, whose window never closed.
+    super::queued_copy::blocks().iter().for_each(|id| drop(return_queued_at_quit(state, id)));
+}
+
+const LEFT_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// The controller and what was saved of its queue and the window's; `None` with no quit under way.
+fn return_queued_at_quit(state: &AppState, block_id: &str) -> Option<(Option<Arc<dyn Controller>>, Returned)> {
+    if !crate::server::service::session_closed::quit_under_way(&state.mstore) {
+        return None;
+    }
+    let block = state.mstore.get::<Block>(block_id).ok().flatten()?;
+    let ctrl = crate::backend::blockcontroller::get_controller(block_id);
+    let queued = ctrl.as_ref().map(|c| c.take_waiting_typed()).unwrap_or_default();
+    let agent_id = meta_get_string(&block.meta, "agentId", "");
+    let messages = gather(queued, take_copied(&state.mstore, block_id, &agent_id), Vec::new());
+    Some((ctrl, save(&state.mstore, &agent_id, &messages, "").returned))
+}
+
+/// Takes the window's queued copy of `block_id`. What was typed to another agent than the one the pane has now (`shown`) goes
+/// into that agent's draft here; the rest is the answer.
+fn take_copied(mstore: &Store, block_id: &str, shown: &str) -> Vec<Typed> {
+    let mut own = Vec::new();
+    for (agent, message) in super::queued_copy::take(block_id) {
+        match agent.filter(|agent| !agent.is_empty() && agent != shown) {
+            Some(other) => drop(save(mstore, &other, &[message], "")),
+            None => own.push(message),
+        }
+    }
+    own
 }
 
 /// `ctrl` was on `block_id` and its process is gone: what that was given and never began with goes into the agent's draft too. It
@@ -75,7 +123,7 @@ pub(crate) async fn return_left_by_process(state: &AppState, block_id: &str, ctr
     }
     let block = state.mstore.get::<Block>(block_id).ok().flatten();
     let agent_id = block.map(|block| meta_get_string(&block.meta, "agentId", "")).unwrap_or_default();
-    let first = save(&state.mstore, &agent_id, &gather(words, Vec::new()), &waited.words).returned;
+    let first = save(&state.mstore, &agent_id, &gather(words, Vec::new(), Vec::new()), &waited.words).returned;
     Returned {
         saved: first.saved + waited.saved,
         unsaved: first.unsaved + waited.unsaved,
@@ -89,7 +137,7 @@ pub(crate) async fn return_left_by_process(state: &AppState, block_id: &str, ctr
 /// agent is stopped, as a stop empties Claude's queue.
 pub(crate) fn take_queued(block_id: &str) -> Vec<Typed> {
     let queued = crate::backend::blockcontroller::get_controller(block_id).map(|c| c.take_waiting_typed()).unwrap_or_default();
-    gather(queued, Vec::new())
+    gather(queued, Vec::new(), Vec::new())
 }
 
 /// Held messages that went with their agent, by the pane that held them and their id there: that pane may be sending one just then,
@@ -187,14 +235,14 @@ pub(crate) fn tell_still_held(broker: &Broker, agent_id: &str, from: &str, to: &
     broker.publish_event::<AgentWordsReturned>(&event, vec![format!("block:{from}")], 0);
 }
 
-/// The order typed: what srv queued was sent before what the pane holds for an outage. Of a queued message the list of
-/// files srv added to it is read back into the files.
-fn gather(queued: Vec<String>, held: Vec<Typed>) -> Vec<Typed> {
+/// In the order typed: what srv queued, what the window still holds as queued, what is held for an outage. The list of
+/// files srv added to a message of its queue is read back into the files.
+fn gather(queued: Vec<String>, copied: Vec<Typed>, held: Vec<Typed>) -> Vec<Typed> {
     let queued = queued.into_iter().map(|words| match prompt::split(&words) {
         Some(sent) => Typed { text: sent.text.to_string(), files: sent.files, lost_files: sent.gone > 0, held_id: None },
         None => Typed { text: words, ..Default::default() },
     });
-    queued.chain(held).collect()
+    queued.chain(copied).chain(held).collect()
 }
 
 fn joined(draft: &str, text: &str) -> String {

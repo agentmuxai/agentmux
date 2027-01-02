@@ -331,6 +331,7 @@ pub const UNLESS_OPERATOR: &[&str] = &[
     "agent.input-history-delete",
     "agent.input-history-restore",
     "agent.input-history-trash",
+    "agentqueuedcopy",
     "agentquit",
     "agentshutdown",
     "agentshutdownpreview",

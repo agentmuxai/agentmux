@@ -43,6 +43,7 @@ import {
 import { heldSend, registerReturnedWords, wentWithAgent } from "../returned-words";
 import { registerUnsentTaker, type UnsentMessage } from "../shutdown/return-unsent";
 import { agentEnding, joinsTurnOf, registerHeldPane, type HeldMessage } from "./held-on-leaving";
+import { keepQueuedCopy } from "./queued-copy";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
 import { createRefusalRows, type RefusalRows } from "../failure/refusal-rows";
 import type { LogFn } from "./useAgentControllerStatus";
@@ -877,6 +878,12 @@ function queuePendingMessage(opts: UseAgentCommandsOptions, call: SendCall, mess
     }
 }
 
+/** Into the pane's queue, and for the person's own, srv's copy of it. */
+function hold(opts: UseAgentCommandsOptions, s: CommandsState, item: HeldMessage): void {
+    s.heldQueue.push(item);
+    if (!s.systemMessages.has(item.id)) keepQueuedCopy(opts.blockId, item, s.attachmentsByMessage.get(item.id));
+}
+
 /** The agent is busy: hold the message until it can be delivered. */
 async function holdWhileBusy(opts: UseAgentCommandsOptions, s: CommandsState, call: SendCall, messageId: string): Promise<void> {
     const { message } = call;
@@ -903,7 +910,7 @@ async function holdWhileBusy(opts: UseAgentCommandsOptions, s: CommandsState, ca
         opts.model.dispatchPane({ type: "PendingMessageRejected", id: messageId });
         return;
     }
-    s.heldQueue.push({
+    hold(opts, s, {
         id: messageId,
         text: message,
         authWasKnownBadAtQueueTime,
@@ -951,7 +958,7 @@ async function sendWhenIdle(opts: UseAgentCommandsOptions, s: CommandsState, cal
         // TurnStart already cleared the live failure for this idle send,
         // so authFailureToPreserve is the only record that auth was bad;
         // carry it so a later failed refresh can't deliver this item.
-        s.heldQueue.push({ id: messageId, text: message, authWasKnownBadAtQueueTime: opts.canRetry() || opts.loginWaiting(), authFailureToPreserve, initiatedTurnOptimistically: true, agent: opts.block()?.meta?.["agentId"] as string | undefined });
+        hold(opts, s, { id: messageId, text: message, authWasKnownBadAtQueueTime: opts.canRetry() || opts.loginWaiting(), authFailureToPreserve, initiatedTurnOptimistically: true, agent: opts.block()?.meta?.["agentId"] as string | undefined });
         return;
     }
 

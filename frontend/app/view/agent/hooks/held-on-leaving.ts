@@ -35,6 +35,7 @@ import { answerNoteRefused } from "../failure/refused-answer";
 import { giveBackUnconfirmed } from "../failure/unconfirmed-send";
 import { isFollowed } from "../offline/held-sends";
 import { sendEnds, sendStarts } from "../offline/own-send";
+import { dropQueuedCopy } from "./queued-copy";
 import { forgetOwed, owe, putBackUnsent, saveOwed, saveUnsent, type OwedDraft, type UnsentMessage } from "../shutdown/return-unsent";
 import { shutdownLogFor } from "../shutdown/shutdown-log";
 import { keepsRunningSetting } from "../shutdown/keeps-running-text";
@@ -141,10 +142,11 @@ export function registerHeldPane(opts: PaneOptions, s: PaneState, resume: () => 
         ending.delete(opts.blockId);
         resume();
     }, MOS.makeORef("block", opts.blockId));
-    const kept = readSession<UnsentMessage[]>(RELOAD_KEY + opts.blockId);
+    const kept = readSession<Array<UnsentMessage & { id: string }>>(RELOAD_KEY + opts.blockId);
     if (kept) {
         writeSession(RELOAD_KEY + opts.blockId, undefined);
-        void putBackUnsent(opts.blockId, { agentId: null, messages: kept });
+        for (const { id } of kept) dropQueuedCopy(opts.blockId, id);
+        void putBackUnsent(opts.blockId, { agentId: null, messages: kept.map(({ id: _id, ...message }) => message) });
     }
     return () => {
         panes.delete(pane);
@@ -350,6 +352,7 @@ async function box(
     for (const { item, attachments, system, owed } of unsent) {
         if (system) continue;
         const message = { text: item.text, ...(attachments?.length ? { attachments } : {}) };
+        dropQueuedCopy(blockId, item.id);
         if (toBox(item)) {
             await putBackUnsent(blockId, { agentId: null, messages: [message] });
             continue;
@@ -380,7 +383,8 @@ if (typeof window !== "undefined") {
             const messages = s.heldQueue
                 .splice(0)
                 .filter((item) => !s.systemMessages.has(item.id))
-                .map((item) => ({ text: item.text, attachments: s.attachmentsByMessage.get(item.id) }));
+                // srv's copy stays: a quit closes the page with this too, and that copy is what is left then.
+                .map((item) => ({ id: item.id, text: item.text, attachments: s.attachmentsByMessage.get(item.id) }));
             if (messages.length > 0) writeSession(RELOAD_KEY + opts.blockId, messages);
         }
     });

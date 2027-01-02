@@ -110,6 +110,11 @@ pub struct CommandAttachmentsSaveAsData {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct CommandAttachmentsInfoData {
     pub ids: Vec<String>,
+    /// Wait while a missing file may still be carried over from an older version, just after an update. Only the
+    /// message box asks for it: a wait makes the whole answer late.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub wait_for_carried: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]

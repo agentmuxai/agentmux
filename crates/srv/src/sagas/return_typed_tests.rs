@@ -17,6 +17,10 @@ fn block_holding(state: &AppState, messages: serde_json::Value) -> String {
     block.oid
 }
 
+fn define_second_agent(state: &AppState) {
+    state.mstore.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('uid-before', 'B', 'claude')", []).unwrap();
+}
+
 fn define_agent(state: &AppState) {
     state.mstore.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('uid-r', 'R', 'claude')", []).unwrap();
 }
@@ -25,10 +29,10 @@ fn define_agent(state: &AppState) {
 fn queued_messages_come_before_held_ones_without_the_list_of_files_srv_added() {
     let typed = |text: &str| Typed { text: text.into(), ..Default::default() };
     let a = file('a', "a.txt");
-    let messages = gather(vec!["queued first".to_string(), sent_with("look", &[a.clone()], &[])], vec![typed("typed during an outage")]);
+    let messages = gather(vec!["queued first".to_string(), sent_with("look", &[a.clone()], &[])], Vec::new(), vec![typed("typed during an outage")]);
     assert_eq!(messages, [typed("queued first"), Typed { files: vec![a], ..typed("look") }, typed("typed during an outage")]);
     let quoted = format!("why does {} appear?", prompt::BLOCK_OPEN);
-    assert_eq!(gather(vec![quoted.clone()], Vec::new()), [typed(&quoted)]);
+    assert_eq!(gather(vec![quoted.clone()], Vec::new(), Vec::new()), [typed(&quoted)]);
 }
 
 #[test]
@@ -382,4 +386,77 @@ async fn a_send_that_comes_after_its_held_message_went_is_known() {
     give(vec![Typed { text: "two".into(), held_id: Some("h2".into()), ..Default::default() }]);
     let texts: Vec<String> = told.lock().unwrap().iter().flat_map(|(e, _)| e.messages.iter().map(|m| m.text.clone())).collect();
     assert_eq!(texts, ["one", "two"]);
+}
+
+/// A message the window still held comes back in a quit, whose closes ask no page. One that was sent does not, and in any
+/// other close the page puts it away itself, so taking it here would leave it in the box twice.
+#[tokio::test]
+async fn a_quit_returns_what_the_window_still_held_and_nothing_that_was_sent() {
+    use crate::sagas::queued_copy::{forget, keep};
+    let state = test_state();
+    define_agent(&state);
+    define_second_agent(&state);
+    let block = block_holding(&state, serde_json::json!([]));
+    let typed = |text: &str| Typed { text: text.into(), ..Default::default() };
+    keep(&block, "m1", None, typed("sent already"));
+    keep(&block, "m2", Some("uid-r".into()), typed("waiting first"));
+    keep(&block, "m3", None, typed("waiting second"));
+    keep(&block, "m4", Some("uid-before".into()), typed("typed to the agent this pane had before"));
+    forget(&block, "m1");
+    keep(&block, "m1", None, typed("sent already"));
+
+    assert_eq!(return_waiting_typed(&state, &block).saved, 0, "no quit: the page's to handle");
+    let quit = serde_json::json!({ "saved_for": "quit", "saved_at_ms": agentmux_common::time::now_ms() });
+    crate::server::service::session_restore::save_last_session_snapshot(&state.mstore, quit);
+    assert_eq!(return_waiting_typed(&state, &block).saved, 2);
+    assert_eq!(return_waiting_typed(&state, &block).saved, 0);
+    assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("waiting first\n\nwaiting second"));
+    let before = state.mstore.input_draft_get("uid-before").unwrap();
+    assert_eq!(before.as_deref(), Some("typed to the agent this pane had before"), "to its own agent's box");
+}
+
+/// The quit ends the turn while the page is still there, and the page sends what it held. Started, that came back twice.
+#[tokio::test]
+async fn what_a_quit_returned_starts_nothing_when_the_window_still_sends_it() {
+    use crate::server::agent_handlers::{input::agent_input, AgentTurnDeps};
+    let state = test_state();
+    define_agent(&state);
+    let block = block_holding(&state, serde_json::json!([]));
+    crate::sagas::queued_copy::keep(&block, "late1", None, Typed { text: "queued".into(), ..Default::default() });
+    let quit = serde_json::json!({ "saved_for": "quit", "saved_at_ms": agentmux_common::time::now_ms() });
+    crate::server::service::session_restore::save_last_session_snapshot(&state.mstore, quit);
+    assert_eq!(return_waiting_typed(&state, &block).saved, 1);
+
+    let send = serde_json::json!({ "blockid": block, "message": "queued", "message_id": "late1", "held": true });
+    let window = crate::backend::rpc_types::RpcContext::operator_for_tests();
+    agent_input(&AgentTurnDeps::from_state(&state), &window, serde_json::from_value(send).unwrap())
+        .await
+        .expect("srv has it: nothing is started");
+}
+
+/// macOS Dock Quit closes no window, so app exit is the only thing that reads the queues. What is held for an outage is not
+/// its business: that stays on the block and is sent after the next start.
+#[tokio::test]
+async fn a_quit_that_closes_no_window_still_returns_what_was_queued() {
+    use crate::sagas::agent_teardown::{run, Policy};
+    use crate::sagas::queued_copy::{blocks, keep};
+    let state = test_state();
+    define_agent(&state);
+    let block = block_holding(&state, serde_json::json!([{ "id": "h1", "text": "held", "heldAt": 1 }]));
+    let left = std::sync::Arc::new(std::sync::Mutex::new(vec!["given, never begun".to_string()]));
+    let queue = Queue(block.clone(), std::sync::Mutex::new(vec!["in srv's queue".into()]), left, Default::default());
+    blockcontroller::register_controller(&block, std::sync::Arc::new(queue));
+    keep(&block, "m1", None, Typed { text: "in the window".into(), ..Default::default() });
+
+    across_app_exit(&state, std::slice::from_ref(&block), async {}).await;
+    assert_eq!(state.mstore.input_draft_get("uid-r").unwrap(), None, "no quit: the page still has it");
+    assert!(blocks().contains(&block));
+
+    let quit = serde_json::json!({ "saved_for": "quit", "saved_at_ms": agentmux_common::time::now_ms() });
+    crate::server::service::session_restore::save_last_session_snapshot(&state.mstore, quit);
+    across_app_exit(&state, std::slice::from_ref(&block), async { drop(run(&state, &block, Policy::app_exit()).await) }).await;
+    let draft = state.mstore.input_draft_get("uid-r").unwrap();
+    assert_eq!(draft.as_deref(), Some("given, never begun\n\nin srv's queue\n\nin the window"));
+    assert!(!blocks().contains(&block));
+    assert_eq!(held_input::held_typed(&state.mstore.get::<Block>(&block).unwrap().unwrap().meta).len(), 1);
 }

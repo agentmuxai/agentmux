@@ -412,9 +412,12 @@ pub async fn app_exit(state: &AppState) -> usize {
         CLOSES.close();
         CLOSES.wait().await;
     };
-    if tokio::time::timeout(cap, all_closed).await.is_err() {
-        tracing::warn!(agents = ids.len(), "app exit: teardown hit the cap; the launcher's backstop takes the rest");
-    }
+    let capped = async {
+        if tokio::time::timeout(cap, all_closed).await.is_err() {
+            tracing::warn!(agents = ids.len(), "app exit: teardown hit the cap; the launcher's backstop takes the rest");
+        }
+    };
+    super::return_typed::across_app_exit(state, &ids, capped).await;
     // The person's terminals are closed too: their programs with windows go on after the app (`left_running`).
     release_persons_terminals(state);
     // The kill tasks run taskkill/killpg asynchronously; give them a brief

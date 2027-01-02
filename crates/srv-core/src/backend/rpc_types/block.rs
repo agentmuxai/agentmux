@@ -515,6 +515,25 @@ pub struct AgentWithdrawResult {
     pub withdrawn: bool,
 }
 
+/// Data for AgentQueuedCopyCommand — the window holds `message` as "Queued", or, without one, no longer does.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandAgentQueuedCopyData {
+    pub blockid: String,
+    /// The `message_id` it will be sent with (`agentinput`).
+    pub message_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub attachments: Option<Vec<super::AttachmentRef>>,
+    /// The agent it was typed to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_id: Option<String>,
+}
+
 /// Data for ShellExecCommand — run a shell command in the agent's working directory.
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]

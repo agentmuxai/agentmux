@@ -148,6 +148,8 @@ pub const COMMAND_AGENT_SHUTDOWN_PREVIEW: &str = "agentshutdownpreview";
 pub const COMMAND_AGENT_STOP: &str = "agentstop";
 /// Take back a message that waits in srv's queue behind the agent's running process (ArrowUp on an empty composer).
 pub const COMMAND_AGENT_WITHDRAW: &str = "agentwithdraw";
+/// The window's word on what it holds as "Queued", so that a quit or a restart can put it in the agent's message box.
+pub const COMMAND_AGENT_QUEUED_COPY: &str = "agentqueuedcopy";
 /// What became of messages a pane sent, asked after a reconnect: their events may have been published meanwhile.
 pub const COMMAND_AGENT_MESSAGE_STATES: &str = "agentmessagestates";
 /// Chat (docs/specs/SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md): the AgentMux window's own calls; an agent uses the Chat tool.

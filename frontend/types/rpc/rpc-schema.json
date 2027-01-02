@@ -1643,6 +1643,23 @@
     }
   },
   {
+    "command": "agentqueuedcopy",
+    "request": "agentmux_srv_core::backend::rpc_types::block::CommandAgentQueuedCopyData",
+    "requestName": "CommandAgentQueuedCopyData",
+    "requestTs": {
+      "imports": [
+        "CommandAgentQueuedCopyData"
+      ],
+      "name": "CommandAgentQueuedCopyData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
     "command": "agentquit",
     "request": "agentmux_srv_core::backend::rpc_types::agent_quit::CommandAgentQuitData",
     "requestName": "CommandAgentQuitData",
