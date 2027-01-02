@@ -19,8 +19,6 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { giveWords } from "@/app/store/words-for-pane";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 
-import { requestSignIn } from "../agent/flows/sign-in-request";
-
 export const EMPTY_TAB_SETTING = "window:emptytabstart";
 
 export const emptyTabStartOn = (): boolean => (atoms.settingsAtom() as Record<string, unknown> | null)?.[EMPTY_TAB_SETTING] !== false;
@@ -68,14 +66,12 @@ export async function goToForeman(who: Foreman): Promise<string | undefined> {
 /** Hand the foreman the person's words. False when no pane took them, so they stay in the box. */
 export async function askForeman(who: Foreman, words: string, signIn: boolean): Promise<boolean> {
     const blockId = await goToForeman(who);
-    if (!blockId) return false;
-    if (signIn) requestSignIn(blockId);
-    return giveWords(blockId, words);
+    return blockId ? giveWords(blockId, words, signIn) : false;
 }
 
 export async function signInForeman(who: Foreman): Promise<void> {
     const blockId = await goToForeman(who);
-    if (blockId) requestSignIn(blockId);
+    if (blockId) await giveWords(blockId, "", true);
 }
 
 export async function chooseAi(): Promise<void> {

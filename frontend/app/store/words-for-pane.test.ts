@@ -10,7 +10,7 @@ describe("words for a pane", () => {
 
     it("are taken once, however often they are asked for", async () => {
         const given = giveWords("b1", "hello");
-        expect(takeWords("b1")).toBe("hello");
+        expect(takeWords("b1")).toEqual({ text: "hello", signIn: false });
         expect(takeWords("b1")).toBeUndefined();
         await expect(given).resolves.toBe(true);
     });

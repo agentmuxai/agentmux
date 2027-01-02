@@ -225,13 +225,21 @@ function AgentViewOverlays({ v }: { v: AgentViewParts }): JSX.Element {
  *  empty conversation, and words typed on an empty tab. */
 function FirstWords({ v }: { v: AgentViewParts }): JSX.Element {
     const { model, agentId, found, feed, shown, failure, sending, turn } = v;
+    const { status } = turn;
     // Not conversationUnknown: after a failed history read the composer still sends, so these words must too.
     const loading = () => feed.readiness.phase() === "assembling" || historyStillLoading(feed.readiness);
     const signedOut = () => sending.commands.signedOut() || !!failure.unavailable.rejectedKey();
     const send = (text: string) => failure.offline.submit(text, []);
     return (
         <>
-            <HandedWords blockId={model.blockId} loading={loading} signedOut={signedOut} send={send} />
+            <HandedWords
+                blockId={model.blockId}
+                // A sign-in must not start beside the pane's own launch.
+                loading={() => loading() || status.flowRunning()}
+                signedOut={signedOut}
+                signIn={() => status.relogin({ retryAfterLogin: false })}
+                send={send}
+            />
             <ForemanGreeting
                 agentId={agentId}
                 documentNodes={shown.shownDocument}

@@ -14,9 +14,15 @@ const REPEAT_MS = 500;
 /** How long a pane has to take the words before they count as not delivered. */
 const WAIT_MS = 60_000;
 
-interface Words {
-    id: string;
+export interface Offer {
+    /** Empty when all that is asked is a sign-in. */
     text: string;
+    /** The person asked to sign in. */
+    signIn: boolean;
+}
+
+interface Words extends Offer {
+    id: string;
 }
 
 type Note =
@@ -59,8 +65,8 @@ function listen(): BroadcastChannel {
 }
 
 /** Offer `text` to the pane `blockId`, in whichever window shows it. Resolves whether the pane took it. */
-export function giveWords(blockId: string, text: string): Promise<boolean> {
-    const words = { id: crypto.randomUUID(), text };
+export function giveWords(blockId: string, text: string, signIn = false): Promise<boolean> {
+    const words = { id: crypto.randomUUID(), text, signIn };
     const out = listen();
     return new Promise((resolve) => {
         const offer = () => {
@@ -84,8 +90,8 @@ export function giveWords(blockId: string, text: string): Promise<boolean> {
     });
 }
 
-/** The words offered to `blockId`, once. Reactive: an effect that calls it runs again when words arrive. */
-export function takeWords(blockId: string): string | undefined {
+/** What is offered to `blockId`, once. Reactive: an effect that calls it runs again when an offer arrives. */
+export function takeWords(blockId: string): Offer | undefined {
     const out = listen();
     const words = offered().get(blockId);
     if (!words) return undefined;
@@ -93,5 +99,5 @@ export function takeWords(blockId: string): string | undefined {
     drop(blockId, words.id);
     out.postMessage({ kind: "taken", blockId, id: words.id } satisfies Note);
     givers.get(words.id)?.();
-    return words.text;
+    return { text: words.text, signIn: words.signIn };
 }

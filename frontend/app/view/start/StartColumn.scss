@@ -112,10 +112,17 @@
             min-width: 0;
             overflow-wrap: anywhere;
         }
+
+        // A row with nothing to say has no second line in a narrow pane.
+        .start-row-note:empty {
+            flex-basis: 0;
+        }
     }
 
+    // The text colour, not a line token: those are paler than a plain border in some light themes.
     .start-row--waiting {
-        border-color: var(--warning-line-strong);
+        border-color: var(--warning-text-color);
+        border-left-width: 3px;
 
         i,
         .start-row-note {
@@ -135,6 +142,26 @@
     margin-left: auto;
     color: var(--secondary-text-color);
     font-size: var(--text-xs);
+}
+
+// Words a signed-out pane holds, over the foot of its conversation, so they don't look lost.
+.start-held {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1;
+    max-height: 40%;
+    overflow: auto;
+    padding: 8px 12px;
+    background: var(--modal-bg-color);
+    border-top: 1px solid var(--border-color);
+
+    p {
+        margin: 4px 0 0;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+    }
 }
 
 .start-two {
