@@ -114,6 +114,9 @@ pub struct CloudSettings {
     /// Cloud Console URL.
     #[serde(default)]
     pub console: String,
+    /// AgentMux Away's stream URL; empty when this cloud has none.
+    #[serde(default)]
+    pub away: String,
     pub cognito: CognitoSettings,
     /// Which hosts this document may name, from the base it was fetched from. Set by [`parse`].
     #[serde(skip)]
@@ -189,6 +192,7 @@ fn check(body: &str, rest_base: &str) -> Result<CloudSettings, String> {
     let secure = |url: &str, scheme: &str, dev: &str| url.starts_with(scheme) || (local && url.starts_with(dev));
     let ok = secure(&settings.api, "https://", "http://")
         && secure(&settings.ws, "wss://", "ws://")
+        && (settings.away.is_empty() || secure(&settings.away, "wss://", "ws://"))
         && secure(&settings.cognito.domain, "https://", "http://")
         && !settings.cognito.client_id.is_empty();
     if !ok {
@@ -199,6 +203,7 @@ fn check(body: &str, rest_base: &str) -> Result<CloudSettings, String> {
         ("api", &settings.api),
         ("ws", &settings.ws),
         ("console", &settings.console),
+        ("away", &settings.away),
         ("cognito.domain", &settings.cognito.domain),
     ];
     for (field, url) in named {

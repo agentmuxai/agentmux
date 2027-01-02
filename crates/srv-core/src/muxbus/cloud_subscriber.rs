@@ -120,6 +120,8 @@ enum ServerMsg {
     InjectAvailable,
     /// A connected assistant's tool call is waiting at the relay (`muxbus::assistant_wake`). Carries nothing else.
     AssistantCallsAvailable,
+    #[serde(rename = "remote.session.open")]
+    RemoteSessionOpen(crate::muxbus::away_open::AwayOpen),
     Subscribed {
         #[allow(dead_code)]
         agents: Vec<String>,
@@ -823,6 +825,7 @@ async fn handle_server_msg(
             return Err("reconnect:evicted".to_string());
         }
         ServerMsg::AssistantCallsAvailable => crate::muxbus::assistant_wake::kick(),
+        ServerMsg::RemoteSessionOpen(open) => crate::muxbus::away_open::announce(open),
         ServerMsg::Pong | ServerMsg::Subscribed { .. } | ServerMsg::Unknown => {}
     }
     Ok(())
