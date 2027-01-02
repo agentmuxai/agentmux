@@ -1,9 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createEffect, createSignal, For, type JSX, Show, untrack } from "solid-js";
+import { createEffect, createSignal, For, type JSX, onCleanup, Show, untrack } from "solid-js";
 
 import { t } from "@/app/i18n/i18n";
+import { registerRecycleBlocker } from "@/app/store/recycle-blockers";
 import { takeWords } from "@/app/store/words-for-pane";
 
 import "./StartColumn.scss";
@@ -22,6 +23,8 @@ export function HandedWords(props: {
 }): JSX.Element {
     const [held, setHeld] = createSignal<string[]>([]);
     const [signInAsked, setSignInAsked] = createSignal(false);
+    // A reload would drop them: they live only in this page.
+    onCleanup(registerRecycleBlocker(() => (held().length > 0 ? "a message is waiting to be sent" : null)));
     createEffect(() => {
         const offer = takeWords(props.blockId);
         if (!offer) return;

@@ -7,6 +7,7 @@ import { cleanup, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { recycleBlockers } from "@/app/store/recycle-blockers";
 import { giveWords } from "@/app/store/words-for-pane";
 
 import { HandedWords } from "./HandedWords";
@@ -31,5 +32,14 @@ describe("what an empty tab hands to an open pane", () => {
         setSignedOut(false);
         expect(send).toHaveBeenCalledWith("fix the build");
         expect(screen.queryByRole("status")).toBeNull();
+    });
+
+    it("keeps the window from reloading itself while it holds words", async () => {
+        render(() => (
+            <HandedWords blockId="signed-out-pane" loading={() => false} signedOut={() => true} signIn={vi.fn()} send={vi.fn()} />
+        ));
+        expect(recycleBlockers()).toEqual([]);
+        await giveWords("signed-out-pane", "fix the build");
+        await waitFor(() => expect(recycleBlockers()).toHaveLength(1));
     });
 });

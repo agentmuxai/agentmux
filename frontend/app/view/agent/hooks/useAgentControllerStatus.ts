@@ -41,6 +41,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { boundAccountDir, prestartContainerAgent, runLaunchFlow } from "../flows/launch-flow";
 import { hostSignInCannotReach, shellSignInCommand, signInInShell } from "../flows/shell-sign-in";
 import { signInToContainer } from "../flows/container-sign-in";
+import { setGoodNotice } from "../flows/good-notice";
 import {
     checkCliAuth,
     logInAndConfirm,
@@ -639,7 +640,9 @@ function onContainerSignedIn(c: ControllerCtx, id: number, retryAfterLogin: bool
     if (c.store.snapshot().recoveryFlows <= 1) opts.onRefusalAnswered?.();
     opts.onLoginSuccess?.(email);
     c.dispatch({ type: "LoginRecoveryReleased", id });
-    setAuthNotice(c, email ? t("containerSignIn.doneAs", { email }) : t("containerSignIn.done"));
+    const done = email ? t("containerSignIn.doneAs", { email }) : t("containerSignIn.done");
+    setGoodNotice(opts.blockId, done);
+    setAuthNotice(c, done);
     if (retryAfterLogin) opts.onRecovered?.(srvRunsIt());
     else if (opts.onSignedInUnsent && refusedSendOf(opts.blockId)) opts.onSignedInUnsent();
     else opts.onSignedInIdle?.();

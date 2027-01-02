@@ -39,12 +39,12 @@ export interface Foreman {
     name: string;
 }
 
-/** The first start's agent, else whoever holds the foreman's seat. `undefined` while nothing is known, `null` for none. */
+/** Whoever holds the foreman's seat now, else the first start's agent (its seat may not have been saved). `undefined` while nothing is known, `null` for none. */
 export function foreman(): Foreman | null | undefined {
     const first = firstStartForeman();
     const list = agents();
     if (!list) return first ? { agent_id: first, name: "" } : undefined;
-    const found = list.find((a) => a.id === first) ?? list.find((a) => a.seat?.role === "foreman");
+    const found = list.find((a) => a.seat?.role === "foreman") ?? list.find((a) => a.id === first);
     return found ? { agent_id: found.id, name: found.name } : null;
 }
 

@@ -6,7 +6,7 @@
  * (SPEC_FRIENDLY_START_2026_12_31.md §2, §2.1, §3). The words are the person's own: the foreman's pane sends them.
  */
 
-import { createEffect, createSignal, For, type JSX, Match, onCleanup, Show, Switch } from "solid-js";
+import { createEffect, createSignal, createUniqueId, For, type JSX, Match, onCleanup, Show, Switch } from "solid-js";
 
 import { Button, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -16,7 +16,7 @@ import { pushNotification } from "@/app/store/flash-notifications";
 import { atoms, getApi, MOS } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { focusWhenRendered } from "@/util/focusutil";
+import { caretInEditableOutsidePanes, focusWhenRendered } from "@/util/focusutil";
 import { hostLacks } from "@/util/host-caps";
 
 import {
@@ -30,11 +30,11 @@ import {
     runtimeOf,
     signInForeman,
 } from "./empty-tab";
-import { EMPTY_TAB_SETTING } from "@/app/store/empty-tab-setting";
+import { EMPTY_TAB_SETTING, emptyTabStartOn } from "@/app/store/empty-tab-setting";
 import { CHOICES } from "./first-start";
 import { PickUp } from "./PickUp";
 import { StartColumn } from "./StartColumn";
-import { draftOf, endTyping, setDraft } from "@/app/store/tab-draft";
+import { catchingTyping, draftOf, endTyping, setDraft } from "@/app/store/tab-draft";
 
 /** With nothing done yet the foreman has nothing to report, so the offers differ. */
 const FIRST_ASKS = ["firstStart.start.project", "firstStart.start.new", "firstStart.start.around"] as const;
@@ -57,8 +57,26 @@ function sayNotSent(words: string): void {
     });
 }
 
-/** Why the foreman can't answer now, and the ways out. */
+/** `off`: the screen was switched off. Else a pane took the tab. */
+function sayKept(words: string, off: boolean): void {
+    pushNotification({
+        icon: "fa-keyboard",
+        title: t(off ? "emptyTab.keptOff" : "emptyTab.kept"),
+        message: words,
+        timestamp: new Date().toISOString(),
+        type: "info",
+        expiration: Date.now() + 8000,
+    });
+}
+
+/** The screen can appear under a person typing in the window's own chrome (a tab's name), when the last pane closes by
+ *  itself: the caret stays there. Not for a tab they just asked for. */
+const typingElsewhere = (): boolean => caretInEditableOutsidePanes() && !catchingTyping();
+
+/** Why the foreman can't answer now, and the ways out. Said to a screen reader as it changes, and with the box (`id`):
+ *  Enter does nothing while the limit is used up. */
 function AiState(props: {
+    id: string;
     who: Foreman;
     provider: string;
     signedOut: boolean;
@@ -66,7 +84,7 @@ function AiState(props: {
     resetsAt?: number;
 }): JSX.Element {
     return (
-        <>
+        <div class="start-state" id={props.id} role="status">
             <Show when={props.signedOut}>
                 <p class="start-muted">{t("emptyTab.signedOut", { provider: props.provider })}</p>
                 <div class="start-links">
@@ -84,13 +102,15 @@ function AiState(props: {
                     {t("emptyTab.useAnother")}
                 </Button>
             </Show>
-        </>
+        </div>
     );
 }
 
 function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
     const words = () => draftOf(props.tabId);
     const [busy, setBusy] = createSignal(false);
+    let sending: string | undefined;
+    const stateId = createUniqueId();
     const [failed, setFailed] = createSignal(false);
     const row = () => runtimeOf(props.who.agent_id);
     const provider = () => CHOICES.find((c) => c.id === row()?.provider)?.name ?? row()?.provider ?? "";
@@ -102,29 +122,25 @@ function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
     // Each time the tab comes on screen, and when the box appears on it.
     createEffect(() => {
         if (atoms.activeTabId() !== props.tabId) return;
-        focusWhenRendered(() => (atoms.activeTabId() === props.tabId ? box : undefined));
+        focusWhenRendered(() => (atoms.activeTabId() === props.tabId && !typingElsewhere() ? box : undefined));
     });
-    // A pane that takes this tab hides the box: say the words are kept.
+    // A pane that takes this tab, or the screen switched off, hides the box: say the words are kept. Not those on their way.
     onCleanup(() => {
         gone = true;
         const tab = MOS.getObjectValue<Tab>(MOS.makeORef("tab", props.tabId));
         const left = draftOf(props.tabId);
-        if (!left || busy() || !tab?.blockids?.length) return;
-        pushNotification({
-            icon: "fa-keyboard",
-            title: t("emptyTab.kept"),
-            message: left,
-            timestamp: new Date().toISOString(),
-            type: "info",
-            expiration: Date.now() + 8000,
-        });
+        const off = !emptyTabStartOn();
+        if (!left.trim() || left.trim() === sending || (!off && !tab?.blockids?.length)) return;
+        sayKept(left, off);
     });
     // The tab is no longer empty once the foreman opens in it, so this box may be gone when the answer comes.
     const hand = async (text: string): Promise<boolean> => {
         if (!text || busy() || limited()) return false;
         setBusy(true);
         setFailed(false);
+        sending = text;
         const ok = await askForeman(props.who, text, signedOut()).finally(() => setBusy(false));
+        sending = undefined;
         setFailed(!ok);
         // The foreman opening here takes the box away, and the line under it with it.
         if (!ok && gone) sayNotSent(text);
@@ -150,6 +166,7 @@ function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
                     onInput={(e) => typed(e.currentTarget.value)}
                     placeholder={t("emptyTab.placeholder")}
                     aria-label={t("emptyTab.placeholder")}
+                    aria-describedby={stateId}
                     data-testid="empty-tab-box"
                     ref={(el: HTMLInputElement) => (box = el)}
                     onFocus={endTyping}
@@ -159,6 +176,7 @@ function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
                 </Button>
             </form>
             <AiState
+                id={stateId}
                 who={props.who}
                 provider={provider()}
                 signedOut={signedOut()}
@@ -221,7 +239,7 @@ export function EmptyTabStart(props: { tabId: string; identity: JSX.Element }): 
         if (atoms.activeTabId() !== props.tabId) return;
         // The pane left behind may still hold the keyboard.
         const held = document.activeElement as HTMLElement | null;
-        if (!held?.closest('[role="dialog"]')) held?.blur();
+        if (!held?.closest('[role="dialog"]') && !typingElsewhere()) held?.blur();
         // Read again each time the tab comes on screen: the agents may have changed since.
         void loadForeman();
     });

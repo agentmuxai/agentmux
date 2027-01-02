@@ -42,6 +42,12 @@
         font-size: var(--text-sm);
         line-height: 1.5;
 
+        // A sign-in that worked.
+        &--good {
+            background: var(--success-bg);
+            border-color: var(--success-color);
+        }
+
         .agent-auth-notice-text {
             flex: 1;
         }
