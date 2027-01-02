@@ -55,9 +55,8 @@ pub(super) fn bring_shared_folder(fs: &FileStore, mstore: &Store, uid: &str, dir
     if !unfinished && used.iter().any(|u| u.id == id) {
         return Ok(0);
     }
-    let here = project_root(cwd);
     let mut before = None;
-    for folder in used.iter().filter(|u| u.id != id && project_root(&u.cwd) == here) {
+    for folder in sources(&used, &id, cwd) {
         if alone && folder.is_own(fs, mstore, uid, deadline)? {
             break;
         }
@@ -95,6 +94,53 @@ pub(super) fn bring_shared_folder(fs: &FileStore, mstore: &Store, uid: &str, dir
     Ok(brought)
 }
 
+/// The folders a copy for the folder `id` can come from, the last one used first.
+fn sources<'u>(used: &'u [Used], id: &'u str, cwd: &str) -> impl Iterator<Item = &'u Used> {
+    let here = project_root(cwd);
+    used.iter().filter(move |u| u.id != id && project_root(&u.cwd) == here)
+}
+
+/// The names [`bring_shared_folder`] has still to bring to `dir` for an agent alone in it. `None` when that can't be
+/// told.
+pub(super) fn names_to_come(fs: &FileStore, mstore: &Store, uid: &str, dir: &Path, cwd: &str) -> Option<HashSet<String>> {
+    if let Some(ready) = beside_folders(dir, READY, uid).first() {
+        return note_names(ready).ok();
+    }
+    let deadline = Instant::now() + RECONCILE_BUDGET;
+    let used = used_folders(fs, uid, deadline);
+    let id = claims::dir_id(dir);
+    let mut names = HashSet::new();
+    for folder in sources(&used, &id, cwd) {
+        if folder.is_own(fs, mstore, uid, deadline).ok()? {
+            break;
+        }
+        names = note_names(&folder.dir).ok()?;
+        if !names.is_empty() {
+            break;
+        }
+    }
+    // Out of time, a folder may have been passed over.
+    (Instant::now() <= deadline).then_some(names)
+}
+
+/// The names of the notes in `dir`, none when it is gone. No note is read: this is asked at every start.
+fn note_names(dir: &Path) -> std::io::Result<HashSet<String>> {
+    let entries = match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HashSet::new()),
+        entries => entries?,
+    };
+    let mut names = HashSet::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let note = crate::backend::memory::native_files::validate_filename(&name).is_ok();
+        if note && !std::fs::metadata(entry.path()).is_ok_and(|m| !m.is_file()) {
+            names.insert(name);
+        }
+    }
+    Ok(names)
+}
+
 /// Leave the mark of a copy still to be made, so that a later pass makes it though a start is logged here by then. Only
 /// at a first start in a folder with no notes. Whether a copy is due.
 pub(super) fn mark_unfinished(fs: &FileStore, uid: &str, dir: &Path) -> bool {
@@ -103,7 +149,7 @@ pub(super) fn mark_unfinished(fs: &FileStore, uid: &str, dir: &Path) -> bool {
     }
     let id = claims::dir_id(dir);
     // A folder that can't be listed is marked too: nothing is ever copied over a file.
-    let holds_notes = matches!(read_disk(dir), Ok(Some(files)) if !files.is_empty());
+    let holds_notes = note_names(dir).is_ok_and(|names| !names.is_empty());
     if holds_notes || used_folders(fs, uid, Instant::now() + RECONCILE_BUDGET).iter().any(|u| u.id == id) {
         return false;
     }
@@ -289,7 +335,7 @@ fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// Whether `dir` holds notes. A folder that can't be listed counts as holding some.
 fn has_notes(dir: &Path) -> bool {
-    read_disk(dir).map_or(true, |files| files.is_some_and(|f| !f.is_empty()))
+    note_names(dir).map_or(true, |names| !names.is_empty())
 }
 
 /// A memory folder the agent's log of starts names, and the working directory it was started in: what says whose the folder is.

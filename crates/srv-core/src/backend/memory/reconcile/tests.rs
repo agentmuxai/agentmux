@@ -1687,6 +1687,11 @@ fn another_agents_copy_beside_the_folder_is_left_alone() {
 
 /// Another agent with the same working directory, on the same account.
 fn partner_joins(f: &Fixture) {
+    partner_joins_on(f, &f.cfg());
+}
+
+/// Another agent with the same working directory, on the account of `cfg`.
+fn partner_joins_on(f: &Fixture, cfg: &str) {
     let mut other = crate::backend::storage::agents::test_agent_def("other", "other", "claude", "agent", 1, "");
     other.working_directory = CWD.to_string();
     f.store.agent_def_insert(&mut other).unwrap();
@@ -1694,7 +1699,7 @@ fn partner_joins(f: &Fixture) {
         .agent_content_set(&crate::backend::storage::AgentContent {
             agent_id: "other".into(),
             content_type: "env".into(),
-            content: format!("CLAUDE_CONFIG_DIR={}\n", f.cfg()),
+            content: format!("CLAUDE_CONFIG_DIR={cfg}\n"),
             updated_at: 0,
         })
         .unwrap();
@@ -1756,6 +1761,52 @@ fn a_copy_stays_due_when_the_pass_does_not_get_to_it() {
     release_pass_lease(&f.fs, UID, &lease);
 
     assert_eq!(f.run_in(&cfg).written, 2);
+}
+
+/// Another agent has the working directory, but the folder the agent left was its own: nothing is to be copied, so a
+/// start that may not wait fills the new folder from the record.
+#[test]
+fn a_locked_start_writes_the_record_when_the_folder_left_was_the_agents_own() {
+    let f = fixture();
+    f.put("MEMORY.md", "index");
+    f.put("topic.md", "fact");
+    f.run();
+    log_start(&f, &f.cfg(), CWD);
+    let elsewhere = tempfile::tempdir().unwrap();
+    partner_joins_on(&f, &elsewhere.path().display().to_string());
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let memory = SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) };
+
+    let budget = Budget { deadline: Instant::now() + Duration::from_secs(10), files_left: None, pass: Pass::Locked };
+    let r = run(&f.fs, &f.store, &memory, budget);
+    assert_eq!(r.written, 2, "{r:?}");
+    assert_eq!(read(&Fixture::dir_for(&cfg), "topic.md").as_deref(), Some("fact"));
+}
+
+/// A copy that fails keeps its names for itself; the record's other notes are written.
+#[test]
+fn a_failed_copy_leaves_its_names_unwritten_and_the_record_gives_the_rest() {
+    let f = fixture();
+    f.put("topic.md", "older");
+    f.put("own.md", "recorded");
+    f.run();
+    partner_joins(&f);
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let new = Fixture::dir_for(&cfg);
+    let ready = beside_cut(&new, "ready", UID);
+    put_in(&ready, "topic.md", "newer");
+    // The handover fails on a folder among the notes.
+    std::fs::create_dir(ready.join("not-a-note")).unwrap();
+
+    f.run_in(&cfg);
+    assert_eq!(read(&new, "own.md").as_deref(), Some("recorded"));
+    assert_eq!(read(&new, "topic.md"), None, "left to the copy");
+
+    std::fs::remove_dir(ready.join("not-a-note")).unwrap();
+    f.run_in(&cfg);
+    assert_eq!(read(&new, "topic.md").as_deref(), Some("newer"));
 }
 
 /// The record can hold older texts of shared notes, from before the folder was shared. A start that may not wait writes

@@ -7,7 +7,7 @@
 //!
 //! The rules of a pass: docs/specs/SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.1.3.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -352,18 +352,28 @@ fn reconcile_inner(
         return Ok(());
     };
     // The notes of the folder they shared first, so that they are the agent's own from here on.
+    let mut uncopied = false;
     if budget.pass == Pass::Locked {
         report.copy_due = due;
+        uncopied = due && !matches!(shares, Ok(false));
     } else if matches!(shares, Ok(true)) {
         match earlier::bring_shared_folder(fs, mstore, m.uid, &dir, m.cwd, true) {
             Ok(brought) => report.written = brought,
-            Err(e) => tracing::warn!(uid = m.uid, error = %e, "memory reconcile: the notes of the folder used before were not copied; tried again at the next start"),
+            Err(e) => {
+                tracing::warn!(uid = m.uid, error = %e, "memory reconcile: the notes of the folder used before were not copied; tried again at the next start");
+                uncopied = due;
+            }
         }
     }
-    // Under the lock, with a shared copy still to come, nothing from the record is written: an older text there would
-    // hold the name the newer one is copied to.
-    let waits = budget.pass == Pass::Locked && due && !matches!(shares, Ok(false));
-    let result = if waits { Ok(()) } else { reconcile_dir(fs, mstore, m.uid, &dir, m.history_stores, budget, report) };
+    // No name still to be copied is written from the record: an older text would take it from the newer one. Under the
+    // lock nothing is written while there is one. `None`: any name may be one.
+    let coming = if uncopied { earlier::names_to_come(fs, mstore, m.uid, &dir, m.cwd) } else { Some(HashSet::new()) };
+    let result = match coming {
+        Some(coming) if coming.is_empty() || budget.pass != Pass::Locked => {
+            reconcile_dir(fs, mstore, m.uid, &dir, m.history_stores, &coming, budget, report)
+        }
+        _ => Ok(()),
+    };
     release_pass_lease(fs, m.uid, &lease);
     result
 }
@@ -384,6 +394,7 @@ fn reconcile_dir(
     uid: &str,
     dir: &Path,
     history_stores: Option<&[std::path::PathBuf]>,
+    coming: &HashSet<String>,
     budget: &mut Budget,
     report: &mut Report,
 ) -> Result<(), StoreError> {
@@ -450,6 +461,7 @@ fn reconcile_dir(
     // The index first.
     names.sort_by(|a, b| (a != INDEX_FILE, a).cmp(&(b != INDEX_FILE, b)));
     names.dedup();
+    names.retain(|n| !coming.contains(n));
 
     let mut deletions: Vec<Deletion> = Vec::new();
     let mut shas = ShaCache::default();
@@ -467,7 +479,9 @@ fn reconcile_dir(
     for d in deletions {
         delete_if_unchanged(fs, uid, dir, &dir_id, &d, report)?;
     }
-    index_conflict_files(fs, uid, dir, &dir_id)?;
+    if !coming.contains(INDEX_FILE) {
+        index_conflict_files(fs, uid, dir, &dir_id)?;
+    }
     record::mark_met(fs, uid, &dir_id)
 }
 

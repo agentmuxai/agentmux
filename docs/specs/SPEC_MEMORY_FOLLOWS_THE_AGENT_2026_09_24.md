@@ -457,8 +457,11 @@ exclusive.
   The same holds for an agent that moves before the others of its working
   directory: it is alone in the new folder, but the one it left was shared and
   its notes are in no record. They are copied in and are the agent's own from
-  there on. At a start that may not wait, nothing from the record is written
-  there either until the copy is made, so the newer text takes the name.
+  there on. While a copy is still due there, no name it brings is written from
+  the record, so the newer text takes the name. A start that may not wait writes
+  nothing at all then; after a copy that failed, the other names are written.
+  When the coming names can't be told, nothing is. A folder used before that was
+  the agent's own is not copied from, and holds nothing back.
   A file already there with another text stays, and the copied text is kept
   beside it as a conflict copy. The copied notes are recorded as this agent's
   own, also where another record has the same text; notes already in the
