@@ -5,6 +5,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { setChromeZoomSignal } from "@/app/store/chrome-zoom";
+import { onHoverPanelsBlocked } from "@/app/drag/drag-session";
 import { LayoutModel } from "@/layout/lib/layoutModel";
 import { isInResizeHandleZone } from "@/layout/lib/layoutGeometry";
 import { newLayoutNode } from "@/layout/lib/layoutNode";
@@ -250,15 +251,30 @@ describe("LayoutModel", () => {
 
         requestNodeFocusCaptures.length = 0;
         intentCalls.length = 0;
+        const closed = vi.fn();
+        const off = onHoverPanelsBlocked(closed);
         model.magnifyNodeToggle(second.id, true, false);
+        off();
 
         expect(model.magnifiedNodeId).toBeUndefined();
+        expect(closed).toHaveBeenCalledOnce();
         expect(model.localTreeStateAtom().magnifiedNodeId).toBeUndefined();
         await vi.waitFor(() => expect(intentCalls.some((c) => c.data.intent.type === "view")).toBe(true));
         const view = intentCalls.find((c) => c.data.intent.type === "view")!;
         expect(view.command).toBe("layout.applyIntent");
         expect(view.data.magnified_node_id).toBe("");
         expect(requestNodeFocusCaptures).toHaveLength(0);
+    });
+
+    it("does not close hover panels for a backend layout update", () => {
+        const model = createLayoutModel();
+        const closed = vi.fn();
+        const off = onHoverPanelsBlocked(closed);
+        const state = layoutStateSignals.get("layout-1")!;
+        state._set({ ...state(), rootnode: newLayoutNode(undefined, undefined, undefined, { blockId: "backend" }) });
+        model.onBackendUpdate();
+        off();
+        expect(closed).not.toHaveBeenCalled();
     });
 
     // SPEC_PANE_CONTROLS_TILED_RESTORE_ICON_AND_MINIMIZE_FROM_MAXIMIZED_2026_10_12 §5:
