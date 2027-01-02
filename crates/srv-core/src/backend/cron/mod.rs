@@ -975,6 +975,19 @@ impl CronScheduler {
         }
     }
 
+    /// The agent run `run_id`'s held message waits for was stopped before it could be started: a miss of the schedule,
+    /// counted as a fire to a stopped agent is.
+    pub fn held_target_stopped(&self, run_id: &str) {
+        let Some(run) = self.runs().and_then(|runs| runs.held_target_stopped(run_id)) else { return };
+        let counts = run.trigger != jobs::TRIGGER_MANUAL && run.trigger != jobs::TRIGGER_RETRY;
+        if let Some(store) = self.jobs_store.as_ref().filter(|_| counts) {
+            if let Err(e) = store.cron_record_miss(&run.job_id, Utc::now().timestamp(), job_runs::reason::TARGET_STOPPED) {
+                tracing::warn!(id = %run.job_id, error = %e, "cron: failed to record a message for a stopped agent as missed");
+            }
+        }
+        self.publish_changed();
+    }
+
     /// End a held run's wait: landed on the block named, or dropped. A Run now and a retry are none of the schedule's
     /// fires or misses, held or not.
     fn end_held(&self, runs: &RunLedger, run_id: &str, landed_on: Option<&str>, delivery_started_ms: i64) {

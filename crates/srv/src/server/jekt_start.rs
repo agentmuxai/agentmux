@@ -106,13 +106,15 @@ pub(super) async fn start_once(state: &AppState, uid: &str, sender_key: &str) ->
         return Ok(());
     };
     super::start_rate::allow(state, sender_key)?;
-    launch(state, uid).await
+    launch(state, uid, agentmux_common::time::now_ms_u64()).await
 }
 
 /// The start itself, once the sender's budget has been spent and the agent's slot is held.
-async fn launch(state: &AppState, uid: &str) -> Result<(), String> {
-    // `start_agent` makes the agent addressable (`make_addressable`) for every start, this one included.
-    super::app_api::agent_attach::start_agent(state, uid).await?;
+async fn launch(state: &AppState, uid: &str, looked_at_ms: u64) -> Result<(), String> {
+    // `start_agent` makes the agent addressable (`make_addressable`) for every start, this one included. A stop decided
+    // after `looked_at_ms` wins.
+    use super::app_api::agent_attach::{start_agent, UNLESS_STOPPED_SINCE};
+    UNLESS_STOPPED_SINCE.scope(looked_at_ms, Box::pin(start_agent(state, uid))).await?;
     Ok(())
 }
 
@@ -527,12 +529,36 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
                 return;
             }
         }
-        match launch(&state, &uid).await {
-            Ok(()) => tracing::info!(target_uid = %uid, "message for a stopped agent: started it, the held message follows"),
-            Err(e) => tracing::warn!(target_uid = %uid, "message for a stopped agent: could not start it; what is held for it waits for the next start: {e}"),
+        // The wait can be a minute, and the start waits again for its turn: a person may stop the agent meanwhile.
+        let looked_at = agentmux_common::time::now_ms_u64();
+        let stays_stopped = || wanted_stopped(&state, &uid) && !lead_asked_since_stop(&state, &uid);
+        if !stays_stopped() {
+            match launch(&state, &uid, looked_at).await {
+                Ok(()) => return tracing::info!(target_uid = %uid, "message for a stopped agent: started it, the held message follows"),
+                Err(e) => tracing::warn!(target_uid = %uid, "message for a stopped agent: could not start it; what is held for it waits for the next start: {e}"),
+            }
+        }
+        if stays_stopped() {
+            tell_leader_it_waits(&state, &uid);
+            miss_waiting_runs(&state, &uid);
         }
     });
     wait.map_or(HeldStart::Starting, HeldStart::Later)
+}
+
+/// Whether a message held for the stopped agent `uid` still asks for it: urgent, from its lead, and sent after the stop.
+/// A stop answers what was sent before it ([`all_wait_for_a_start`]).
+fn lead_asked_since_stop(state: &AppState, uid: &str) -> bool {
+    let block = super::app_api::agent_block::find_agent_block_by_uid(&state.mstore, uid).ok().flatten();
+    let stopped_at = block.and_then(|b| super::app_api::agent_attach::stopped_at_ms(&b.block.oid));
+    let rows = state.mstore.jekt_held_for_target(uid, crate::backend::storage::jekt_held::HELD_PER_TARGET as usize).unwrap_or_default();
+    rows.iter().any(|row| stopped_at.is_none_or(|at| row.sent_at_ms > at as i64) && urgent_from_lead(&state.mstore, &request_from_held(row), uid))
+}
+
+/// The jobs' messages held for an agent stopped before its start: each run is missed, as a fire to a stopped agent is.
+fn miss_waiting_runs(state: &AppState, uid: &str) {
+    let rows = state.mstore.jekt_held_for_target(uid, crate::backend::storage::jekt_held::HELD_PER_TARGET as usize).unwrap_or_default();
+    rows.iter().filter(|row| super::job_actions::is_a_jobs(row)).for_each(|row| state.cron_scheduler.held_target_stopped(&row.request_id));
 }
 
 /// How long until an agent that a scheduled prompt waits for, and that is not there, is started again.

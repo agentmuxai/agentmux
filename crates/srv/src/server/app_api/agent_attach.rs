@@ -298,6 +298,34 @@ pub(in crate::server) fn resync_for_start(state: &AppState, block: &Block, tab_i
     )
 }
 
+tokio::task_local! {
+    /// Set around a start that a message asked for: when it last looked whether somebody had stopped the agent.
+    pub(crate) static UNLESS_STOPPED_SINCE: u64;
+}
+
+/// Refuses a start a message asked for when a stop was decided since it looked: asked before anything is started.
+fn stopped_while_it_waited(block_id: &str) -> Result<(), String> {
+    let stopped = UNLESS_STOPPED_SINCE.try_with(|since| stopped_at_ms(block_id).is_some_and(|at| at >= *since));
+    match stopped.unwrap_or(false) {
+        true => Err("not started: the agent was stopped while its start waited".to_string()),
+        false => Ok(()),
+    }
+}
+
+/// A start under way records the agent as wanted running. One a message asked for is refused when a stop was decided
+/// since it looked: it may have waited for its turn at admission.
+pub(super) fn record_start(state: &AppState, block_id: &str) -> Result<(), String> {
+    let Ok(since) = UNLESS_STOPPED_SINCE.try_with(|since| *since) else {
+        set_desired(state, block_id, DESIRED_RUNNING);
+        return Ok(());
+    };
+    if !set_running_unless_stopped_since(&state.mstore, block_id, since) {
+        return Err("not started: the agent was stopped while its start waited".to_string());
+    }
+    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
+    Ok(())
+}
+
 /// [`ensure_controller`], and the agent is wanted running from now on. A start that is refused (its pane is closing, its
 /// harness was removed, a sealed environment value can't be opened) is the caller's answer, and changes nothing it wanted.
 fn start_in_place(
@@ -307,9 +335,9 @@ fn start_in_place(
     block_id: &str,
     tab_id: &str,
 ) -> Result<(), String> {
+    stopped_while_it_waited(block_id)?;
     ensure_controller(state, agent, provider, block_id, tab_id)?;
-    set_desired(state, block_id, DESIRED_RUNNING);
-    Ok(())
+    record_start(state, block_id)
 }
 
 /// Bring the window to the pane that shows `block_id` in `tab_id`: `block.reveal` makes it its pane's

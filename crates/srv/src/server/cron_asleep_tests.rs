@@ -130,6 +130,11 @@ async fn a_schedule_starts_an_agent_agentmux_stopped_and_it_gets_one_message() {
     assert!(run.state != run_state::PENDING && run.state != run_state::MISSED, "{run:?}");
     let job = agent.state.mstore.cron_get(&job_id).unwrap().unwrap();
     assert_eq!((job.fire_count, job.missed_count), (1, 0), "one fire, counted when it arrived");
+    // The drone's own run says it too: it only held the message when it ended.
+    use crate::backend::storage::drone_store::DroneStore;
+    let drone_run = agent.state.mstore.drone_run_get(run.links["drone_run_id"].as_str().unwrap()).unwrap().unwrap();
+    assert_eq!((drone_run.status.as_str(), drone_run.error.as_str()), ("done", ""), "{drone_run:?}");
+    assert!(drone_run.block_states.values().all(|step| step.status != "error"), "{drone_run:?}");
 }
 
 /// An agent a person stopped stays stopped, and nothing is kept for it. The run is missed; with `catch_up` latest it waits,
@@ -243,4 +248,33 @@ async fn a_waiting_message_starts_no_agent_agentmux_did_not_stop() {
     }
     assert!(crate::backend::blockcontroller::get_controller(&agent.block).is_none(), "started again");
     assert_eq!((heard(&agent), kept(&agent)), (0, 1));
+}
+
+/// The start waits for its place among the starts of the last minute; a person stops the agent meanwhile. It stays stopped,
+/// nothing is kept for it, and the run is missed.
+#[tokio::test]
+async fn a_start_that_waited_leaves_an_agent_stopped_meanwhile_alone() {
+    let agent = parked_agent().await;
+    let limit = |starts: u64| {
+        let settings = json!({ "agents:start_per_minute": starts, "agents:always_available": true });
+        agent.state.config_watcher.update_settings(serde_json::from_value(settings).unwrap());
+    };
+    limit(1);
+    set_stopped_by_agentmux(&agent.state, &agent.block, "idle with no view");
+    // Every schedule starts under one name. Its one place of this minute is taken, and frees in a few seconds.
+    crate::server::start_rate::forget_starts("drone");
+    crate::server::start_rate::record_start_at("drone", agentmux_common::time::now_ms_u64().saturating_sub(57_000));
+
+    let (job_id, run) = fire(&agent, &agent.uid, "skip").await;
+    assert_eq!(stands(&run), (run_state::PENDING, reason::HELD), "{run:?}");
+    assert_eq!(desired(&agent).as_deref(), Some(DESIRED_STOPPED), "the start waits");
+    set_desired(&agent.state, &agent.block, DESIRED_STOPPED);
+    // Whatever else started meanwhile, the place is free when this start looks again.
+    limit(0);
+
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    passes(&agent).await;
+    assert_eq!((desired(&agent).as_deref(), heard(&agent), kept(&agent)), (Some(DESIRED_STOPPED), 0, 0));
+    assert_eq!(stands(&run_of(&agent, &run.id)), (run_state::MISSED, reason::TARGET_STOPPED));
+    assert_eq!(agent.state.mstore.cron_get(&job_id).unwrap().unwrap().missed_count, 1, "the schedule counts the miss");
 }
