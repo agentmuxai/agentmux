@@ -78,7 +78,10 @@ describe("ClaudeTranslator", () => {
                 type: "assistant",
                 message: { content: [{ type: "text", text: "hello world" }] },
             });
-            expect(events.map((e) => e.type)).toEqual(["session_end"]);
+            // No text again; the turn ends at the stop reason, which is still to come.
+            expect(events).toEqual([]);
+            const delta = { type: "message_delta", delta: { stop_reason: "end_turn" } };
+            expect(t.translate({ type: "stream_event", event: delta }).map((e) => e.type)).toEqual(["session_end"]);
         });
 
         describe("a live feed that carries only complete lines", () => {
@@ -121,7 +124,7 @@ describe("ClaudeTranslator", () => {
                     type: "assistant",
                     message: { id: "msg_b", content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "Done." }] },
                 });
-                expect(events.map((e) => e.type)).toEqual(["session_end"]);
+                expect(events).toEqual([]);
             });
 
             it("warns, and draws nothing, for a text block with no text", () => {
@@ -157,7 +160,7 @@ describe("ClaudeTranslator", () => {
                 t.translate({ type: "stream_event", event: { type: "message_start", message: { id: "msg_1", role: "assistant", content: [] } } });
                 const streamed = t.translate({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Go ahead." } } });
                 expect(streamed.map((e) => e.type)).toEqual(["text"]);
-                expect(t.translate(reply("msg_1")).map((e) => e.type)).toEqual(["session_end"]);
+                expect(t.translate(reply("msg_1"))).toEqual([]);
                 // The next message has no fragments, so it is drawn.
                 expect(t.translate(reply("msg_2")).map((e) => e.type)).toEqual(["text", "session_end"]);
             });
@@ -912,5 +915,34 @@ describe("ClaudeTranslator", () => {
                 content: "The file a.ts has been updated successfully.",
             });
         });
+    });
+});
+
+// A live reply's lines carry no stop_reason: `message_delta` says it afterwards. Ending the turn at the line left the
+// pane reading "Worked", with Escape doing nothing, while the agent went on (#53790).
+describe("ClaudeTranslator: when a streamed reply ends the turn", () => {
+    const wrap = (event: any, parent: string | null = null) => ({ type: "stream_event", event, parent_tool_use_id: parent });
+    const words = "Working on the job.";
+    const start = wrap({ type: "message_start", message: { id: "msg_1", role: "assistant", content: [] } });
+    const fragment = wrap({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: words } });
+    const line = { type: "assistant", message: { id: "msg_1", role: "assistant", content: [{ type: "text", text: words }], stop_reason: null } };
+    const delta = (stop_reason: string, parent: string | null = null) => wrap({ type: "message_delta", delta: { stop_reason } }, parent);
+    const stop = wrap({ type: "message_stop" });
+    const ends = (t: ClaudeTranslator, frames: unknown[]) => frames.map((f) => t.translate(f).some((e) => e.type === "session_end"));
+
+    it("does not end it when a tool call is coming", () => {
+        expect(ends(new ClaudeTranslator(), [start, fragment, line, delta("tool_use"), stop])).toEqual([false, false, false, false, false]);
+    });
+
+    it("ends it at the stop reason of a final reply, once", () => {
+        expect(ends(new ClaudeTranslator(), [start, fragment, line, delta("end_turn"), stop])).toEqual([false, false, false, true, false]);
+    });
+
+    it("ends it at message_stop when no stop reason came", () => {
+        expect(ends(new ClaudeTranslator(), [start, fragment, line, stop])).toEqual([false, false, false, true]);
+    });
+
+    it("is not moved by a helper's stop reason", () => {
+        expect(ends(new ClaudeTranslator(), [start, fragment, line, delta("end_turn", "toolu_1"), delta("tool_use")])).toEqual([false, false, false, false, false]);
     });
 });
