@@ -243,7 +243,9 @@ function givenBack(row: RunRow, output: unknown): "waiting" | "unsent" | null {
     const links = row.links as { kept?: unknown } | undefined;
     if ((output as { delivered?: unknown } | null | undefined)?.delivered !== true || !links?.kept) return null;
     if (waitsForAgent(row)) return "waiting";
-    return row.state === "missed" || row.state === "skipped" ? "unsent" : null;
+    // A held run ended by a pause or a withdrawal stays `pending` with an end time.
+    const over = row.state === "pending" && row.ended_at_ms != null && row.result !== "passed_on";
+    return row.state === "missed" || row.state === "skipped" || over ? "unsent" : null;
 }
 
 function tookText(row: RunRow): string {

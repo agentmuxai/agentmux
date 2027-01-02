@@ -84,8 +84,8 @@ describe("a run's details", () => {
         const waiting = detailOf({ result: "pending", state: "pending", reason: "held", ended_at_ms: null, links });
         expect(waiting).toContain("it is held for the agent");
         cleanup();
-        const missed = detailOf({ result: "missed", state: "missed", reason: "paused", ended_at_ms: 2_000, links });
-        expect(missed).toContain("ended without sending it");
+        const paused = detailOf({ result: "skipped", state: "pending", reason: "paused", ended_at_ms: 2_000, links });
+        expect(paused).toContain("ended without sending it");
         cleanup();
         const done = detailOf({ result: "done", state: "finished", ended_at_ms: 2_000, links });
         expect(done).not.toContain("ended without sending it");
