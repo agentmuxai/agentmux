@@ -100,7 +100,7 @@ For every pass that proposes a change, srv computes the score before and after. 
 | **Applied** | changes applied ÷ changes proposed |
 | **Nothing to do** | passes that proposed nothing, as a share of all passes |
 
-**A pass must not lose facts.** Before applying, srv collects the exact strings of the text a pass removes or rewrites: numbers of three or more digits, dates, paths, links, names in code marks, quoted words. Each must still be in the memory or in the archive the pass writes to. Missing ones are listed on the change, and the change waits for a person. This needs no model, and it runs on every pass, so deleting notes can't pay.
+**A pass must not lose facts.** Before applying, srv collects the exact strings of the text a pass removes or rewrites: numbers of three or more digits, dates, paths, links, names in code marks, quoted words. Each must still be in the memory or in the archive the pass writes to. Missing ones are listed on the change, and the change waits for a person. This needs no model, and it runs on every pass, so deleting notes can't pay. Frontmatter and the names of the memory's own notes are not counted. Until a pass writes an archive, only the memory counts.
 
 Retiring to the archive takes text out of the memory, so it does raise the score. That is wanted for a finished log, and the archive keeps it readable. The number of characters archived is shown with the gain.
 
