@@ -487,7 +487,8 @@ fn judge(pass: &Pass<'_>, built: &Built, omitted: &[String], answer_text: &str) 
     let mut pointed = Vec::new();
     if let Ok(o) = &mut checked {
         // Before the pointers, which take a fact out on purpose: a receiver holds it.
-        dream_guard::flag_losses(&built.included, omitted, &mut o.ops);
+        let archives = pass.memory_kind != crate::backend::storage::dreams::memory_kind::GLOBAL;
+        dream_guard::flag_losses(&built.included, omitted, &mut o.ops, archives);
         let p = pollination_pointer::plan(pass.pointers, pass.dream_id, o.ops.len() + o.dropped.len(), &touched_by(&o.ops), &ctx);
         o.ops.extend(p.ops);
         pointed = p.linked;

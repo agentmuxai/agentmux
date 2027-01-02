@@ -38,7 +38,7 @@ fn removing_the_only_copy_of_a_number_is_flagged_and_names_it() {
     let keep = file("keep.md", "Settings are in `srv/config.rs`.\n");
     let files = vec![old.clone(), keep];
     let mut ops = vec![op_of("d1-op0", op::REMOVE, &old, &[], "")];
-    flag_losses(&files, &[], &mut ops);
+    flag_losses(&files, &[], &mut ops, true);
     assert_eq!(ops[0].flags, r#"["loses: 8788"]"#);
     assert!(needs_person(&ops[0].flags));
 }
@@ -63,6 +63,20 @@ fn a_change_that_counted_on_a_held_one_is_held_too() {
     let ops = [op_of("d1-op0", op::REWRITE, &a, &[], "Ticket 5200.\n"), op_of("d1-op1", op::REMOVE, &b, &[], "")];
     let held = lost(&files, &ops);
     assert_eq!(held.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["d1-op0", "d1-op1"]);
+}
+
+#[test]
+fn a_finished_note_retired_to_the_archive_is_not_held_and_says_where_it_went() {
+    let done = file("done.md", "---\nstatus: done\n---\nShipped in 0.60.105.\n");
+    let files = vec![done.clone()];
+    let mut ops = vec![op_of("d1-op0", op::REMOVE, &done, &[], "")];
+    flag_losses(&files, &[], &mut ops, true);
+    assert_eq!(ops[0].flags, "[]");
+    assert!(ops[0].reason.contains("memory-archive/d1-done.md"), "{}", ops[0].reason);
+    // Global Memory has no archive.
+    let mut global = vec![op_of("d1-op0", op::REMOVE, &done, &[], "")];
+    flag_losses(&files, &[], &mut global, false);
+    assert_eq!(global[0].flags, r#"["loses: 0.60.105"]"#);
 }
 
 #[test]

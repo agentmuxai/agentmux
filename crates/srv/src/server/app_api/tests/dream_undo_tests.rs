@@ -100,6 +100,31 @@ fn applied() -> (tempfile::TempDir, AppState) {
 }
 
 #[tokio::test]
+async fn a_finished_note_is_archived_when_removed_and_undo_takes_it_out_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = state_with_agent(tmp.path());
+    let text = "---\nstatus: done\n---\nShipped.\n";
+    memory_write_impl(&state, AGENT, "done.md", text, None).unwrap();
+    let d = Dream::queued("d1", crate::backend::storage::dreams::memory_kind::PERSONAL, AGENT, trigger::NIGHTLY, NOW);
+    state.id_store.dream_insert(&d).unwrap();
+    for (from, to) in [(dstate::QUEUED, dstate::RUNNING), (dstate::RUNNING, dstate::READY)] {
+        assert!(state.id_store.dream_move("d1", from, to, "", "", NOW).unwrap());
+    }
+    let remove = DreamOp { base_hash: content_hash(text), base_text: text.into(), ..op_of("o1", op::REMOVE, "done.md") };
+    state.id_store.dream_ops_insert("d1", &[remove]).unwrap();
+    let memory = crate::server::app_api::SelfOwner::Uid(AGENT).dir_for_write(&state.mstore).unwrap();
+    let kept = memory.with_file_name("memory-archive").join("d1-done.md");
+
+    dream_apply_impl(&state, "d1", "person", NOW).unwrap();
+    assert_eq!(read(&state, "done.md"), None);
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), text);
+
+    dream_undo_op_impl(&state, "d1", "o1", false, "person", NOW + 1).unwrap();
+    assert_eq!(read(&state, "done.md").as_deref(), Some(text));
+    assert!(!kept.exists());
+}
+
+#[tokio::test]
 async fn one_operation_is_undone_alone_and_the_dream_stays_applied() {
     let (_tmp, state) = applied();
     assert_eq!(dream_undo_op_impl(&state, "d1", "o1", false, "person", NOW + 1).unwrap(), Ran::Done { steps: 1 });

@@ -15,9 +15,11 @@
 //! reconcile, as it does a file the agent removed.
 
 use serde_json::json;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::{AppState, SelfOwner};
+use crate::backend::memory::dream_guard::{archive_name, retires_finished, ARCHIVE_DIR};
 use crate::backend::memory::global_dream;
 use crate::backend::storage::agent_native_memory_versions::content_hash;
 use crate::backend::storage::bundle_versions::content_hash as bundle_content_hash;
@@ -55,6 +57,9 @@ pub(crate) struct MemoryTarget<'a> {
     state: &'a AppState,
     owner_id: String,
     dir: PathBuf,
+    dream_id: String,
+    /// The finished notes this dream retires: archived as they go, taken out of the archive when put back.
+    retiring: HashSet<String>,
 }
 
 impl<'a> MemoryTarget<'a> {
@@ -66,7 +71,9 @@ impl<'a> MemoryTarget<'a> {
         let owner = SelfOwner::Uid(&d.agent_id);
         let owner_id = owner.owner_id(&state.mstore).map_err(|e| format!("{label}: {e}"))?;
         let dir = owner.dir_for_write(&state.mstore).map_err(|e| format!("{label}: {e}"))?;
-        Ok(Self { state, owner_id, dir })
+        let ops = state.id_store.dream_ops(&d.id).map_err(|e| format!("{label}: store: {e}"))?;
+        let retiring = ops.iter().filter(|o| retires_finished(o)).map(|o| o.filename.clone()).collect();
+        Ok(Self { state, owner_id, dir, dream_id: d.id.clone(), retiring })
     }
 }
 
@@ -94,6 +101,11 @@ fn live_hash(dir: &Path, file: &str) -> Result<Option<String>, String> {
 }
 
 impl MemoryTarget<'_> {
+    /// Where `file` is archived, when this dream retires it.
+    fn archived(&self, file: &str) -> Option<PathBuf> {
+        self.retiring.contains(file).then(|| self.dir.with_file_name(ARCHIVE_DIR).join(archive_name(&self.dream_id, file)))
+    }
+
     /// Before a file is overwritten or removed: keep what is in it now, as a restore does.
     fn keep_live(&self, file: &str) -> Result<(), String> {
         crate::server::native_memory_handlers::keep_unrecorded_edit(&self.state.id_store, &self.owner_id, &self.dir, file, "dream", "dream")
@@ -260,11 +272,26 @@ impl Target for MemoryTarget<'_> {
         if let Err(e) = state.id_store.agent_native_memory_upsert(owner_id, file, content, kind.as_deref(), &dest.to_string_lossy(), size, mtime) {
             tracing::warn!(file, error = %e, "dream: mirror upsert failed (non-fatal)");
         }
+        // Back in the memory: its archive copy goes.
+        if let Some(kept) = self.archived(file) {
+            if let Err(e) = std::fs::remove_file(&kept) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(file, error = %e, "dream: the archived copy was not removed");
+                }
+            }
+        }
         Ok(())
     }
 
     fn remove(&self, file: &str) -> Result<(), String> {
         self.keep_live(file)?;
+        // A finished note's text is archived before it goes; when that fails the note stays.
+        if let Some(kept) = self.archived(file) {
+            if let Some(text) = self.content(file)? {
+                let folder = self.dir.with_file_name(ARCHIVE_DIR);
+                std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&kept, text)).map_err(|e| format!("{file}: archive: {e}"))?;
+            }
+        }
         match std::fs::remove_file(self.dir.join(file)) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

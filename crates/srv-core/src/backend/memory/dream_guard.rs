@@ -9,7 +9,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::dream_invariants::after;
+use super::dream_index::is_index;
+use super::dream_invariants::{after, says_done};
 use super::dream_proposal::MemoryFile;
 use crate::backend::storage::dreams::{op, DreamOp};
 
@@ -32,6 +33,20 @@ static EXACT: LazyLock<Regex> = LazyLock::new(|| {
 /// The most lost strings a flag names, and the most characters of each.
 const SHOWN: usize = 5;
 const SHOWN_CHARS: usize = 40;
+
+/// Where retired notes go: a folder beside the memory folder, not in it, so nothing in it is loaded at start or scored.
+pub const ARCHIVE_DIR: &str = "memory-archive";
+
+/// A retired note's file name there: one per pass and note, so no pass writes over another's.
+pub fn archive_name(dream_id: &str, file: &str) -> String {
+    format!("{dream_id}-{file}")
+}
+
+/// Whether the operation retires a whole note that says it is finished with. Its text is archived, so nothing is lost;
+/// the archive counts for no other change.
+pub fn retires_finished(o: &DreamOp) -> bool {
+    o.op == op::REMOVE && !is_index(&o.filename) && !says_done(&o.base_text).is_empty()
+}
 
 /// A note without its frontmatter, which describes it and is rewritten with it.
 fn body(text: &str) -> &str {
@@ -106,13 +121,20 @@ pub fn flag_of(lost: &[String]) -> String {
     }
 }
 
-/// Flag each operation that would lose a string: a flagged operation is one only a person applies.
-pub fn flag_losses(files: &[MemoryFile], omitted: &[String], ops: &mut [DreamOp]) {
-    for (id, lost) in losing(files, omitted, ops, |_| false) {
-        for o in ops.iter_mut().filter(|o| o.id == id) {
+/// Flag each operation that would lose a string: a flagged operation is one only a person applies. With `archives` (a
+/// personal memory) a finished note goes to the archive instead, and its reason says where.
+pub fn flag_losses(files: &[MemoryFile], omitted: &[String], ops: &mut [DreamOp], archives: bool) {
+    let lost = losing(files, omitted, ops, |o| archives && retires_finished(o));
+    for o in ops.iter_mut() {
+        if let Some((_, lost)) = lost.iter().find(|(id, _)| *id == o.id) {
             let mut flags: Vec<String> = serde_json::from_str(&o.flags).unwrap_or_default();
-            flags.push(flag_of(&lost));
+            flags.push(flag_of(lost));
             o.flags = serde_json::json!(flags).to_string();
+        }
+        if archives && retires_finished(o) {
+            let (name, chars) = (archive_name(&o.dream_id, &o.filename), o.base_text.chars().count());
+            let kept = format!("{} Its text is kept in {ARCHIVE_DIR}/{name}, beside the memory folder ({chars} characters).", o.reason);
+            o.reason = kept.trim_start().to_string();
         }
     }
 }
