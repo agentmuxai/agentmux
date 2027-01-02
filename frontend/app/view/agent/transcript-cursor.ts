@@ -618,10 +618,11 @@ export class TranscriptCursor {
                 return;
             }
             if (this.disposed || this.pin !== pin) return;
-            if (res.genMismatch && !this.placeUnsure) {
+            // In the same generation the lines are not held any more (a remote pane): looked up again, they would be asked for without end.
+            if (res.genMismatch && res.gen !== gen && !this.placeUnsure) {
                 const [mine, end] = await Promise.all([this.pinNow(pin), this.whereNow({ gen, line: to })]).catch(() => [null, null]);
                 if (this.disposed || this.pin !== pin) return;
-                if (mine && mine.gen === end?.gen) {
+                if (mine && mine.gen !== gen && mine.gen === end?.gen) {
                     this.follow(mine);
                     if (end.line > mine.line) await this.fill(mine.line, end.line);
                     return;

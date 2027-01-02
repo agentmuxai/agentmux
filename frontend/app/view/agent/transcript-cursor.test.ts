@@ -686,6 +686,46 @@ describe("a transcript that srv rewrote, when a read fails or a record had no pl
     });
 });
 
+// As `readHostRange` of a remote pane answers: no place, and a mismatch for lines it no longer holds, in any generation.
+describe("a remote pane's transcript", () => {
+    const R = "r:c1:korp";
+    const remote = (next: number) => {
+        const h = harness({ stream: R });
+        const held = { from: 10, lines: ["l10", "l11", "l12", "l13", "l14"] };
+        let reads = 0;
+        (h.cursor as any).deps.readRange = async (offset: number, limit: number, gen: string) => {
+            if (++reads > 50) throw new Error("asked without end");
+            const from = Math.max(offset, held.from);
+            const lines = held.lines.slice(from - held.from, Math.max(0, offset + limit - held.from));
+            const missing = gen !== h.disk.gen || (lines.length > 0 && from !== offset);
+            return { lines: missing ? [] : lines, stream: R, gen: h.disk.gen, genMismatch: missing };
+        };
+        h.cursor.settle({ stream: R, gen: "g1", next });
+        return { h, reads: () => reads };
+    };
+
+    it("goes on behind lines that are not held any more, and does not ask for them without end", async () => {
+        const { h, reads } = remote(2);
+        h.cursor.push(append(["l14"], [[R, 14]]));
+        h.cursor.push(append(["l15"], [[R, 15]]));
+        await flush();
+        expect(reads()).toBe(1);
+        expect(h.delivered).toEqual(["l14", "l15"]);
+        expect(h.cursor.stats.linesSkipped).toBe(12);
+    });
+
+    it("reads a gap that is held, and joins a new generation at its first event", async () => {
+        const { h } = remote(12);
+        h.cursor.push(append(["l14"], [[R, 14]]));
+        await flush();
+        h.disk.gen = "g2";
+        h.cursor.push(append(["new"], [[R, 3]], "g2"));
+        await flush();
+        expect(h.delivered).toEqual(["l12", "l13", "l14", "new"]);
+        expect(h.cursor.position()).toEqual({ stream: R, gen: "g2", next: 4 });
+    });
+});
+
 describe("catching up after a reconnect", () => {
     it("says when it is done, also when the pane goes away first", async () => {
         const h = harness({ lines: ["a", "b"] });
