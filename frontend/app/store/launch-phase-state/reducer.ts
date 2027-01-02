@@ -29,7 +29,7 @@ const SAVE_FAILED_NOTICE =
     "Your login succeeded, but AgentMux couldn't save the account record. Try again in a moment.";
 
 const TERMINAL_CLOSED_NOTICE =
-    "The Sign in pane was closed before a login was detected. Click “Login Again” to start over.";
+    "The Sign in pane was closed before a login was detected. Click “Sign in” to start over.";
 
 /** The notice each failed pane login leaves, and whether a cancel hides it
  *  (the user left the flow; there is nothing wrong to report). */
@@ -81,17 +81,21 @@ function failureView(via: LoginVia, failure: LoginFailure): FailureView {
                 case "link":
                     return view(
                         "Opened a login page, but no login was detected within 5 minutes. " +
-                            "Complete the login there, then click “Login Again”.",
+                            "Complete the login there, then click “Sign in”.",
                         true,
                     );
                 case "inapp":
                     // The login child is already reaped: drop its URL box too.
                     return view(
-                        "The login link timed out before you finished authorizing. " +
-                            "Click “Login Again” to get a new link, or try “Sign in with terminal”.",
+                        "The login link timed out before you finished authorizing. Click “Sign in” to get a new link.",
                         true,
                         true,
                     );
+                case "ended":
+                    // The login command stopped by itself: why is not known, so none is named.
+                    return view("The sign-in didn't finish. Click “Sign in” to try again.", true, true);
+                case "replaced":
+                    return view(null, true, true);
                 case "terminal":
                     return view(
                         "Opened a terminal for login, but no login was detected within 5 minutes. " +

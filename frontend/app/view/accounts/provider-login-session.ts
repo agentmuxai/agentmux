@@ -161,7 +161,7 @@ export function createLoginSession(s: LoginState) {
 
             let outcome: ProviderLoginOutcome = await runAttempt(cliPath, authEnv, false);
             if (
-                (outcome === "inapp-timeout" || outcome === "inapp-ended" || outcome === "browser-unavailable") &&
+                (outcome === "inapp-timeout" || outcome === "inapp-ended" || outcome === "inapp-replaced" || outcome === "browser-unavailable") &&
                 s.terminalRequested &&
                 !s.cancelled
             ) {
