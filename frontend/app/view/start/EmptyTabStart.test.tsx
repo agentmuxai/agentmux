@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const hub = vi.hoisted(() => ({
     ask: vi.fn<(who: unknown, words: string) => Promise<boolean>>(),
     notify: vi.fn(),
+    noForeman: false,
 }));
 
 vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: async () => "b" }));
@@ -27,7 +28,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("./empty-tab", () => ({
     askForeman: hub.ask,
     chooseAi: async () => {},
-    foreman: () => ({ agent_id: "f", name: "Foreman" }),
+    foreman: () => (hub.noForeman ? null : { agent_id: "f", name: "Foreman" }),
     goToForeman: async () => undefined,
     loadForeman: async () => {},
     openWidget: async () => {},
@@ -36,7 +37,7 @@ vi.mock("./empty-tab", () => ({
 }));
 vi.mock("./PickUp", () => ({ PickUp: () => <button data-testid="row">Nora</button> }));
 
-import { setDraft } from "@/app/store/tab-draft";
+import { catchTyping, setDraft } from "@/app/store/tab-draft";
 
 import { EmptyTabStart } from "./EmptyTabStart";
 
@@ -48,6 +49,7 @@ afterEach(() => {
     cleanup();
     vi.clearAllMocks();
     setDraft("tab", "");
+    hub.noForeman = false;
 });
 
 describe("the start screen", () => {
@@ -56,6 +58,18 @@ describe("the start screen", () => {
         const parts = [box(), screen.getByTestId("row"), ...screen.getAllByRole("button")];
         expect(parts.length).toBeGreaterThan(5);
         for (const part of parts) expect(part.closest("[data-operator-only]")).not.toBeNull();
+        // Their own control, not a prompt: with it mounted, agents' commands in the panes still run.
+        expect(box().closest("[data-operator-only]")!.hasAttribute("data-operator-item")).toBe(true);
+    });
+
+    it("gives the keys back at once when there is no box to type into", () => {
+        hub.noForeman = true;
+        const typing = catchTyping(() => false);
+        mount();
+        const key = new KeyboardEvent("keydown", { key: " ", cancelable: true });
+        window.dispatchEvent(key);
+        expect(key.defaultPrevented).toBe(false);
+        typing.end();
     });
 
     it("keeps words typed while the sent ones were on their way", async () => {

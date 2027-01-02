@@ -39,7 +39,7 @@ vi.mock("@/app/store/mos", () => ({
 }));
 vi.mock("@/app/store/command-registry", () => ({ commandRegistry: { run: vi.fn(() => false) } }));
 
-import { caretInBlock, escapeWouldAnswer, focusPaneForApi, installShortcutApi, keyCommands, OPERATOR_PROMPT_OPEN, operatorPromptOpen } from "./keymodel-dispatch";
+import { caretInBlock, escapeWouldAnswer, focusPaneForApi, installShortcutApi, keyCommands, OPERATOR_PROMPT_OPEN, PERSONS_OWN_KEYS, operatorPromptOpen } from "./keymodel-dispatch";
 import { keepUnsavedFromAgents } from "@/app/view/editor/editor-unsaved-reveal";
 
 /** A pane element for `blockId` with a focusable input inside. */
@@ -256,6 +256,22 @@ describe("a prompt for the person", () => {
         expect(operatorPromptOpen("here")).toBe(true);
         p.remove();
         badge.remove();
+    });
+
+    it("refuses keys while the keyboard is in the start screen, and holds nothing else back for it", async () => {
+        installShortcutApi();
+        h.inWindow.add("here");
+        pane("here");
+        const start = document.createElement("div"); // an empty tab's screen: outside every pane
+        start.setAttribute("data-operator-only", "");
+        start.setAttribute("data-operator-item", "");
+        const box = document.createElement("input");
+        start.appendChild(box);
+        document.body.appendChild(start);
+        expect(operatorPromptOpen("here")).toBe(false);
+        box.focus();
+        expect(await api().plan("Enter")).toEqual({ reason: PERSONS_OWN_KEYS });
+        start.remove();
     });
 
     it("checks again once the target pane has focus: a prompt that opened meanwhile holds the key back", async () => {

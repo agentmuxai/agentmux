@@ -225,6 +225,10 @@ export function EmptyTabStart(props: { tabId: string; identity: JSX.Element }): 
         // Read again each time the tab comes on screen: the agents may have changed since.
         void loadForeman();
     });
+    // No box to wait for: give the keys back at once.
+    createEffect(() => {
+        if (atoms.activeTabId() === props.tabId && foreman() === null) endTyping();
+    });
     return (
         <StartColumn testId="empty-tab-start" title={t("firstStart.greeting.question")} links={<Foot identity={props.identity} />}>
             <Switch>

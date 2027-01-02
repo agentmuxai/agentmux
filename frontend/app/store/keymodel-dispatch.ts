@@ -365,6 +365,13 @@ async function caretArrives(blockId: string, ms = 500): Promise<boolean> {
 export const OPERATOR_PROMPT_OPEN =
     "a prompt addressed to the person is open here (an answer, an approval or a grant): only they can answer it, so ask them; keys and commands are held back from this pane until it is closed";
 
+/** Why a key is held back while the keyboard is in a control of the person's own (the start screen's box). */
+export const PERSONS_OWN_KEYS =
+    "the keyboard is in something only the person may use: name your own pane as the target, or ask them";
+
+/** Whether a key pressed now would land in such a control: marked operator-only, and no prompt over the panes. */
+const caretInPersonsControl = (): boolean => !!document.activeElement?.closest("[data-operator-only][data-operator-item]");
+
 /**
  * An approval or grant addressed to the person is showing (`Modal` `operatorOnly`, a request marked `operatorOnly`)
  * in pane `blockId`, or over the window or a tab, which cover every pane. One open in another pane is no reason to
@@ -437,6 +444,8 @@ export function installShortcutApi() {
             if (refused) return { reason: refused };
             const guarded = "commands" in plan ? plan.commands.map(guardRefusal).find(Boolean) : undefined;
             if (guarded) return { reason: guarded };
+            // Looked at last, once any target has the caret.
+            if (caretInPersonsControl()) return { reason: PERSONS_OWN_KEYS };
             // Asked again after the waits above: a prompt can have opened during them, and the keys are sent next.
             return heldBack() ? { reason: OPERATOR_PROMPT_OPEN } : plan;
         },

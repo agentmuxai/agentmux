@@ -61,8 +61,13 @@ export async function goToForeman(who: Foreman): Promise<string | undefined> {
 
 /** Hand the foreman the person's words. False when no pane took them, so they stay in the box. */
 export async function askForeman(who: Foreman, words: string, signIn: boolean): Promise<boolean> {
-    const blockId = await goToForeman(who);
-    return blockId ? giveWords(blockId, words, signIn) : false;
+    try {
+        const blockId = await goToForeman(who);
+        return blockId ? await giveWords(blockId, words, signIn) : false;
+    } catch (e) {
+        console.warn("[empty-tab] couldn't hand the foreman the words", e);
+        return false;
+    }
 }
 
 export async function signInForeman(who: Foreman): Promise<void> {

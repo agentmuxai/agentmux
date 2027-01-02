@@ -23,7 +23,8 @@ export function StartColumn(props: {
 }): JSX.Element {
     return (
         // What is pressed here is sent as the person, so no agent's UI query, click or keys may reach it.
-        <div class="start-host" data-operator-only="Only the person can use the start screen.">
+        // `data-operator-item`: the person's own control, not a prompt that holds the panes' commands back.
+        <div class="start-host" data-operator-only="Only the person can use the start screen." data-operator-item="">
             <div class="start-column" data-testid={props.testId}>
                 <img class="start-logo" src={logoUrl} alt="" />
                 {props.lead}
