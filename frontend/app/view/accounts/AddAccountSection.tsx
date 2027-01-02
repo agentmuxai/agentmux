@@ -50,6 +50,21 @@ function ModeChooser(props: {
     );
 }
 
+/** GitHub's state on this computer, or that it can't be connected from here. */
+function GithubStatus(props: { model: IdentityViewModel; notHere: boolean }): JSX.Element {
+    // Whether this computer has gh-agent, which srv knows and the frontend can't: it is GitHub's status then.
+    const [ghAgentHere, setGhAgentHere] = createSignal(false);
+    void RpcApi.GithubConnectionCommand(TabRpcClient, {})
+        .then((c) => setGhAgentHere(c.ghAgentOnThisComputer === true))
+        .catch(() => {});
+    const line = () => githubStatusLine(props.model.accountsByProvider().get("github") ?? [], ghAgentHere());
+    return (
+        <div class="accounts-add-status">
+            <p>{props.notHere ? t("signin.github.workspaceUnavailable") : line()}</p>
+        </div>
+    );
+}
+
 export function AddAccountSection(props: {
     tile: ServiceTile;
     /** What the card is called, when it is not the tile's name. */
@@ -80,14 +95,6 @@ export function AddAccountSection(props: {
         const what = shown(o?.what);
         return o && what ? { title: o.title, sub: what.value } : modeLabel(m, tile.id);
     };
-    // Whether this computer has gh-agent, which srv knows and the frontend can't: it is GitHub's status then.
-    const [ghAgentHere, setGhAgentHere] = createSignal(false);
-    if (tile.id === "github") {
-        void RpcApi.GithubConnectionCommand(TabRpcClient, {})
-            .then((c) => setGhAgentHere(c.ghAgentOnThisComputer === true))
-            .catch(() => {});
-    }
-
     // A cloud workspace can't connect GitHub yet, by the App or by a token: offer neither.
     const notHere = () => tile.id === "github" && !accountSignInOffered();
 
@@ -122,9 +129,7 @@ export function AddAccountSection(props: {
                 <AgentMuxConnectBody muxbus={props.muxbus} />
             </Show>
             <Show when={tile.id === "github"}>
-                <div class="accounts-add-status">
-                    <p>{notHere() ? t("signin.github.workspaceUnavailable") : githubStatusLine(model.accountsByProvider().get("github") ?? [], ghAgentHere())}</p>
-                </div>
+                <GithubStatus model={model} notHere={notHere()} />
             </Show>
             <Show when={!notHere() && guide}>{(g) => <ProviderGuideInside guide={g()} />}</Show>
             <Show when={google}>
