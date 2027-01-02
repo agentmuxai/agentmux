@@ -127,7 +127,7 @@ fn effective_pool_demote_cap(pressure: crate::memory_pressure::PressureLevel) ->
     if pressure != crate::memory_pressure::PressureLevel::Normal {
         POOL_TARGET_SIZE
     } else {
-        POOL_TARGET_SIZE + 1
+        POOL_TARGET_SIZE + 2
     }
 }
 
@@ -211,8 +211,10 @@ mod demote_cap_tests {
     use crate::memory_pressure::PressureLevel;
 
     #[test]
-    fn normal_keeps_at_most_one_recycled_window_besides_the_spare() {
-        assert_eq!(effective_pool_demote_cap(PressureLevel::Normal), POOL_TARGET_SIZE + 1);
+    fn two_windows_closed_one_after_the_other_are_both_reused() {
+        // The pool is full again after each use, so both meet a full pool. One not taken back is parked for good.
+        let cap = effective_pool_demote_cap(PressureLevel::Normal);
+        assert!((0..2).all(|already| POOL_TARGET_SIZE + already < cap), "cap {cap}");
     }
 
     #[test]
@@ -932,7 +934,7 @@ pub fn demote_promoted_pool_window(
 ) -> bool {
 
     // 0. The pool is refilled after every promote, so it is normally full when a
-    // window closes: one over the target lets that window be reused instead of
+    // window closes: two over the target lets two closed in a row be reused, not
     // parked for good. Under memory pressure there is no margin.
     let pool_demote_cap = effective_pool_demote_cap(crate::memory_pressure::current_level());
     let pool_population = {

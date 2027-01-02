@@ -65,7 +65,7 @@ Each is one small pull request, measured before and after (§8).
 
 | # | Change | Saves (Windows / macOS / Linux) | What the person loses |
 |---|---|---|---|
-| 1 | Keep one spare window instead of two. It is already refilled right after it is used. | 78 / 95 / 76 | A second new window or tear-off within a few seconds of the first opens cold. |
+| 1 | Keep one spare window instead of two. It is already refilled right after it is used. | 78 / 95 / 76 | A second new window or tear-off within a few seconds of the first opens cold. Closed windows are still kept for reuse, up to three in all. |
 | 2 | No floating-pane spare until there is a sign one is wanted (the pointer on "Open in Floating Pane", or the start of a pane drag). Close it again after 10 idle minutes. | 78 / 96 / 76 | The first floating pane after a quiet spell can open cold. |
 | 3 | The same for the last window spare: fill it on the start of a tab or pane drag, the pointer on a "new window" entry, or the shortcut's first key; close it after 10 idle minutes. | 78 / 90 / 76 | The first new window or tear-off after a quiet spell can open cold, up to about 2 s. |
 | 4 | Turn off the engine's on-device model process. | 11 / 0 / 0 | Nothing. |

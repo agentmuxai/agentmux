@@ -36,7 +36,7 @@ All closes enter `close_window` (`crates/cef/src/commands/window/lifecycle.rs:13
 
 **Why recycling exists:** on CEF 148 a Views browser never fires `OnBeforeClose` on destroy, so it parks with its renderer alive. No close API reaches it again (retro rounds 2–5). Recycling turned that unreachable renderer into a reusable one.
 
-**The demote cap** is `POOL_TARGET_SIZE + 2` = 4 under Normal pressure and 2 under pressure (`window_pool.rs:118-134`). It counts `pool.unpromoted ∪ pool.queue` (`:969-972`).
+**The demote cap** is `POOL_TARGET_SIZE + 2` = 3 under Normal pressure and 1 under pressure (`window_pool.rs:118-134`). It counts `pool.unpromoted ∪ pool.queue` (`:969-972`).
 
 ## 3. Why renderers accumulate
 
