@@ -311,7 +311,8 @@ pub(super) async fn drop_expired(state: &AppState, now: i64) -> Vec<String> {
 
 /// One pass: drop expired rows, then deliver to every target that is now
 /// registered, oldest first, at most [`REPLAY_PER_PASS`]. A target that is
-/// still absent costs a map lookup — no rate-limit token, no audit entry.
+/// still absent costs a look at what it is held for — no rate-limit token, no
+/// audit entry — and is started again when a scheduled prompt waits for it.
 pub(crate) async fn replay_pass(state: &AppState) -> Vec<(String, ReplayOutcome)> {
     replay_pass_while(state, crate::backend::old_versions_service::attachments_pending()).await
 }
@@ -343,7 +344,11 @@ async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String
         if spent >= REPLAY_PER_PASS {
             break;
         }
-        if !state.reactive_handler.has_uid_registration(&uid) || waits_after_a_failed_try(state, &uid) {
+        if !state.reactive_handler.has_uid_registration(&uid) {
+            super::jekt_start::start_for_waiting_prompt(state, &uid).await;
+            continue;
+        }
+        if waits_after_a_failed_try(state, &uid) {
             continue;
         }
         // What was held because the session was cold waits until it is warm (the agent wrote

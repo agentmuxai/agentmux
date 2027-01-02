@@ -1422,3 +1422,5 @@ async fn run_now_ends_its_run_when_the_caller_hangs_up() {
 
 #[path = "cron_kept_tests.rs"]
 mod kept;
+#[path = "cron_asleep_tests.rs"]
+mod asleep;

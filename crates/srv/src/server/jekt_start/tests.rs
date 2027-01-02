@@ -761,3 +761,13 @@ async fn a_job_by_a_name_a_pane_answers_to_leaves_the_agent_with_that_id_alone()
     };
     assert!(!misses_a_stopped_agent(&state, &job), "the agent it reaches was not stopped");
 }
+
+#[test]
+fn an_agent_a_prompt_waits_for_is_started_again_now_and_then() {
+    assert!(start_again_due(None, true), "AgentMux stopped it, so nothing else brings it back");
+    assert!(!start_again_due(None, false), "it may be coming back by itself");
+    for sleeping in [true, false] {
+        assert!(!start_again_due(Some(START_AGAIN_EVERY / 2), sleeping));
+        assert!(start_again_due(Some(START_AGAIN_EVERY), sleeping));
+    }
+}

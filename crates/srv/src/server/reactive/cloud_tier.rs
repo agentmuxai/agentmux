@@ -32,6 +32,10 @@ pub(in crate::server) enum CloudVerdict {
     KeyUsed,
 }
 
+/// The targets of the messages that came to this tier, for tests: a test build is signed in to no relay.
+#[cfg(test)]
+pub(in crate::server) static OFFERED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 /// Who a relayed message is signed as: its caller, and for a receipt this machine made, which is no agent's send and so has no
 /// caller, the one agent here known by the name it comes from. Words merely shaped like a receipt are signed as nobody.
 fn signing_uid(store: &crate::backend::storage::store::Store, req: &InjectionRequest, caller_uid: &str) -> String {
@@ -61,6 +65,8 @@ fn receipt_for(message: &str) -> Option<String> {
 /// `DELIVERY=wan` on the echoed marker says). The recipient's srv picks it up on its next sync, or never if that instance is
 /// offline.
 pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &InjectionRequest, caller_uid: &str) -> CloudVerdict {
+    #[cfg(test)]
+    OFFERED.lock().unwrap().push(req.target_agent.clone());
     // Never re-relay what ARRIVED over the cloud: an agent unknown everywhere would bounce between
     // the relay and every subscriber forever. `forward_hops` can't catch it (the cloud resets the
     // count), so this tier needs its own guard.
