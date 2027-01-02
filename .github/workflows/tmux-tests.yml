@@ -2,7 +2,7 @@
 name: tmux tests
 
 # The tmux work's real-tmux harness: the scripted sessions and control-mode clients of
-# crates/tmux-testkit, on real tmux, on Linux and macOS.
+# crates/tmux-testkit, on real tmux, on Linux.
 # The tmux support spec (#49260) §12.1.
 #
 # On a PR it runs only when the change can reach the tmux or terminal code (the path filter below),
@@ -14,11 +14,9 @@ name: tmux tests
 # release) and `scripts/tmux-tests.sh` fails there, by name, if it is missing or older than 3.2.
 # A developer machine without tmux skips the tests visibly instead.
 #
-# The per-PR lane runs on Linux only. The main rust job installs tmux and already runs srv-core's
-# tmux tests on ubuntu; this job runs them again against the harness's own guaranteed tmux, plus the
-# testkit. macOS joins on the nightly (spec §12.1), where its much larger cold build is cached for
-# the next run; on a PR it outgrew the job's cap and was cancelled, which is why the lane split and
-# the timeout below exist.
+# The main rust job installs tmux and already runs srv-core's tmux tests on ubuntu; this workflow runs them again
+# against the harness's own guaranteed tmux, plus the testkit. macOS is not here: ci-nightly-build.yml's macOS legs
+# install tmux and run the same tests (scripts/workflow-tmux-macos.test.mjs).
 
 on:
   pull_request:
@@ -61,20 +59,10 @@ concurrency:
 
 jobs:
   harness:
-    name: tmux harness (${{ matrix.os }})
+    name: tmux harness (ubuntu-latest)
     # A dispatch that names versions is about the matrix alone.
     if: ${{ !inputs.versions }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Linux on a PR; both platforms on the nightly (spec §12.1). A pull request does not build
-        # srv-core's test binary on macOS: its cold build ran past the old 20-minute cap, and the
-        # nightly is where that cost is paid once and then served from the cache.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest"]') }}
-    runs-on: ${{ matrix.os }}
-    # The nightly's first macOS run is cold and builds srv-core's whole test binary (the filter
-    # below); 20 minutes was set before this job ran srv-core and is not enough for that, so the cap
-    # leaves room for a cold macOS build. Later runs restore the cache the successful one saves.
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       # Test binaries with line tables only, not full debug info (ci-pr.yml's `rust` job says why).
@@ -106,23 +94,17 @@ jobs:
       # The build peaks near 20 GB on a 16 GB runner (#52051), so these jobs need the extra swap. No mold: the pinned
       # Rust links with its own rust-lld on x86_64 Linux.
       - name: Free disk and add swap (Linux)
-        if: matrix.os == 'ubuntu-latest'
         run: bash scripts/ci-linux-swap.sh
       - uses: Swatinem/rust-cache@v2
         with:
           # A PR restores; the nightly saves the build of the run's dependencies.
           save-if: ${{ github.event_name == 'schedule' }}
       - name: Install tmux (Linux)
-        if: matrix.os == 'ubuntu-latest'
         env:
           CI_APT_BUDGET: 300
         run: |
           bash scripts/ci-apt.sh update
           bash scripts/ci-apt.sh install -y tmux
-      - name: Install tmux (macOS)
-        if: matrix.os == 'macos-latest'
-        timeout-minutes: 10
-        run: brew install tmux || brew upgrade tmux
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
       # The harness's own smoke tests, plus the reach layer's (B0) real-tmux tests and the durable
@@ -130,13 +112,11 @@ jobs:
       # through the script's environment; the filter keeps the harness's own package by name,
       # since the filter applies to every package in the run.
       #
-      # On Linux the build and the tests run under the guard of the main test step (scripts/ci-nextest-run.sh, see its
+      # The build and the tests run under the guard of the main test step (scripts/ci-nextest-run.sh, see its
       # header): a resource trace, a cgroup memory ceiling so that a build that wants more memory than the runner has
       # is paged or killed inside it and not the whole machine (a runner that starves leaves no log), a time limit per
       # attempt and one retry of a stalled attempt. A healthy run takes 8 to 13 minutes; the limits are about twice that.
-      # macOS has no cgroups and runs the script directly.
       - name: Run the tmux harness (Linux)
-        if: matrix.os == 'ubuntu-latest'
         timeout-minutes: 48
         env:
           AGENTMUX_TMUX_TEST_PACKAGES: agentmux-srv-core
@@ -149,14 +129,8 @@ jobs:
           CI_TRACE_FILE: ${{ runner.temp }}/tmux-trace.log
           CI_BUILD_LOG: ${{ runner.temp }}/tmux-build.log
         run: bash scripts/ci-nextest-run.sh
-      - name: Run the tmux harness (macOS)
-        if: matrix.os == 'macos-latest'
-        env:
-          AGENTMUX_TMUX_TEST_PACKAGES: agentmux-srv-core
-          AGENTMUX_TMUX_TEST_FILTER: test(/^backend::tmux/) | test(/^backend::blockcontroller::durable_tmux::tests::controller_e2e/) | package(agentmux-tmux-testkit)
-        run: bash scripts/tmux-tests.sh
       - name: Upload the resource trace
-        if: ${{ always() && (failure() || cancelled()) && matrix.os == 'ubuntu-latest' }}
+        if: ${{ always() && (failure() || cancelled()) }}
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
