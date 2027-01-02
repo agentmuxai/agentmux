@@ -17,6 +17,10 @@ fn block_holding(state: &AppState, messages: serde_json::Value) -> String {
     block.oid
 }
 
+fn define_second_agent(state: &AppState) {
+    state.mstore.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('uid-before', 'B', 'claude')", []).unwrap();
+}
+
 fn define_agent(state: &AppState) {
     state.mstore.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('uid-r', 'R', 'claude')", []).unwrap();
 }
@@ -390,13 +394,15 @@ async fn a_quit_returns_what_the_window_still_held_and_nothing_that_was_sent() {
     use crate::sagas::queued_copy::{forget, keep};
     let state = test_state();
     define_agent(&state);
+    define_second_agent(&state);
     let block = block_holding(&state, serde_json::json!([]));
     let typed = |text: &str| Typed { text: text.into(), ..Default::default() };
-    keep(&block, "m1", typed("sent already"));
-    keep(&block, "m2", typed("waiting first"));
-    keep(&block, "m3", typed("waiting second"));
+    keep(&block, "m1", None, typed("sent already"));
+    keep(&block, "m2", Some("uid-r".into()), typed("waiting first"));
+    keep(&block, "m3", None, typed("waiting second"));
+    keep(&block, "m4", Some("uid-before".into()), typed("typed to the agent this pane had before"));
     forget(&block, "m1");
-    keep(&block, "m1", typed("sent already"));
+    keep(&block, "m1", None, typed("sent already"));
 
     assert_eq!(return_waiting_typed(&state, &block).saved, 0, "no quit: the page's to handle");
     let quit = serde_json::json!({ "saved_for": "quit", "saved_at_ms": agentmux_common::time::now_ms() });
@@ -404,6 +410,8 @@ async fn a_quit_returns_what_the_window_still_held_and_nothing_that_was_sent() {
     assert_eq!(return_waiting_typed(&state, &block).saved, 2);
     assert_eq!(return_waiting_typed(&state, &block).saved, 0);
     assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("waiting first\n\nwaiting second"));
+    let before = state.mstore.input_draft_get("uid-before").unwrap();
+    assert_eq!(before.as_deref(), Some("typed to the agent this pane had before"), "to its own agent's box");
 }
 
 /// macOS Dock Quit closes no window, so app exit is the only thing that reads the queues. What is held for an outage is not
@@ -418,7 +426,7 @@ async fn a_quit_that_closes_no_window_still_returns_what_was_queued() {
     let left = std::sync::Arc::new(std::sync::Mutex::new(vec!["given, never begun".to_string()]));
     let queue = Queue(block.clone(), std::sync::Mutex::new(vec!["in srv's queue".into()]), left, Default::default());
     blockcontroller::register_controller(&block, std::sync::Arc::new(queue));
-    keep(&block, "m1", Typed { text: "in the window".into(), ..Default::default() });
+    keep(&block, "m1", None, Typed { text: "in the window".into(), ..Default::default() });
 
     across_app_exit(&state, std::slice::from_ref(&block), async {}).await;
     assert_eq!(state.mstore.input_draft_get("uid-r").unwrap(), None, "no quit: the page still has it");

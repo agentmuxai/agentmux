@@ -23,7 +23,11 @@ function tell(data: CommandAgentQueuedCopyData): void {
     );
 }
 
-export function keepQueuedCopy(blockId: string, item: { id: string; text: string }, attachments?: AttachmentRef[]): void {
+export function keepQueuedCopy(
+    blockId: string,
+    item: { id: string; text: string; agent?: string },
+    attachments?: AttachmentRef[]
+): void {
     if (!watching) {
         watching = true;
         // A message that is taken off the conversation unsent, or given up on, is no longer queued.
@@ -35,7 +39,13 @@ export function keepQueuedCopy(blockId: string, item: { id: string; text: string
         });
     }
     copied.add(item.id);
-    tell({ blockid: blockId, message_id: item.id, message: item.text, ...(attachments?.length ? { attachments } : {}) });
+    tell({
+        blockid: blockId,
+        message_id: item.id,
+        message: item.text,
+        ...(attachments?.length ? { attachments } : {}),
+        ...(item.agent ? { agent_id: item.agent } : {}),
+    });
 }
 
 export function dropQueuedCopy(blockId: string, messageId: string): void {

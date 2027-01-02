@@ -528,6 +528,10 @@ pub struct CommandAgentQueuedCopyData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub attachments: Option<Vec<super::AttachmentRef>>,
+    /// The agent it was typed to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_id: Option<String>,
 }
 
 /// Data for ShellExecCommand — run a shell command in the agent's working directory.

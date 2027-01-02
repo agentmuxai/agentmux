@@ -8,4 +8,8 @@ export type CommandAgentQueuedCopyData = { blockid: string,
 /**
  * The `message_id` it will be sent with (`agentinput`).
  */
-message_id: string, message?: string, attachments?: Array<AttachmentRef>, };
+message_id: string, message?: string, attachments?: Array<AttachmentRef>,
+/**
+ * The agent it was typed to.
+ */
+agent_id?: string, };

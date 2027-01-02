@@ -55,9 +55,9 @@ pub(crate) fn return_waiting_typed(state: &AppState, block_id: &str) -> Returned
     let held_any = !held.is_empty();
     // Only in a quit, whose closes ask no page. In any other close the page puts its own queue away.
     let quitting = crate::server::service::session_closed::quit_under_way(&state.mstore);
-    let copied = if quitting { super::queued_copy::take(block_id) } else { Vec::new() };
-    let messages = gather(queued, copied, held);
     let agent_id = meta_get_string(&block.meta, "agentId", "");
+    let copied = if quitting { take_copied(&state.mstore, block_id, &agent_id) } else { Vec::new() };
+    let messages = gather(queued, copied, held);
     let returned = save(&state.mstore, &agent_id, &messages, "").returned;
     // Once: what reached the draft is no longer held, so a second Shut down doesn't add it again.
     if held_any && returned.unsaved == 0 {
@@ -73,12 +73,11 @@ pub(crate) fn return_waiting_typed(state: &AppState, block_id: &str) -> Returned
 pub(crate) async fn across_app_exit(state: &AppState, ids: &[String], teardown: impl std::future::Future<Output = ()>) {
     let waited: Vec<_> = ids.iter().filter_map(|id| Some((id, return_queued_at_quit(state, id)?))).collect();
     teardown.await;
-    for (id, (ctrl, waited)) in waited {
-        // A teardown that hit its cap can leave the process running: don't wait on it.
-        let left = return_left_by_process(state, id, ctrl, waited);
-        if tokio::time::timeout(LEFT_WAIT, left).await.is_err() {
-            tracing::warn!(block_id = %id, "app exit: didn't learn what the agent's process never began with");
-        }
+    // Together, under one limit: one after another, many hung processes would outlast the launcher's backstop.
+    let left = waited.into_iter().map(|(id, (ctrl, waited))| return_left_by_process(state, id, ctrl, waited));
+    // A teardown that hit its cap can leave a process running: don't wait on it.
+    if tokio::time::timeout(LEFT_WAIT, futures_util::future::join_all(left)).await.is_err() {
+        tracing::warn!("app exit: didn't learn what some agent's process never began with");
     }
     // And for a pane with no controller, whose window never closed.
     super::queued_copy::blocks().iter().for_each(|id| drop(return_queued_at_quit(state, id)));
@@ -94,8 +93,22 @@ fn return_queued_at_quit(state: &AppState, block_id: &str) -> Option<(Option<Arc
     let block = state.mstore.get::<Block>(block_id).ok().flatten()?;
     let ctrl = crate::backend::blockcontroller::get_controller(block_id);
     let queued = ctrl.as_ref().map(|c| c.take_waiting_typed()).unwrap_or_default();
-    let messages = gather(queued, super::queued_copy::take(block_id), Vec::new());
-    Some((ctrl, save(&state.mstore, &meta_get_string(&block.meta, "agentId", ""), &messages, "").returned))
+    let agent_id = meta_get_string(&block.meta, "agentId", "");
+    let messages = gather(queued, take_copied(&state.mstore, block_id, &agent_id), Vec::new());
+    Some((ctrl, save(&state.mstore, &agent_id, &messages, "").returned))
+}
+
+/// Takes the window's queued copy of `block_id`. What was typed to another agent than the one the pane has now (`shown`) goes
+/// into that agent's draft here; the rest is the answer.
+fn take_copied(mstore: &Store, block_id: &str, shown: &str) -> Vec<Typed> {
+    let mut own = Vec::new();
+    for (agent, message) in super::queued_copy::take(block_id) {
+        match agent.filter(|agent| !agent.is_empty() && agent != shown) {
+            Some(other) => drop(save(mstore, &other, &[message], "")),
+            None => own.push(message),
+        }
+    }
+    own
 }
 
 /// `ctrl` was on `block_id` and its process is gone: what that was given and never began with goes into the agent's draft too. It

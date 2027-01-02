@@ -101,7 +101,8 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             let svc = info_svc.clone();
             async move {
                 let all = |items: &Vec<crate::backend::rpc_types::AttachmentInfo>| req.ids.iter().all(|id| items.iter().any(|item| &item.id == id));
-                let items = once_carried(|| svc.info(&req.ids), all, crate::backend::old_versions_service::attachments_pending).await;
+                let wait = req.wait_for_carried == Some(true);
+                let items = once_carried(wait, || svc.info(&req.ids), all, crate::backend::old_versions_service::attachments_pending).await;
                 Ok(AttachmentsInfoResult { items })
             }
         },
@@ -111,16 +112,17 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
 /// How long a look-up waits for the older versions' attachments; the window allows it longer (`attachment-draft.ts`).
 const CARRY_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
 
-/// What `look` finds, looked at again while some of it is missing and may still be only in an older version's store, which
-/// is carried over shortly after start. Without this a file in the message box right after an update reads as gone.
+/// What `look` finds. With `wait`, looked at again while some of it is missing and may still be only in an older version's
+/// store, which is carried over shortly after start: without that a file in the message box right after an update reads as gone.
 async fn once_carried<T, F: std::future::Future<Output = T>>(
+    wait: bool,
     look: impl Fn() -> F,
     complete: impl Fn(&T) -> bool,
     pending: impl Fn() -> bool,
 ) -> T {
     let deadline = tokio::time::Instant::now() + CARRY_WAIT;
     let mut found = look().await;
-    while !complete(&found) && tokio::time::Instant::now() < deadline {
+    while wait && !complete(&found) && tokio::time::Instant::now() < deadline {
         // Asked before the look: what arrived between the two is still seen.
         let more = pending();
         if more {
@@ -143,9 +145,13 @@ mod once_carried_tests {
     async fn a_file_still_being_carried_over_is_waited_for_and_a_missing_one_is_not_for_ever() {
         let looks = AtomicUsize::new(0);
         let look = || std::future::ready(looks.fetch_add(1, Ordering::SeqCst));
-        assert_eq!(once_carried(look, |n| *n >= 3, || true).await, 3, "there once carried");
+        assert_eq!(once_carried(true, look, |n| *n >= 3, || true).await, 3, "there once carried");
         looks.store(0, Ordering::SeqCst);
-        assert_eq!(once_carried(look, |_| false, || false).await, 1, "nothing to carry: one more look, no wait");
-        assert!(once_carried(look, |_| false, || true).await > 1, "ends at the deadline");
+        assert_eq!(once_carried(true, look, |_| false, || false).await, 1, "nothing to carry: one more look, no wait");
+        assert!(once_carried(true, look, |_| false, || true).await > 1, "ends at the deadline");
+        looks.store(0, Ordering::SeqCst);
+        let began = tokio::time::Instant::now();
+        assert_eq!(once_carried(false, look, |_| false, || true).await, 0, "not asked to wait: what is there now");
+        assert_eq!(began.elapsed(), std::time::Duration::ZERO, "the strip and the lightbox don't wait for a file");
     }
 }

@@ -81,8 +81,8 @@ describe("attachment draft across a reload", () => {
         const after = await freshModule();
         const draft = after.getAttachmentDraft("b1");
         await vi.waitFor(() => expect(draft.readyItems().map((i) => i.name)).toEqual(["one.png", "two.png"]));
-        // Longer than the usual 5 s: srv waits for files still being carried over from an older version.
-        expect(hub.info).toHaveBeenLastCalledWith(expect.anything(), { ids: ["a1", "a2"] }, { timeout: 120_000 });
+        // The box alone has srv wait for files still being carried over, and allows the call longer than the usual 5 s.
+        expect(hub.info).toHaveBeenLastCalledWith(expect.anything(), { ids: ["a1", "a2"], wait_for_carried: true }, { timeout: 120_000 });
     });
 
     it("a file the store no longer has comes back as an error tile, and isn't stored again", async () => {

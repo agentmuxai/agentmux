@@ -357,7 +357,7 @@ pub(crate) fn agent_queued_copy(ctx: &RpcContext, cmd: CommandAgentQueuedCopyDat
     match cmd.message {
         Some(text) => {
             let typed = crate::server::held_input::Typed { text, files: cmd.attachments.unwrap_or_default(), ..Default::default() };
-            crate::sagas::queued_copy::keep(&cmd.blockid, &cmd.message_id, typed);
+            crate::sagas::queued_copy::keep(&cmd.blockid, &cmd.message_id, cmd.agent_id, typed);
         }
         None => crate::sagas::queued_copy::forget(&cmd.blockid, &cmd.message_id),
     }

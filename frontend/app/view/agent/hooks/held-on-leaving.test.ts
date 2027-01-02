@@ -367,6 +367,8 @@ describe("srv's copy of what a pane holds", () => {
         window.dispatchEvent(new Event("pagehide"));
 
         expect(copied()).toEqual(["first", "second"]);
+        // With the agent each was typed to, whose box it goes into if the pane has moved on by then.
+        expect(hub.copies.mock.calls[0][0]).toMatchObject({ agent_id: "agent-one" });
         gone(); // the queue went with the page; the pane is not to reach the next test
     });
 
