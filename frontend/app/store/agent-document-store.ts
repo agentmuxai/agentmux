@@ -50,8 +50,9 @@ function pushResolvedDockNodes(blockId: string, events: AgentDocumentEvent[]) {
     // A remote pane writes nothing for the agent it shows (remote-pane-guard.ts).
     if (isRemotePane(blockId)) return;
     for (const ev of events) {
-        if (ev.type !== "orphans-scrubbed") continue;
-        for (const n of ev.resolvedToolNodes) {
+        // A call that runs after all is pushed too, after the close that reading the conversation pushed for it.
+        const nodes = ev.type === "orphans-scrubbed" ? ev.resolvedToolNodes : ev.type === "calls-resumed" ? ev.toolNodes : [];
+        for (const n of nodes) {
             void RpcApi.DockNodeStatusCommand(TabRpcClient, {
                 blockid: blockId,
                 node_id: n.id,
@@ -338,7 +339,7 @@ export function dispatch(
     if (slot.hold != null && command.type === "ToolChunkAppend") {
         const unknown = (e: AgentDocumentEvent) => e.type === "tool-chunk-dropped" && e.reason === "unknown-tool-id";
         if (events.some(unknown)) {
-            holdChunk(blockId, slot.hold, command.toolId, command.chunk);
+            for (const chunk of [command.chunk, ...(command.more ?? [])]) holdChunk(blockId, slot.hold, command.toolId, chunk);
             events = events.filter((e) => !unknown(e));
         }
     }

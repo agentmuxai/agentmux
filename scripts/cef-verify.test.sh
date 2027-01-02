@@ -42,7 +42,7 @@ make_fixture() {
     git init -q . && git remote add agentmuxai https://github.com/agentmuxai/cef.git
     mkdir -p patch/patches
     : > patch/patch.cfg
-    for n in rwhv_background_opaque_check views_caption_rightclick_passthrough agentmux_process_requirement; do
+    for n in rwhv_background_opaque_check views_caption_rightclick_passthrough agentmux_process_requirement agentmux_tab_features_autofill_off; do
       echo "stub patch $n" > "patch/patches/$n.patch"
       printf "  {\n    'name': '%s',\n  },\n" "$n" >> patch/patch.cfg
     done
@@ -75,8 +75,8 @@ HEAD_SHA="$(git -C "$FIX" rev-parse HEAD)"
 
 # 1. Complete carry-set -> all present, exit 0.
 out=$("$SCRIPT" --repo "$FIX" --ref "$HEAD_SHA" 2>&1); rc=$?
-if [ $rc -eq 0 ] && grep -q '33 OK, 0 MISS' <<< "$out"; then
-  ok "complete carry-set: 33 OK, exit 0"
+if [ $rc -eq 0 ] && grep -q '34 OK, 0 MISS' <<< "$out"; then
+  ok "complete carry-set: 34 OK, exit 0"
 else bad "complete carry-set" "rc=$rc last=$(printf '%s' "$out" | tail -1)"; fi
 
 # 2. REGRESSION (bug 4): identifiers sit ~600 lines into each file. A
@@ -105,6 +105,25 @@ out=$("$SCRIPT" --repo "$UNREG" --ref "$(git -C "$UNREG" rev-parse HEAD)" 2>&1);
 if [ $rc -ne 0 ] && grep -q 'MISS patch/agentmux_process_requirement' <<< "$out"; then
   ok "patch file present but unregistered -> MISS"
 else bad "unregistered patch" "rc=$rc"; fi
+
+# 4b. A patch that starts at Chromium 160 is not expected on an older line, and is on 160.
+for m in 156 160; do
+  LINE="$TMP/line$m"; cp -R "$FIX" "$LINE"
+  git -C "$LINE" rm -q patch/patches/agentmux_tab_features_autofill_off.patch
+  printf "{\n  'chromium_checkout': 'refs/tags/%s.0.1.2',\n}\n" "$m" > "$LINE/CHROMIUM_BUILD_COMPATIBILITY.txt"
+  git -C "$LINE" add -A
+  git -C "$LINE" -c user.email=t@t -c user.name=t commit -qm "a $m line without the patch"
+  out=$("$SCRIPT" --repo "$LINE" --ref "$(git -C "$LINE" rev-parse HEAD)" 2>&1); rc=$?
+  if [ "$m" = 156 ]; then
+    if [ $rc -eq 0 ] && grep -q '33 OK, 0 MISS' <<< "$out"; then
+      ok "a 156 line is complete without the 160-only patch"
+    else bad "156 line" "rc=$rc last=$(printf '%s' "$out" | tail -1)"; fi
+  else
+    if [ $rc -ne 0 ] && grep -q 'MISS patch/agentmux_tab_features_autofill_off' <<< "$out"; then
+      ok "a 160 line without the 160 patch -> MISS"
+    else bad "160 line" "rc=$rc"; fi
+  fi
+done
 
 # 5. (bug 3) A .git-less mirror inside another repo must be REJECTED, not
 #    silently answered for by the enclosing checkout.
@@ -154,7 +173,7 @@ STALE="$TMP/stale"; cp -R "$FIX" "$STALE"
 git -C "$STALE" remote set-url agentmuxai "$TMP/unreachable/agentmuxai/cef.git"
 git -C "$STALE" update-ref refs/remotes/agentmuxai/7778 "$(git -C "$STALE" rev-parse HEAD)"
 out=$("$SCRIPT" --repo "$STALE" --ref 7778 2>&1); rc=$?
-if [ $rc -ne 0 ] && ! grep -q '33 OK, 0 MISS' <<< "$out"; then
+if [ $rc -ne 0 ] && ! grep -q '34 OK, 0 MISS' <<< "$out"; then
   ok "failed fetch is fatal, even with a resolvable stale ref"
 else bad "stale-ref after failed fetch" "rc=$rc last=$(printf '%s' "$out" | tail -1)"; fi
 

@@ -278,6 +278,7 @@ async fn a_deleted_agents_vault_requests_go_with_it() {
         let req = VaultRequest {
             id: format!("request-{uid}"),
             agent: uid.clone(),
+            agent_uid: String::new(),
             kind: "api-key".into(),
             label: "Example key".into(),
             why: "tests".into(),

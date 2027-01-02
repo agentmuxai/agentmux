@@ -25,8 +25,6 @@ fn start_sensitive_requests(state: &AppState) {
 pub fn install_state_hooks(state: &AppState) {
     // Before anything can be received: a file sent from elsewhere needs the store.
     crate::server::attachments::start(state);
-    // The relay's delivery path reaches the server's holds and file steps through this, before anything is claimed.
-    crate::server::muxbus_hooks::install();
     // The controller code reaches the agent teardown through this, before any controller runs.
     crate::sagas::teardown_hooks::install();
     start_sensitive_requests(state);
@@ -64,6 +62,8 @@ pub fn install_state_hooks(state: &AppState) {
     crate::server::jekt_held_summary::install(state);
     // A routine message that came by the relay waits for a session gone cold, as a local one does (#2263).
     crate::server::jekt_cold::install(state);
+    // The relay's delivery path reaches the server's holds, records and file steps through this, and claims nothing before it.
+    crate::server::muxbus_hooks::install(state);
     // A parked agent no pane shows is sent the input held for it while its model API was out.
     crate::server::held_input::install(state);
 
@@ -236,6 +236,7 @@ fn spawn_spend_services(state: &AppState) {
     crate::server::assistant::start(state.clone());
     crate::server::app_api::away_connector::start(state.clone());
     crate::server::app_api::factory_waiting::start(state.clone());
+    crate::server::app_api::factory_starts::start(state.clone());
 }
 
 /// Background-task rows end when their command exits, whose process is gone, or that nothing has reported on for a day
@@ -548,13 +549,14 @@ pub fn announce_ready(
 
     crate::boot_timing::log_summary();
 
-    // A Headless's copy of the previous version's data is its own once this version has served for a while.
+    // The copy of the previous version's data is this version's own once it has served for a while.
     let data_dir = crate::backend::base::get_mux_data_dir();
     tokio::spawn(async move {
         // A Move in request answered in another version since this one last ran is not offered here again.
         let here = data_dir.clone();
         let _ = tokio::task::spawn_blocking(move || crate::backend::move_in::vault_store::take_settled_elsewhere(&here)).await;
-        tokio::time::sleep(crate::migrations::carry_forward::CONFIRM_AFTER).await;
+        let hostless = agentmux_common::server_kind::server_kind().is_hostless();
+        tokio::time::sleep(crate::migrations::carry_started::confirm_after(&data_dir, hostless)).await;
         let _ = tokio::task::spawn_blocking(move || crate::migrations::carry_forward::confirm_copy(&data_dir)).await;
     });
 

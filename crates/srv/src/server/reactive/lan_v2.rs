@@ -333,7 +333,8 @@ async fn wrap_for_peer_inner(
             Err(e) => tracing::warn!(msg = %msgid, error = %e, "[lan_v2] could not take the conversation number: the message goes to this peer without one"),
         }
     }
-    let quote = crate::backend::jekt_quotes::for_send(&signer, terms.quote_of, &msgid, &req.target_agent, ts, Some(&instance.private_key));
+    let known_as = crate::server::lan_pairing::known_as_at(state, peer_auth_key);
+    let quote = crate::backend::jekt_quotes::for_send_as(&signer, terms.quote_of, &msgid, &req.target_agent, ts, Some(&instance.private_key), known_as.as_deref());
     // The signed chain of what the agent acts on, made from this machine's record of the delivery (Jekt 2.2): a message that asks for a
     // sensitive action is not sent without it.
     let chain = match crate::backend::jekt_chain::for_send(&signer, &terms, &msgid, &req.target_agent, ts, Some(&instance.private_key)) {

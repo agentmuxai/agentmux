@@ -5,8 +5,8 @@
  * The agent pane's right-click menu (`AgentViewModel.getBodyContextMenuItems`):
  * Find, Agent History and Quick Fork for the pane's conversation and Shut down, the one act
  * that ends the agent (closing the pane keeps it running), stay at the top; the
- * agent's own settings are under "More", the very last row of the menu, below the pane's
- * "Pin to window tab" (`agentBodyMenuTail`): Seat…, Move to computer…, Container limits…,
+ *  agent's own settings are under "More", the very last row of the menu (`agentBodyMenuTail`):
+ *  Seat…, Move to computer…, Container limits…,
  * Personal memory, and the "without asking" toggles ("Starts agents without asking" is
  * its Always allow, taken back here). The pane header has no
  * button of its own (SPEC_DROP_THE_AGENT_STASH_2026_10_24.md, D6). What the pane shows
@@ -70,8 +70,7 @@ export function agentBodyMenuItems(host: AgentBodyMenuHost): ContextMenuItem[] {
     ];
 }
 
-/** "More": the agent's own settings, the last row of the menu (below "Pin to window tab"). Nothing for a quick-launch
- *  pane, whose agent has no saved definition. */
+/** "More": the agent's own settings. Nothing for a quick-launch pane, whose agent has no saved definition. */
 export function agentBodyMenuTail(host: AgentBodyMenuHost): ContextMenuItem[] {
     const agentId = menuAgentId(host);
     if (!agentId || !host.hasDefinition) return [];

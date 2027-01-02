@@ -5,7 +5,7 @@ import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useNodePeek } from "./useNodePeek";
 import * as pointerDragState from "@/app/util/pointer-drag-state";
-import { beginDrag, endDrag } from "@/app/drag/drag-session";
+import { beginDrag, blockHoverPanels, endDrag } from "@/app/drag/drag-session";
 import { setOpenMenuAt } from "@/app/util/menu-at-open";
 
 describe("useNodePeek", () => {
@@ -55,6 +55,29 @@ describe("useNodePeek", () => {
             expect(peek.isPeeking()).toBe(true);
             peek.handlePeekLeave();
             expect(peek.isPeeking()).toBe(false);
+            dispose();
+        });
+    });
+
+    it("closes when a layout mutation moves the row without a mouseleave", () => {
+        createRoot((dispose) => {
+            const peek = useNodePeek(50);
+            peek.handlePeekEnter();
+            vi.advanceTimersByTime(50);
+            expect(peek.isPeeking()).toBe(true);
+            blockHoverPanels();
+            expect(peek.isPeeking()).toBe(false);
+            dispose();
+        });
+    });
+
+    it("still opens on a normal hover after a layout mutation", () => {
+        createRoot((dispose) => {
+            const peek = useNodePeek(50);
+            blockHoverPanels();
+            peek.handlePeekEnter();
+            vi.advanceTimersByTime(50);
+            expect(peek.isPeeking()).toBe(true);
             dispose();
         });
     });

@@ -44,6 +44,8 @@ export function isProviderBusy(meta: Record<string, unknown> | null | undefined)
 
 export interface AgentUnavailable {
     reason: UnavailableReason;
+    /** Signed out because this API key was rejected: who issued it, as a person says it. */
+    key?: string;
     /** There is no sign-in to use (none yet, or one that has gone blank): no request was refused. */
     notSignedIn?: true;
     /** The route's balance stopped it, not a plan's quota: its time is only when a message may try again. */
@@ -61,6 +63,20 @@ export const NOT_SIGNED_IN_TITLE = "Not signed in";
 
 /** Srv's title for an agent with no account linked at spawn time (`failure.rs` `NO_ACCOUNT_LINKED_TITLE`). */
 export const NO_ACCOUNT_LINKED_TITLE = "No account linked";
+
+/**
+ * Whether the provider refused this API key: its account is marked so, or a turn was refused on it. The one rule for every
+ * surface that says "rejected". A signed-out agent for another reason (no sign-in found, a key that could not be read) is
+ * not one: the person would replace a good key.
+ */
+export function keyWasRefused(
+    accountStatus: string | undefined,
+    failure: { code?: unknown; title?: unknown; turnAttempted?: boolean } | null | undefined
+): boolean {
+    if (accountStatus === "invalid" || accountStatus === "expired") return true;
+    if (failure?.code !== "auth" || failure.turnAttempted === false) return false;
+    return failure.title !== NOT_SIGNED_IN_TITLE && failure.title !== NO_ACCOUNT_LINKED_TITLE;
+}
 
 /**
  * Why the agent can't start a turn, or `null` when it can. A turn in flight wins: it is

@@ -74,6 +74,8 @@ pub struct CliNativeReader {
     /// Messages handed to the model whose turn has not ended, by frame uuid.
     inbound: BoundedMap<Event>,
     seen: VecDeque<String>,
+    /// The CLI is compacting its context: what it writes of the model then is not the model acting on a message.
+    compacting: bool,
 }
 
 /// A map that forgets its oldest entry past [`REMEMBERED`].
@@ -101,9 +103,19 @@ impl<T> BoundedMap<T> {
 }
 
 impl CliNativeReader {
+    /// The turn ended ([`SentPrompts::turn_ended`]).
+    pub fn turn_ended(&self, refused: bool) {
+        self.sent.turn_ended(refused);
+    }
+
+    /// Any line of the CLI's output.
+    pub fn wrote(&self) {
+        self.sent.wrote();
+    }
+
     /// `sent`: the user turns srv writes to this CLI.
     pub fn new(block_id: &str, sent: SentPrompts) -> Self {
-        Self { block_id: block_id.to_string(), sent, sends: BoundedMap::new(), inbound: BoundedMap::new(), seen: VecDeque::new() }
+        Self { block_id: block_id.to_string(), sent, sends: BoundedMap::new(), inbound: BoundedMap::new(), seen: VecDeque::new(), compacting: false }
     }
 
     /// Reads one stdout frame.
@@ -126,7 +138,9 @@ impl CliNativeReader {
         if let Some((uuid, state)) = frame::lifecycle(v) {
             match state {
                 Lifecycle::Read => self.sent.read(uuid),
-                _ => self.sent.done_with(uuid),
+                Lifecycle::Started => self.sent.started(uuid),
+                Lifecycle::Completed => self.sent.done_with(uuid),
+                Lifecycle::Cancelled => self.sent.cancelled(uuid),
             }
             if state == Lifecycle::Completed {
                 if let Some(read) = self.inbound.remove(uuid) {
@@ -141,6 +155,13 @@ impl CliNativeReader {
             }
             // Asked for by srv, for itself.
             return Disposition::Drop;
+        }
+        if frame::calls_a_tool(v) {
+            self.sent.acted();
+        }
+        self.compacting = frame::compaction(v).unwrap_or(self.compacting);
+        if !self.compacting && frame::model_output(v) {
+            self.sent.worked();
         }
         for call in frame::send_calls(v) {
             self.sends.insert(call.tool_use_id.clone(), call);
@@ -301,7 +322,7 @@ mod tests {
     fn the_clis_state_is_for_srv_only_and_ends_what_it_had_read() {
         let sent = SentPrompts::default();
         let record = crate::backend::message_origin::RecordOrigin::new(crate::backend::message_origin::MessageOrigin::user());
-        let [read, written] = ["read", "written"].map(|text| sent.keep(&json!({"type":"user","uuid":text,"message":{"role":"user","content":text}}).to_string(), &record, None));
+        let [read, written] = ["read", "written"].map(|text| sent.keep(&json!({"type":"user","uuid":text,"message":{"role":"user","content":text}}).to_string(), &record, None, 0));
         assert!(read.contains("read") && written.contains("written"));
         let (env, mut r) = (Fake::new(), CliNativeReader::new("block-me", sent.clone()));
         r.observe(&json!({"type":"command_lifecycle","command_uuid":"before","state":"started"}), &env);

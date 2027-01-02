@@ -9,7 +9,8 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type 
 import { Button, IconButton, MenuTrigger, Select, SidePanel, TextArea } from "@/app/element/ui";
 import { tip } from "@/app/element/tip";
 import { t as tr } from "@/app/i18n/i18n";
-import { createBlock } from "@/app/store/block-layout-actions";
+import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
+import { createNewPaneBlock } from "@/app/store/block-layout-actions";
 import { openLink } from "@/app/store/misc-utils";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -25,6 +26,7 @@ import { DrawerMedia } from "./kanban-media";
 import { DrawerPrs } from "./kanban-prs";
 import { stagesOfBoard, type KanbanStage } from "./kanban-stages";
 import { DrawerTokens } from "./kanban-tokens";
+import { TaskTime } from "./task-timeline";
 import { Linkified } from "@/app/links/linkified";
 import { holdPlace, markPlace } from "@/app/deeplinks/place-mark";
 import { agentStateWords, AgentChip } from "./kanban-card";
@@ -38,6 +40,7 @@ import type {
     KanbanAfter,
     KanbanAgent,
     KanbanBoardInfo,
+    KanbanEpic,
     KanbanEvent,
     KanbanTask,
     KanbanTaskDetail,
@@ -146,6 +149,11 @@ interface DrawerProps {
     onClose: () => void;
     onOpenAgent: (blockId: string) => void;
     onOpenTask: (id: string) => void;
+    /** The epic this task is in. */
+    epic?: KanbanEpic;
+    onEpicChanged?: () => void;
+    /** The epics could not be read, so this task may be in one and not say so. */
+    epicUnread?: boolean;
     /** A link opened this task (kanban-section-state.ts `linked`): its place is shown once, then `onPlaced`. */
     place?: { focus: boolean } | null;
     onPlaced?: () => void;
@@ -208,6 +216,7 @@ interface DrawerState {
     specUnlocks: () => string;
     runningAgents: () => KanbanAgent[];
     act: (req: KanbanActRequest) => Promise<KanbanActResult | null>;
+    refused: () => string | undefined;
     prAct: (req: KanbanActRequest) => Promise<KanbanActResult | null>;
     takeBack: (req: KanbanActRequest) => Promise<void>;
     /** The board it would move to, waiting for the operator's yes because moving drops its dependencies. */
@@ -273,7 +282,7 @@ function createDrawerState(props: DrawerProps): DrawerState {
     const [giveTo, setGiveTo] = createSignal("");
     // Cancelling a spec: its build is cancelled too, unless unticked (then held).
     const [cancelBuild, setCancelBuild] = createSignal(true);
-    const openFollowers = () => (isResearchKind(t().kind) ? waitingChain(t(), props.model.board()?.tasks ?? []) : []);
+    const openFollowers = () => (isResearchKind(t().kind) ? waitingChain(t(), props.model.everything()?.tasks ?? []) : []);
     // The document a task wrote, or, for a build, the one its spec wrote.
     const docs = () => {
         const own = t().card.doc ? [{ label: "", path: t().card.doc as string }] : [];
@@ -297,9 +306,17 @@ function createDrawerState(props: DrawerProps): DrawerState {
             : "";
     const runningAgents = () => agentsByRecentUse(props.agents.filter((a) => a.state !== "stopped" && a.state !== "gone"));
 
+    // Why the last move was refused, shown where the operator pressed: the board's own line is behind the drawer.
+    const [refusal, setRefusal] = createSignal<{ id: string; words: string } | null>(null);
+    const refused = () => (refusal()?.id === t().id ? refusal()?.words : undefined);
+
     const act = async (req: KanbanActRequest) => {
         setBusy(true);
-        const res = await props.model.act({ id: t().id, ...req });
+        setRefusal(null);
+        const id = t().id;
+        const res = await props.model.act({ id, ...req });
+        const words = res === null ? props.model.error() : null;
+        if (words) setRefusal({ id, words });
         setBusy(false);
         if (res) setText("");
         return res;
@@ -330,7 +347,7 @@ function createDrawerState(props: DrawerProps): DrawerState {
     return {
         props, t, detail, whole, text, setText, startOn, setStartOn, busy, confirming, setConfirming, giveTo, setGiveTo,
         cancelBuild, setCancelBuild, openFollowers, docs, column, heldByAgent, otherAgents, specUnlocks,
-        runningAgents, act, prAct, takeBack, moving, setMoving, moveToBoard, stages,
+        runningAgents, act, refused, prAct, takeBack, moving, setMoving, moveToBoard, stages,
     };
 }
 
@@ -444,7 +461,7 @@ function DrawerDocs(props: { m: DrawerState }): JSX.Element {
                                 density="compact"
                                 tone="quiet"
                                 icon="file-lines"
-                                onClick={() => void createBlock({ meta: { view: "editor", file: d.path } })}
+                                onClick={() => void createNewPaneBlock({ meta: { view: "editor", file: d.path } })}
                             >
                                 {tr("kanban.drawer.open")}
                             </Button>
@@ -723,6 +740,13 @@ function DrawerActions(props: { m: DrawerState }): JSX.Element {
             <StartRows m={props.m} />
             <WordsBox m={props.m} />
             <MoveButtons m={props.m} />
+            <Show when={props.m.refused()}>
+                {(why) => (
+                    <div class="warden-manager-error" role="alert">
+                        {why()}
+                    </div>
+                )}
+            </Show>
             <MoveToBoardRows m={props.m} />
         </section>
     );
@@ -746,6 +770,7 @@ function DrawerHistory(props: { m: DrawerState }): JSX.Element {
 export function KanbanDrawer(props: DrawerProps): JSX.Element {
     const m = createDrawerState(props);
     let panel: HTMLElement | undefined;
+    const hold = holdUnsaved(() => (m.text().trim() ? tr("unsaved.note") : null));
     createEffect(
         on(
             () => props.place,
@@ -759,7 +784,10 @@ export function KanbanDrawer(props: DrawerProps): JSX.Element {
     );
     return (
         <SidePanel
-            ref={(el) => (panel = el)}
+            ref={(el) => {
+                panel = el;
+                hold(el);
+            }}
             class="kanban-drawer"
             label={tr("kanban.drawer.taskLabel", { ref: refOf(m.t()).replace(/^#/, "") })}
             lead={
@@ -777,6 +805,26 @@ export function KanbanDrawer(props: DrawerProps): JSX.Element {
             onClose={m.props.onClose}
         >
             <DrawerFacts m={m} />
+            <Show when={props.epicUnread}>
+                <div class="kanban-drawer__row" role="alert">
+                    {tr("kanban.epics.taskUnread")}
+                </div>
+            </Show>
+            <Show when={props.epic}>
+                {(epic) => (
+                    <div class="kanban-drawer__row">
+                        <span>{tr("kanban.epics.partOf", { ref: epic().epic_ref, name: epic().name })}</span>
+                        <Button
+                            density="compact"
+                            tone="quiet"
+                            busy={m.busy()}
+                            onClick={() => m.act({ action: "epic_take_out", id: props.task.id }).then(() => props.onEpicChanged?.())}
+                        >
+                            {tr("kanban.epics.takeOut")}
+                        </Button>
+                    </div>
+                )}
+            </Show>
             <DrawerAbout m={m} />
 
             <KanbanAfterSection model={props.model} task={m.t()} onOpen={props.onOpenTask} />
@@ -786,6 +834,14 @@ export function KanbanDrawer(props: DrawerProps): JSX.Element {
             <DrawerResult m={m} />
             <DrawerGateMarks marks={m.detail()?.gate_marks ?? []} now={props.now} />
             <DrawerActions m={m} />
+            <Show when={m.detail()?.task.steps}>
+                {(steps) => (
+                    <section class="kanban-drawer__section">
+                        <h4>{tr("kanban.time.title")}</h4>
+                        <TaskTime steps={steps()} stages={m.stages()} now={props.now} />
+                    </section>
+                )}
+            </Show>
             <DrawerHistory m={m} />
         </SidePanel>
     );

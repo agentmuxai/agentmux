@@ -96,7 +96,7 @@ export function beginDrag(kind: DragKind, source?: DragSource, payload?: DragPay
         startedAt: Date.now(),
     };
     setCurrent(s);
-    if (ELEMENT_DRAG_KINDS.includes(kind)) for (const listener of elementStartListeners) listener();
+    if (ELEMENT_DRAG_KINDS.includes(kind)) blockHoverPanels();
     return s;
 }
 
@@ -139,12 +139,18 @@ export function hoverPanelMayOpen(): boolean {
 }
 
 /**
- * Called when the mode starts, for what is not reactive (a panel that has to be shut now: an open tooltip, a peek and
- * its timers). Returns what unsubscribes. A panel is not opened again by the end of the mode: the pointer decides that.
+ * Called when the mode starts, or before a layout mutation moves a trigger, for what is not reactive (a panel that has
+ * to be shut now: an open tooltip, a peek and its timers). Returns what unsubscribes. A panel is not opened again by
+ * the end of the mode: the pointer decides that.
  */
 export function onHoverPanelsBlocked(listener: () => void): () => void {
     elementStartListeners.add(listener);
     return () => elementStartListeners.delete(listener);
+}
+
+/** Close hover panels before a layout mutation moves their trigger without a leave event. */
+export function blockHoverPanels(): void {
+    for (const listener of elementStartListeners) listener();
 }
 
 /** A `kind` drag has started and its source hasn't released it yet. */

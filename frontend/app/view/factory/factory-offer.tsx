@@ -12,7 +12,6 @@ import { t } from "@/app/i18n/i18n";
 import { getSettingPref } from "@/app/store/ui-pref";
 
 import {
-    factoryOfferReachVisible,
     factoryOfferVisible,
     FACTORY_DOCS_URL,
     openFactoryOfferDocs,
@@ -164,20 +163,6 @@ export function FactoryOfferSlot() {
     return (
         <Show when={factoryOfferVisible(stored())}>
             <FactoryOfferLive mode="card" />
-        </Show>
-    );
-}
-
-/** The Factory pane's empty state, and the palette's "Set up a factory" place. */
-export function FactoryOfferReach(props: {
-    ledger: { factory?: unknown } | null;
-    creating: boolean;
-    forced: boolean;
-    onMade: (slug: string, summary: string) => unknown;
-}) {
-    return (
-        <Show when={factoryOfferReachVisible(props)}>
-            <FactoryOfferLive mode="reach" onMade={props.onMade} />
         </Show>
     );
 }

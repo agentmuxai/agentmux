@@ -11,6 +11,7 @@ fn req(id: &str, label: &str) -> VaultRequest {
     VaultRequest {
         id: id.into(),
         agent: "Agent1".into(),
+        agent_uid: String::new(),
         kind: "login".into(),
         label: label.into(),
         why: "sign in to the staging site".into(),
@@ -57,7 +58,7 @@ fn a_request_is_there_after_a_restart_with_what_the_person_saw() {
     let r = started(&store);
     let list = r.list();
     // Its agent has no pane yet, so it names none.
-    assert_eq!(list, [VaultRequest { block_id: String::new(), pane: String::new(), requested_ms: list[0].requested_ms, ..req("q1", "Staging admin") }]);
+    assert_eq!(list, [VaultRequest { agent_uid: "uid-1".into(), block_id: String::new(), pane: String::new(), requested_ms: list[0].requested_ms, ..req("q1", "Staging admin") }]);
     assert!(r.moved("uid-1", "pane-2"));
     assert_eq!((r.list()[0].pane.as_str(), r.list()[0].block_id.as_str()), ("pane-2", ""));
     assert!(!r.moved("uid-1", "pane-2"), "nothing changed");

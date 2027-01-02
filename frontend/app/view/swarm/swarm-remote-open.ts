@@ -14,12 +14,13 @@
  * the host's name alone, which two machines may share.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { openRemotePane } from "@/app/view/agent/open-remote-pane";
 import type { RemoteComputerInfo } from "@/types/rpc/RemoteComputerInfo";
 import type { RemotePaneAskResult } from "@/types/rpc/RemotePaneAskResult";
-import type { RemoteRow } from "./swarm-remote";
+import { isOpenable, type RemoteRow } from "./swarm-remote";
 
 /** What the click goes through, so a test can stand in for srv and the layout. */
 export interface RemoteOpenDeps {
@@ -38,9 +39,15 @@ export const realOpenDeps: RemoteOpenDeps = {
     open: (computer, agent, opts) => openRemotePane({ computer, agent }, opts),
 };
 
-/** A row that can be opened: an agent of a computer on the LAN that was seen lately. */
-export function isOpenable(row: RemoteRow): boolean {
-    return row.section.tier === "lan" && !row.section.stale;
+export { isOpenable };
+
+/** What stands in the way of an outcome, in words; empty when nothing does, and for `unpaired`. */
+export function standingWords(outcome: RemoteOpenOutcome | undefined, host: string): string {
+    if (outcome?.kind === "not_ticked") return t("swarm.remote.tickThere", { host });
+    if (outcome?.kind === "blocked") return t("swarm.remote.blocked", { host });
+    if (outcome?.kind !== "unreached") return "";
+    const cant = t("connectivity.cantReach", { list: host });
+    return outcome.port ? `${cant} ${t("lanPairing.allowPort", { port: String(outcome.port) })}` : cant;
 }
 
 export type RemoteOpenOutcome =

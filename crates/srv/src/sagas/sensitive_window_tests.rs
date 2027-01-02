@@ -168,6 +168,30 @@ async fn an_op_with_no_prompt_answer_or_level_facts_carries_none_of_the_three() 
     assert_eq!(row.standing, Some(false));
 }
 
+/// What the computer sleeping, or srv being suspended, looks like to a countdown's task: it runs long after its time,
+/// and before whatever the person pressed meanwhile is read.
+async fn stand_still() {
+    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    std::thread::sleep(std::time::Duration::from_millis(2_500));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+}
+
+#[tokio::test]
+async fn a_veto_pressed_while_srv_stood_still_wins() {
+    let _turn = TEST_RUNNER_TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let state = test_state();
+    let ran = Arc::new(AtomicUsize::new(0));
+    register_runner("tower_pair", counting_runner(&ran, Ok(())));
+    let id = approved("tower_pair", &[("device", "phone")]);
+    open(&state, &id, Duration::from_millis(100)).unwrap();
+    stand_still().await;
+    let waiting = status(&id).unwrap();
+    assert_eq!(waiting.status, "pending", "nobody has had the chance to veto it");
+    assert!(waiting.deadline_ms >= now_ms() + 10_000, "a new countdown, which the banner shows");
+    assert_eq!(veto(&state, &id), "vetoed");
+    assert_eq!(ran.load(Ordering::SeqCst), 0);
+}
+
 #[tokio::test]
 async fn approving_now_skips_the_wait() {
     let state = test_state();
@@ -204,7 +228,7 @@ async fn it_cannot_be_vetoed_once_it_is_under_way() {
     let id = reg.request("u-asker", "asker", "vault_always_allow", &facts(&[("entry", &unique), ("kind", "login")]), "", now_ms()).unwrap().id;
     reg.approve(&id, "super", now_ms()).unwrap();
     open(&state, &id, Duration::from_millis(10)).unwrap();
-    started.notified().await;
+    tokio::time::timeout(Duration::from_secs(10), started.notified()).await.expect("the operation never started");
     assert_eq!(status(&id).unwrap().status, "proceeding");
     assert_eq!(veto(&state, &id), "too_late");
     release.notify_one();
@@ -447,6 +471,10 @@ mod decide {
     /// is the same veto.
     #[tokio::test]
     async fn a_veto_shows_while_the_database_is_locked() {
+        // The registry keeps the file for good, and from then on no agent of another test's request is found in it.
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
         let mut h = harness(RpcContext::operator_for_tests());
         let state = h.state.clone();
         // Kept: the registry is this process's, and goes on using the file.

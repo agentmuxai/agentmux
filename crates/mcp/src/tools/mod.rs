@@ -76,6 +76,7 @@ mod vault_tool;
 mod widget_tool;
 mod widgets;
 mod work;
+mod work_epics;
 mod zoom_tool;
 mod debug_tool;
 

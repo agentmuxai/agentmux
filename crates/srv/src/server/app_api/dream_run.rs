@@ -24,12 +24,13 @@ use crate::backend::memory::dream_proposal::{MemoryFile, Source};
 use crate::backend::memory::pollination_receive::Offered;
 use crate::backend::model_gateway::bedrock;
 use crate::backend::memory::native_files::{agent_dream_account, DreamAccount};
-use crate::backend::memory::dream_runner::{run_with, CallFailed, Checker, CheckerPrice, End, ModelAnswer, Pass};
+use crate::backend::memory::dream_runner::{run_with, CallFailed, Checker, CheckerPrice, End, ModelAnswer, Pass, Short};
 use crate::backend::memory::dream_schedule::{hold, pick, verdict, Candidate, Signals, Verdict};
 use crate::backend::move_in::dream as move_in_dream;
 use crate::backend::storage::agent_native_memory_versions::content_hash;
 use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dream};
 use crate::backend::storage::store::Store;
+use crate::server::assistant::dream_ask::MAX_PROMPT;
 use crate::server::model_oneshot::{ask_once, family_of, Answer, OneShot};
 
 pub(crate) const SETTING_ENABLED: &str = "dreams:enabled";
@@ -58,8 +59,9 @@ pub(crate) const BEDROCK_CHECKER: &str = "openai.gpt-oss-120b-1:0";
 pub(super) const MAX_OUTPUT_TOKENS: u32 = 12_000;
 /// How many of the newest dreams a round of the loop looks at: the queue and what is running.
 const RECENT_DREAMS: usize = 500;
-/// How often the loop looks for agents whose nightly sweep is due (the sweep is once per local day; this only bounds the looking).
-const NIGHTLY_SCAN_EVERY_MS: i64 = 10 * 60_000;
+/// How often the loop looks for passes the schedule should queue: the nightly sweep's (once per local day; this only bounds
+/// the looking), and those of an idle agent or of a memory that has built up.
+const SCHEDULE_SCAN_EVERY_MS: i64 = 10 * 60_000;
 
 /// Whether the agent's memory changed since its last pass. A memory that cannot be told (a store error) counts as changed,
 /// so a fault never keeps a pass from running; the error is logged.
@@ -68,6 +70,13 @@ fn memory_changed_or_assume(state: &AppState, agent_id: &str) -> bool {
         tracing::warn!(agent = %agent_id, "dream.run: could not tell whether the memory changed: {e}");
         true
     })
+}
+
+/// Whether the agent is in a turn now.
+fn agent_mid_turn(state: &AppState, agent_id: &str) -> bool {
+    crate::server::availability_view::block_of_uid(state.reactive_handler, agent_id)
+        .and_then(|block_id| crate::backend::blockcontroller::get_controller(&block_id))
+        .is_some_and(|c| c.get_runtime_status().turn_active)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -413,7 +422,8 @@ where
         .iter()
         .map(|(d, _, files)| Candidate {
             dream: d,
-            agent_mid_turn: false,
+            // Only an idle agent's pass waits for a turn to end.
+            agent_mid_turn: d.trigger_kind == trigger::IDLE && agent_mid_turn(state, &d.agent_id),
             memory_changed: memory_changed_or_assume(state, &d.agent_id),
             // A lessons pass has new text to read whatever the memory did: its sessions are the entries found since.
             new_session_text: d.trigger_kind == trigger::LESSONS,
@@ -567,10 +577,12 @@ where
         pointers: &pointers,
         routing,
         global_titles: &global_titles,
+        short: None,
     };
     let extra = state.config_watcher.get_settings().extra;
     let proposer_runner = super::dream_run_record::proposer(&extra, via, &model);
-    let walked = super::dream_walk::context(state, settings, dream, &extra, !sessions.is_empty(), now_ms).map(|c| std::sync::Arc::new(c.with_own_account(own)));
+    let (walked, short) = walk_of(state, settings, dream, &extra, &pass, own, now_ms);
+    let pass = Pass { short: short.as_deref(), ..pass };
     let second = second.filter(|_| walked.is_none());
     let proposer_priced = via == Via::Bedrock && bedrock_price(&model).is_some();
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
@@ -611,6 +623,22 @@ where
     }
     apply_if_checked(state, &dream.id, &end);
     Ok(end)
+}
+
+/// The walk of the pass's group, when its agent is in one that lists proposers, and the shorter prompt of the pass when one of
+/// them is a connected assistant: it can be shown less than the pass's caps allow, and the other runners still get the whole.
+fn walk_of(
+    state: &AppState,
+    settings: &Settings,
+    dream: &Dream,
+    extra: &std::collections::HashMap<String, serde_json::Value>,
+    pass: &Pass<'_>,
+    own: super::dream_harness_call::OwnAccount,
+    now_ms: i64,
+) -> (Option<std::sync::Arc<super::dream_walk::Ctx>>, Option<std::sync::Arc<Short>>) {
+    let Some(walk) = super::dream_walk::context(state, settings, dream, extra, !pass.sessions.is_empty(), now_ms) else { return (None, None) };
+    let short = walk.asks_assistant().then(|| Short::of(pass, MAX_PROMPT)).flatten().map(std::sync::Arc::new);
+    (Some(std::sync::Arc::new(walk.with_own_account(own).with_short(short.clone()))), short)
 }
 
 /// What makes a pass's second check: the makers and model its verdicts carry, whether it applies on its own, and the pass's own
@@ -1023,18 +1051,19 @@ fn read_live(now_ms: i64) -> Live {
     Live { person_active: person_active(super::person_activity::last_typed_ms(), now_ms), host_under_load: busy }
 }
 
-/// Queue the nightly sweeps that are due, at most once in `NIGHTLY_SCAN_EVERY_MS`. A scan that finds the queue full of the same
-/// agents again adds nothing: each agent has one sweep a local day and none while one of its dreams is open.
-fn scan_for_nightly(state: &AppState, now_ms: i64) {
+/// Queue the passes the schedule calls for, at most once in `SCHEDULE_SCAN_EVERY_MS`. A scan that finds the same agents again
+/// adds nothing: none gets a second dream while one is open.
+fn scan_for_due(state: &AppState, now_ms: i64) {
     static LAST_SCAN_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
     let last = LAST_SCAN_MS.load(std::sync::atomic::Ordering::Relaxed);
-    if last != i64::MIN && now_ms.saturating_sub(last) < NIGHTLY_SCAN_EVERY_MS {
+    if last != i64::MIN && now_ms.saturating_sub(last) < SCHEDULE_SCAN_EVERY_MS {
         return;
     }
     LAST_SCAN_MS.store(now_ms, std::sync::atomic::Ordering::Relaxed);
-    let queued = super::dream_triggers::queue_nightly(state, now_ms);
+    // The night's sweep first: at night a pass is recorded as the sweep's.
+    let queued = super::dream_triggers::queue_nightly(state, now_ms) + super::dream_triggers::queue_by_activity(state, now_ms);
     if queued > 0 {
-        tracing::info!(queued, "dream nightly: queued the sweeps that are due");
+        tracing::info!(queued, "dream schedule: queued the passes that are due");
     }
 }
 
@@ -1081,7 +1110,7 @@ pub(crate) async fn tick(state: &AppState) {
     if ended > 0 {
         tracing::warn!(ended, "dream pass: ended passes that ran past the limit");
     }
-    scan_for_nightly(state, now);
+    scan_for_due(state, now);
     // The round of passes runs on a task of its own: a pass that waits for an assistant to claim its task (hours, at most)
     // must not hold the sweep or the nightly scan, and the next round starts a pass again at once.
     // One round holds the loop's slot while it is busy (a round hands it on when its pass starts to wait for an assistant), so a
@@ -1144,3 +1173,7 @@ pub(crate) fn dream_now(state: &AppState, agent_id: &str, now_ms: i64) -> Result
 #[cfg(test)]
 #[path = "tests/dream_run_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/dream_standin_tests.rs"]
+mod standin_tests;

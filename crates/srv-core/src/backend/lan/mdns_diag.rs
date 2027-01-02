@@ -47,6 +47,7 @@ pub fn probe_bind(ip: Ipv4Addr) -> Result<(), BindFailure> {
     #[cfg(unix)]
     sock.set_reuse_port(true).map_err(|e| fail("reuse-port", e))?;
     let any = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, MDNS_PORT);
+    super::reachable::opening("the mDNS bind check");
     sock.bind(&any.into()).map_err(|e| fail("bind", e))?;
     sock.join_multicast_v4(&MDNS_GROUP, &ip).map_err(|e| fail("join-group", e))?;
     sock.set_multicast_if_v4(&ip).map_err(|e| fail("set-multicast-if", e))?;
@@ -359,6 +360,9 @@ mod tests {
     /// with the OS's own error code. This is the failure the diagnosis exists to name.
     #[test]
     fn an_exclusive_holder_makes_the_probe_fail_at_the_bind_step() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         let holder = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).unwrap();
         // Windows: an exclusive bind. Elsewhere: a plain bind with no reuse flags.
         #[cfg(windows)]
@@ -414,6 +418,9 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_holder_lookup_finds_this_process_on_the_port() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         let sock = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).unwrap();
         sock.set_reuse_address(true).unwrap();
         let any = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, MDNS_PORT);

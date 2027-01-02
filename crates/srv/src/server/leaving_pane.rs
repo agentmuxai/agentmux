@@ -11,7 +11,7 @@
 //! What another agent, a schedule or AgentMux sends meanwhile would start the agent there as well, and be cut off with it or keep
 //! it from leaving. It is kept too, and goes with the agent (`blockcontroller::waiting_others`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use super::agent_handlers::AgentTurnDeps;
@@ -43,18 +43,25 @@ impl Move {
 
 static LEAVING: LazyLock<Mutex<HashMap<String, Move>>> = LazyLock::new(Default::default);
 
-/// The panes a move took their agent from, until it comes back.
-static LEFT: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+/// The panes a move took their agent from, until it comes back, and that agent: the pane can be given another one since.
+static LEFT: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
 
-fn left() -> MutexGuard<'static, HashSet<String>> {
+fn left() -> MutexGuard<'static, HashMap<String, String>> {
     LEFT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// A move took the agent from pane `from` to pane `to`.
-pub(crate) fn moved(from: &str, to: &str) {
+/// A move took `agent` from pane `from` to pane `to`.
+pub(crate) fn moved(agent: &str, from: &str, to: &str) {
     let mut left = left();
     left.remove(to);
-    left.insert(from.to_string());
+    left.insert(from.to_string(), agent.to_string());
+}
+
+/// Whether a move took the agent that pane `block_id` is for.
+fn left_by_its_agent(deps: &AgentTurnDeps, block_id: &str) -> bool {
+    let Some(agent) = left().get(block_id).cloned() else { return false };
+    let block = deps.mstore.get::<Block>(block_id).ok().flatten();
+    block.and_then(|b| one_live_pane::agent_of(&deps.mstore, block_id, &b.meta)) == Some(agent)
 }
 
 fn leaving() -> MutexGuard<'static, HashMap<String, Move>> {
@@ -127,6 +134,7 @@ pub(crate) fn keep(block_id: &str, message: &str, from: &MessageOrigin, files: &
     if persons {
         going.kept.push((None, Typed { text: message.to_string(), files: files.to_vec(), ..Default::default() }));
     } else {
+        from.copy.queued();
         going.others.push(WaitingOther { text: message.to_string(), origin: from.clone(), files: files.to_vec(), notes: Vec::new(), recorded: resend, expires_at_ms });
     }
     tracing::info!(block_id, to = %going.to, persons, "sent to a pane its agent is leaving: it goes with the agent");
@@ -139,7 +147,13 @@ pub(crate) fn drop_queued_from(person_ids: &[String]) -> usize {
     let mut dropped = 0;
     for going in leaving().values_mut() {
         let before = going.others.len();
-        going.others.retain(|m| !m.from_person_in(person_ids));
+        going.others.retain(|m| {
+            let theirs = m.from_person_in(person_ids);
+            if theirs {
+                m.origin.copy.discarded();
+            }
+            !theirs
+        });
         dropped += before - going.others.len();
     }
     if dropped > 0 {
@@ -177,15 +191,15 @@ pub(crate) fn catch(deps: &AgentTurnDeps, cmd: &CommandAgentInputData) -> Option
     }
     // One held for an outage only from a pane the agent has left: a second pane that was refused names a holder too, and what
     // it holds is refused again and stays there.
-    if !persons || !(cmd.held == Some(true) || cmd.held_id.is_some() && left().contains(&cmd.blockid)) {
+    if !persons || !(cmd.held == Some(true) || cmd.held_id.is_some() && left_by_its_agent(deps, &cmd.blockid)) {
         return None;
     }
     let to = went_to(deps, &cmd.blockid)?;
     let box_of = deps.mstore.get::<Block>(&to).ok().flatten().map(|b| meta_get_string(&b.meta, "agentId", ""))?;
     tracing::info!(block_id = %cmd.blockid, to, "held by the window of a pane its agent has left: it goes after the agent");
-    let went = return_typed::hand_over(&deps.mstore, &deps.event_bus_gate, &deps.broker, &box_of, &cmd.blockid, &to, vec![typed()]);
+    let stayed = return_typed::hand_over(&deps.mstore, &deps.event_bus_gate, &deps.broker, &box_of, &cmd.blockid, &to, vec![typed()]);
     // The draft has no room for it: it is held here as before, and the window says so.
-    Some(if went { Ok(()) } else { Err(persistent::held_elsewhere_error(&to, false)) })
+    Some(if stayed.is_empty() { Ok(()) } else { Err(persistent::held_elsewhere_error(&to, false)) })
 }
 
 /// The pane the agent of `block_id` is in now, when it is not this one any more: the one that runs it. When none does, the
@@ -220,7 +234,7 @@ pub(crate) fn message_state(block_id: &str, message_id: &str) -> MessageState {
     }
     match blockcontroller::message_states::message_state(block_id, message_id) {
         MessageState::Returned if is_leaving(block_id) => MessageState::Starting,
-        MessageState::Returned if left().contains(block_id) => MessageState::Moved,
+        MessageState::Returned if left().contains_key(block_id) => MessageState::Moved,
         state => state,
     }
 }
@@ -247,9 +261,9 @@ mod tests {
         assert_eq!(state(), MessageState::Starting, "the agent can still stay");
         drop(leaving);
         assert_eq!(state(), MessageState::Returned, "it stayed: the words came back to this pane");
-        moved(from, to);
+        moved("states-left-agent", from, to);
         assert_eq!(state(), MessageState::Moved);
-        moved(to, from);
+        moved("states-left-agent", to, from);
         assert_eq!(state(), MessageState::Returned, "the agent is back");
     }
 }

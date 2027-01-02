@@ -230,6 +230,7 @@ partial list.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_CONNECTORS_AGENTMUX_TILE_2026_12_28`](SPEC_CONNECTORS_AGENTMUX_TILE_2026_12_28.md) | Connectors: one AgentMux tile | implemented | 2026-12-28 |  |
 | [`SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27`](SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27.md) | Connectors: one tile per vendor | active | 2026-12-27 |  |
 
 ### floating panes / drag-and-dock
@@ -293,6 +294,13 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_FRIENDLY_START_2026_12_31`](SPEC_FRIENDLY_START_2026_12_31.md) | SPEC: A friendlier start: the empty tab and the first start in one style | active | 2026-12-31 |  |
+| [`SPEC_KANBAN_EPICS_2026_12_31`](SPEC_KANBAN_EPICS_2026_12_31.md) | Epics in the Kanban | active | 2026-12-31 |  |
+| [`SPEC_ONE_RULE_EVERYTHING_ELSE_POINTS_TO_IT_2026_12_31`](SPEC_ONE_RULE_EVERYTHING_ELSE_POINTS_TO_IT_2026_12_31.md) | SPEC: Comments, specs, docs, tests and proofs stay in step: one rule, and everything else points to it | active | 2026-12-31 |  |
+| [`SPEC_FACTORY_STATUS_BAR_PILL_2026_12_30`](SPEC_FACTORY_STATUS_BAR_PILL_2026_12_30.md) | Spec: a Factory pill in the status bar | living | 2026-12-30 |  |
+| [`SPEC_RULES_IN_DOCS_ONE_LINE_IN_CODE_2026_12_30`](SPEC_RULES_IN_DOCS_ONE_LINE_IN_CODE_2026_12_30.md) | SPEC: A rule lives in a doc with its test, and the code has one line for it | active | 2026-12-30 |  |
+| [`SPEC_FACTORY_TEMPLATE_TRY_AFTER_MERGE_2026_12_29`](SPEC_FACTORY_TEMPLATE_TRY_AFTER_MERGE_2026_12_29.md) | SPEC: a factory template that tries each change after it merges | living | 2026-12-29 |  |
+| [`SPEC_FIRST_START_PROVIDER_THEN_FOREMAN_2026_12_28`](SPEC_FIRST_START_PROVIDER_THEN_FOREMAN_2026_12_28.md) | SPEC: First start: choose your AI, then the foreman is there and explains | active | 2026-12-28 |  |
 | [`SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27`](SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27.md) | Spec: Fleet rows, one wrapping line for the icon, name and every tag | implemented | 2026-12-27 |  |
 | [`SPEC_DEMO_MOCK_REPLIES_2026_12_26`](SPEC_DEMO_MOCK_REPLIES_2026_12_26.md) | Spec: the web demo answers you | living | 2026-12-26 |  |
 | [`SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26`](SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26.md) | Spec: One LAN pairing that carries a list of what the other computer may do | active | 2026-12-26 |  |
@@ -301,11 +309,13 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_FACTORY_RULES_2026_12_24`](SPEC_FACTORY_RULES_2026_12_24.md) | SPEC: Factory rules: every agent knows its role and how work runs, without being reminded | living | 2026-12-24 |  |
 | [`SPEC_RELEASE_FOLLOWERS_2026_12_24`](SPEC_RELEASE_FOLLOWERS_2026_12_24.md) | Spec: what follows a release by itself | active | 2026-12-24 |  |
 | [`SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24`](SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24.md) | Spec: Supervisor initiatives | active | 2026-12-24 |  |
+| [`SPEC_FACTORY_FROM_EXISTING_PARTS_2026_12_23`](SPEC_FACTORY_FROM_EXISTING_PARTS_2026_12_23.md) | Spec: a Factory built from the Kanban and the Drone, that works like the Drone | active | 2026-12-23 |  |
 | [`SPEC_PACK_FILE_2026_12_23`](SPEC_PACK_FILE_2026_12_23.md) | The pack file: read, check, sign and install | active | 2026-12-23 |  |
 | [`SPEC_KANBAN_DONE_MEANS_2026_12_22`](SPEC_KANBAN_DONE_MEANS_2026_12_22.md) | Spec: a Kanban task says what "done" means | living | 2026-12-22 |  |
 | [`SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22`](SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22.md) | Spec: the Supervisor, refined from what it has actually done | active | 2026-12-22 |  |
 | [`SPEC_VAULT_KEY_RESET_2026_12_22`](SPEC_VAULT_KEY_RESET_2026_12_22.md) | SPEC: A person can reset a lost Vault key | active | 2026-12-22 |  |
 | [`SPEC_SWARM_PANE_RENAMED_FLEET_2026_12_21`](SPEC_SWARM_PANE_RENAMED_FLEET_2026_12_21.md) | Spec: Rename the Swarm pane to Fleet | active | 2026-12-21 |  |
+| [`SPEC_TOOLCHAIN_UPDATES_WITHOUT_A_RELEASE_2026_12_21`](SPEC_TOOLCHAIN_UPDATES_WITHOUT_A_RELEASE_2026_12_21.md) | Spec: the Toolchain keeps models and provider tools current without a new release | active | 2026-12-21 |  |
 | [`SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20`](SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20.md) | Spec: an agent can report to more than one lead | active | 2026-12-20 |  |
 | [`SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20`](SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20.md) | SPEC: Dreams on any harness, model and credential, as drones: an Agents node, a Dream template and a Pollination template, recorded per pass | active | 2026-12-20 |  |
 | [`SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20`](SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md) | Spec: Drones own "When to run"; Jobs becomes Runs; prompt-only jobs become one-step drones | active | 2026-12-20 |  |
@@ -323,6 +333,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_ACCOUNT_MENU_ON_EVERY_HARNESS_2026_12_18`](SPEC_ACCOUNT_MENU_ON_EVERY_HARNESS_2026_12_18.md) | SPEC: one account menu on the agent pane's login chip for every harness that has accounts (Copilot first) | active | 2026-12-18 |  |
 | [`SPEC_COMMAND_PALETTE_REACH_ANYTHING_2026_12_18`](SPEC_COMMAND_PALETTE_REACH_ANYTHING_2026_12_18.md) | SPEC: Command palette reaches anything — every menu item, settings, and global search | implemented | 2026-12-18 |  |
 | [`SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18`](SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18.md) | Spec: one Drone pane: Jobs move into it, and the separate Jobs pane goes away | active | 2026-12-18 |  |
+| [`SPEC_NEW_PANE_PLACEMENT_SPLIT_BEST_FIT_2026_12_18`](SPEC_NEW_PANE_PLACEMENT_SPLIT_BEST_FIT_2026_12_18.md) | Spec: New panes use the best-fit split | active | 2026-12-18 |  |
 | [`SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17`](SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17.md) | SPEC: Channels fully isolated: nothing shared between channels, one explicit import instead | active | 2026-12-17 |  |
 | [`SPEC_NOTIFICATIONS_STATUS_BAR_ITEM_2026_12_17`](SPEC_NOTIFICATIONS_STATUS_BAR_ITEM_2026_12_17.md) | Spec: a notifications item in the status bar: the history of every toast, and notices raised at start | active | 2026-12-17 |  |
 | [`SPEC_WINDOWS_VAULT_KEY_ONLY_AGENTMUX_CAN_UNLOCK_2026_12_17`](SPEC_WINDOWS_VAULT_KEY_ONLY_AGENTMUX_CAN_UNLOCK_2026_12_17.md) | SPEC: Windows: the Vault key only AgentMux's own signed server can unlock | active | 2026-12-17 |  |

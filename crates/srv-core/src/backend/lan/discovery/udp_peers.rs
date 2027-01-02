@@ -61,6 +61,25 @@ pub(super) const PROBE_ON_MISS_RATE_LIMIT: std::time::Duration = std::time::Dura
 /// before the lookup gives up and answers as it would have without the probe.
 const PROBE_REFRESH_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
 
+/// A socket at `at`, once it can be had; `None` when `cancel` ends the wait first.
+async fn bind_when_free(at: std::net::SocketAddr, retry_every: std::time::Duration, cancel: &mut oneshot::Receiver<()>) -> Option<UdpSocket> {
+    let mut told = false;
+    loop {
+        match crate::backend::sockets::bind_udp(at) {
+            Ok(socket) => return Some(socket),
+            Err(e) if !told => {
+                tracing::debug!(port = at.port(), "UDP peer discovery waiting for its port (likely another local instance holds it): {e}");
+                told = true;
+            }
+            Err(_) => {}
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(retry_every) => {}
+            _ = &mut *cancel => return None,
+        }
+    }
+}
+
 /// State for probing a stale peer's last-known address on a lookup miss, and
 /// for logging a peer once when it crosses into staleness.
 #[derive(Default)]
@@ -535,21 +554,13 @@ impl LanDiscoveryController {
 }
 
 impl LanDiscovery {
-    /// Bind the discovery socket and run [`Self::udp_peer_loop_on`] over it. A
-    /// failed bind (most likely another local instance holds the port) is
-    /// logged at debug and ends the task; mDNS is unaffected.
-    pub(super) async fn udp_peer_loop(self: Arc<Self>, cancel: oneshot::Receiver<()>) {
-        let socket = match UdpSocket::bind(("0.0.0.0", DESKTOP_DISCOVERY_PORT)).await {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::debug!(
-                    port = DESKTOP_DISCOVERY_PORT,
-                    "UDP peer discovery not started (bind failed, likely another local instance \
-                     holds this port): {e}"
-                );
-                return;
-            }
-        };
+    /// Bind the discovery socket and run [`Self::udp_peer_loop_on`] over it. A port
+    /// that is taken is tried again until it is free: the daemon before this one may
+    /// still be closing its socket, or another local instance holds it.
+    pub(super) async fn udp_peer_loop(self: Arc<Self>, mut cancel: oneshot::Receiver<()>) {
+        crate::backend::lan::reachable::opening("the UDP peer discovery");
+        let at = std::net::SocketAddr::from((Ipv4Addr::UNSPECIFIED, DESKTOP_DISCOVERY_PORT));
+        let Some(socket) = bind_when_free(at, UDP_RESPONDER_RETRY, &mut cancel).await else { return };
         if let Err(e) = socket.set_broadcast(true) {
             tracing::warn!(error = %e, "UDP peer discovery: cannot enable broadcast, not starting");
             return;
@@ -686,6 +697,18 @@ impl LanDiscovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_discovery_port_that_is_held_is_taken_once_it_is_free() {
+        let holder = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let at = holder.local_addr().unwrap();
+        let (_running, mut cancel) = oneshot::channel();
+        let waiting = tokio::spawn(async move { bind_when_free(at, std::time::Duration::from_millis(20), &mut cancel).await });
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        drop(holder);
+        let socket = tokio::time::timeout(std::time::Duration::from_secs(5), waiting).await.expect("taken in time").unwrap();
+        assert_eq!(socket.map(|s| s.local_addr().unwrap()), Some(at));
+    }
 
     fn src(ip: &str) -> std::net::SocketAddr {
         format!("{ip}:{DESKTOP_DISCOVERY_PORT}").parse().unwrap()
@@ -1048,11 +1071,11 @@ mod tests {
         );
     }
 
-    /// A `LanDiscovery` with a real (idle) mDNS daemon but none of `start()`'s
+    /// A `LanDiscovery` with no mDNS daemon and none of `start()`'s
     /// registration or tasks, as `handle_event_tests` builds one.
     fn instance(id: &str, host: &str, port: u16, key: &str) -> Arc<LanDiscovery> {
         Arc::new(LanDiscovery {
-            daemon: ServiceDaemon::new().expect("daemon construction (no register/browse)"),
+            daemon: None,
             instances: Arc::new(RwLock::new(HashMap::new())),
             instance_id: id.to_string(),
             event_bus: Arc::new(crate::backend::eventbus::EventBus::new()),

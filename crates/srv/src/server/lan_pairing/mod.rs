@@ -29,6 +29,7 @@ use crate::backend::mps_events::LanPairing;
 use crate::backend::storage::error::StoreError;
 use crate::backend::storage::muxbus::{MuxBusCredentials, KEYRING_BUSY};
 use crate::backend::storage::muxbus_lock::is_busy as is_keyring_busy;
+use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
 use crate::backend::storage::wan_identity::WanIdentityStore;
 use crate::server::lan_retry::{reach_of_error, reach_of_status, to_computer, Reach};
 use crate::server::AppState;
@@ -119,12 +120,15 @@ async fn local_person(state: &AppState, wan: &WanIdentityStore) -> Result<(Strin
         .map_err(|e| format!("the MuxBus sign-in store could not be read: {e}"))?;
     let sub = person_sub_from_load(load)?;
     if let Some(sub) = sub {
-        return Ok((crate::backend::lan::pairing::person::account_person_id(&sub), name, Some(sub)));
+        let id = crate::backend::lan::pairing::person::account_person_id(&sub);
+        let _ = wan.lan_person_own_id(&id);
+        return Ok((id, name, Some(sub)));
     }
     if let Some((id, _)) = stored {
         return Ok((id, name, None));
     }
     let id = crate::backend::lan::pairing::person::new_local_person_id();
+    let _ = wan.lan_person_own_id(&id);
     let _ = wan.lan_person_set(&id, &name);
     Ok((id, name, None))
 }
@@ -138,6 +142,22 @@ fn person_sub_from_load(load: Result<Option<MuxBusCredentials>, StoreError>) -> 
         Err(e) if is_keyring_busy(&e) => Err(KEYRING_BUSY.to_string()),
         Err(e) => Err(format!("the MuxBus sign-in store could not be read: {e}")),
     }
+}
+
+/// The person id the computer of `pairing`, another person's, knows this one by, when it is one this computer has had. Such a computer goes
+/// on being told that one, whatever this computer goes by now.
+pub(crate) fn known_as(state: &AppState, pairing: &Pairing) -> Option<String> {
+    if pairing.relation != Relation::Other {
+        return None;
+    }
+    let known = crate::backend::lan_seal::known_to_peer_as(pairing)?;
+    wan(state)?.lan_person_held().ok()?.contains(&known).then_some(known)
+}
+
+/// [`known_as`] for the computer that is called with `auth_key`: it can be reached at an address other than its listed one.
+pub(crate) fn known_as_at(state: &AppState, auth_key: &str) -> Option<String> {
+    let at = state.lan_discovery.get_all_instances().into_iter().find(|p| !auth_key.is_empty() && p.auth_key == auth_key)?;
+    known_as(state, &wan(state)?.lan_pairing_get(&at.install_id).ok()??)
 }
 
 /// This install and its person. The install key is made when it is first needed, signed in or not.

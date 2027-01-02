@@ -31,14 +31,19 @@ export function restoresLastWindow(opts: {
     /** How many other windows the host has open; `null` when it couldn't say. */
     otherLiveWindows?: number | null;
     /** The contents it was opened onto (`workspaceId` in its URL), if any. */
-    workspaceId: string;
+    requestedWorkspaceId: string;
     /** The pane it was opened with, from the pool's promote or its URL. */
     view: string | null | undefined;
     /** A reload found its own window again. */
     reattached: boolean;
 }): boolean {
     const open = opts.otherLiveWindows ?? opts.windowIds?.length ?? 0;
-    return !opts.reattached && !opts.workspaceId && !opts.view && open === 0;
+    return (
+        !opts.reattached &&
+        !opts.requestedWorkspaceId &&
+        !opts.view &&
+        open === 0
+    );
 }
 
 /** The host's open windows that count as one beside `own`: not a floating pane, which stays open after the

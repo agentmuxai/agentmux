@@ -13,6 +13,7 @@ import { onCleanup, createMemo, type Accessor } from "solid-js";
 import { LIVE_FEED_MAX_FINISHED_BYTES } from "../../agent-model/live-feed";
 import type { DocumentNode } from "../../agent-model/types";
 import type { AgentViewModel } from "./agent-model";
+import { conversationUnknown, createOpenedEmpty } from "./conversation-at-open";
 import { createAgentViewControls, registerAgentViewControls } from "./agent-view-controls";
 import type { PaneFoundation } from "./agent-view-foundation";
 import { markResolvedAuthErrors } from "./failure/resolved-auth-errors";
@@ -130,6 +131,8 @@ export function useShownDocument(found: PaneFoundation, model: AgentViewModel, a
     const { history, resumePreflight } = feed;
     const { gapsBefore, earlierHistoryAvailable, earlierTurnsKnown } = feed.liveFeed;
 
+    const openedEmpty = createOpenedEmpty(() => conversationUnknown(feed), () => paneModel.document());
+
     // The document with the history link, gap rows and resume preflight injected as ordinary scrolling nodes.
     // The views only read it; writes go through `paneModel.dispatchDoc`.
     const displayDocument: Accessor<DocumentNode[]> = () =>
@@ -139,8 +142,8 @@ export function useShownDocument(found: PaneFoundation, model: AgentViewModel, a
             }),
             buildResumePreflightNode(
                 paneModel.document(),
-                resumePreflight.result(),
-                resumePreflight.showSteps(),
+                openedEmpty() ? null : resumePreflight.result(),
+                !openedEmpty() && resumePreflight.showSteps(),
             ),
         );
 

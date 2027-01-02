@@ -268,8 +268,27 @@ export interface KanbanAgent {
     unavailable?: KanbanUnavailable | null;
 }
 
+/** One part of a task's time: where it was from `at` until the next row's `at` (`work_steps.rs`). */
+export interface KanbanTaskStep {
+    /** The display name of `who`, when AgentMux knows it. */
+    who_name?: string;
+    at: number;
+    /** A board source (`progress`, `needs`, …), or `cancelled` or `failed`. */
+    step: string;
+    waiting: boolean;
+    /** The task ended here: no time runs after it. */
+    ended: boolean;
+    who: string;
+    /** Rebuilt from the task's history, not saved as it happened. */
+    rebuilt: boolean;
+}
+
 export interface KanbanTask {
     id: string;
+    /** The steps it went through, oldest first: on `kanban.task`, and on a list asked for them (absent from an older srv). */
+    steps?: KanbanTaskStep[];
+    /** Why its factory has not started it, in words; absent when nothing is in the way. */
+    start_why?: string;
     /** The row's version: it differs when anything the list sends of the task differs (absent from an older srv). */
     v?: string;
     title: string;
@@ -310,6 +329,29 @@ export interface KanbanAcceptedBy {
     at: number;
 }
 
+/** An epic with how its tasks stand (`EpicSummary` in crates/srv-core/src/backend/storage/work_epics.rs). */
+export interface KanbanEpic {
+    num: number;
+    /** "E3". */
+    epic_ref: string;
+    name: string;
+    goal: string;
+    done_when: string[];
+    owner: string;
+    owner_uid: string;
+    /** The owner's stored colour, when it has one. */
+    owner_color?: string;
+    state: "open" | "closed";
+    done: number;
+    doing: number;
+    todo: number;
+    /** Tasks that wait on a person. */
+    waiting: number;
+    added_recently: number;
+    /** Cancelled ones too, which no count includes. */
+    task_ids: string[];
+}
+
 /** One board in the picker (`board_json` in crates/srv/src/server/work_boards.rs). */
 export interface KanbanBoardInfo {
     id: string;
@@ -325,6 +367,8 @@ export interface KanbanBoardInfo {
     agent_names?: Record<string, string>;
     default: boolean;
     archived: boolean;
+    /** Has a factory record; only in a `boards_only` answer, and absent from an older srv. */
+    factory?: boolean;
     /** Tasks not finished, and all tasks. */
     open: number;
     total: number;
@@ -596,7 +640,9 @@ export interface KanbanActRequest {
         | "board_unarchive"
         | "board_default"
         | "board_delete"
-        | "board_cancel_delete";
+        | "board_cancel_delete"
+        | "epic_create"
+        | "epic_take_out";
     id?: string;
     title?: string;
     payload?: string;

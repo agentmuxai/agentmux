@@ -205,13 +205,13 @@ async fn without_a_move_a_held_message_is_like_any_other() {
 
 /// A message the pane held for an outage goes out by itself as the turn ends, so its send comes during the move or right after
 /// it, also from a window that has not stored yet that it is sending it. It is in the message box of the new pane once, the old
-/// pane holds it no more, and nothing starts there. `kept`: the agent's draft took it along. If it can't, the send is refused,
-/// the old pane goes on holding it, and no box has it.
+/// pane holds it no more, and nothing starts there. `kept`: the agent's draft took it along. If it can't, the old pane goes on
+/// holding it and no box has it: a send that comes later is refused, and of one srv had taken already the window is told.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_held_message_sent_as_its_agent_leaves_is_brought_along_once() {
     let state = test_state();
     let told = told(&state);
-    for (kind, during, kept) in KINDS.into_iter().flat_map(|kind| [(kind, true, true), (kind, false, true), (kind, false, false)]) {
+    for (kind, during, kept) in KINDS.into_iter().flat_map(|kind| [(kind, true, true), (kind, true, false), (kind, false, true), (kind, false, false)]) {
         let Some((agent, holder, here)) = in_a_turn_there(&state, kind).await else { return };
         // The draft takes a held message only for an agent it knows.
         let mut def = crate::backend::storage::agents::test_agent_def(&agent.uid, "Holder", "claude", "host", 1, "");
@@ -233,6 +233,8 @@ async fn a_held_message_sent_as_its_agent_leaves_is_brought_along_once() {
             let sent = sends().await;
             assert_eq!(sent.is_ok(), kept, "{text}: {sent:?}");
         }
+        let still_held: Vec<String> = told.lock().unwrap().iter().flat_map(|e| e.still_held.clone()).collect();
+        assert_eq!(still_held, if during && !kept { vec!["held-1"] } else { vec![] }, "{text}");
         assert_eq!(boxes(&told), if kept { vec![(here.clone(), text.clone())] } else { vec![] }, "{text}");
         assert_eq!(holds(&state, &holder), usize::from(!kept), "{text}");
         assert_ne!(status(&holder), "running", "{text}");
@@ -266,6 +268,33 @@ async fn what_a_pane_the_agent_never_ran_in_holds_stays_there() {
         assert_eq!(boxes(&told), [], "{kind}");
         end(&[&holder, &second]);
     }
+}
+
+/// The pane its agent left was given another agent since, which is open in a third pane. What the pane holds for that one is refused
+/// and stays there: no move took it along, so it is not put in the third pane's box.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pane_given_another_agent_since_keeps_what_it_holds_for_it() {
+    let state = test_state();
+    let told = told(&state);
+    let Some((_agent, first, second)) = in_a_turn_there(&state, "acp").await else { return };
+    in_a_turn(&first, false);
+    move_to(&state, &second).await.unwrap().unwrap();
+    let Some(other) = Agent::new("acp") else { return };
+    // Its box could take the message.
+    state.mstore.agent_def_insert(&mut crate::backend::storage::agents::test_agent_def(&other.uid, "Other", "claude", "host", 1, "")).unwrap();
+    let third = other.pane(&state, None);
+    show(&state, &third);
+    let mut block = state.mstore.must_get::<Block>(&first).unwrap();
+    block.meta = state.mstore.must_get::<Block>(&other.pane(&state, Some(&third))).unwrap().meta;
+    state.mstore.update(&mut block).unwrap();
+    blockcontroller::delete_controller(&first);
+    show(&state, &first);
+    hold(&state, &first, &other, serde_json::json!({ "id": "held-1", "text": "one", "heldAt": 1 }));
+
+    let refused = send_with(&state, serde_json::json!({ "blockid": first, "message": "one", "message_id": "m1" }), serde_json::json!({ "held_id": "held-1" })).await;
+    assert!(refused.as_ref().is_err_and(|e| e.contains("already open in another pane")), "{refused:?}");
+    assert_eq!((boxes(&told), holds(&state, &first)), (vec![], 1));
+    end(&[&first, &second, &third]);
 }
 
 /// Claude Code's stand-in: a message is "queued" once read and "started" when it goes into the conversation, and is echoed with the

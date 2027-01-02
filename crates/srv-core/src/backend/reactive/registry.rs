@@ -39,51 +39,20 @@ pub struct AgentEntry {
     /// muxbus).
     #[serde(default)]
     pub auth_key: String,
-    /// The writing instance's channel id (`AGENTMUX_CHANNEL`, default
-    /// "stable"). Empty for entries in the per-channel registry (where a
-    /// channel tag is redundant — the whole file is already channel-
-    /// scoped by its directory); populated for entries in the host-global
-    /// shared registry (§ below), where multiple channels' entries for
-    /// the same agent name coexist and need distinguishing. MuxBus Tier 2b
-    /// same-host cross-channel delivery, issue #1916.
-    ///
-    /// (This previously cited a `SPEC_MUXBUS_CROSS_CHANNEL_DELIVERY` spec dated
-    /// 2026-07-02 that has never existed in any commit — `check-spec-citations`
-    /// flags it the moment this file is touched. Repointed at the issue rather
-    /// than at a plausible-looking neighbour, since the similarly-named
-    /// duplicate-delivery spec is a different document about duplicate
-    /// suppression, not this registry's shape. `registry/paths.rs` carries the
-    /// same dead pointer and is deliberately left alone here: it is unchanged
-    /// by this PR so the gate does not see it, and widening a security PR to
-    /// sweep unrelated files is its own risk. Worth a follow-up.)
+    /// The writing instance's channel ([`local_channel_id`]). Empty in the per-channel registry, whose folder says it; set in the
+    /// shared one, where several channels can have an entry for one agent name (#1916).
     #[serde(default)]
     pub channel: String,
-    /// Process-wide unique nonce of the persistent-controller spawn this
-    /// entry was written for; 0 = not recorded (HTTP register handler,
-    /// PTY shell auto-register, pre-existing entries). Real nonces are
-    /// always ≥ 1, drawn from a single srv-wide counter — NOT the
-    /// controller-local spawn generation, which restarts for a
-    /// replacement controller and could collide across controller
-    /// instances (codex P1 on PR #2500). Lets an exit-handler's cleanup
-    /// compare-and-remove ([`remove_if_nonce`]) instead of deleting a
-    /// fallback respawn's fresh entry (issue #2363).
+    /// Which spawn wrote this entry, so that a dying spawn's cleanup can't delete the entry of the one that replaced it
+    /// ([`remove_if_nonce`], #2363). Unique in this process, unlike a controller's own spawn count, which starts again in a new
+    /// controller. 0: not recorded.
     #[serde(default)]
     pub registration_nonce: u64,
-    /// Base64 Ed25519 **public** key for this agent, for cross-channel jekt
-    /// signature verification —
-    /// `docs/specs/SPEC_JEKT_CROSS_CHANNEL_TRUST_2026_09_02.md` §D1.
+    /// This agent's public key (base64 Ed25519), which a cross-channel signature is checked with. Never the host key: with that,
+    /// every channel could sign for every agent (SPEC_JEKT_CROSS_CHANNEL_TRUST_2026_09_02.md §D1, §5).
     ///
-    /// The public half only. That is what makes publishing it here safe, and
-    /// is the whole reason this tier uses the agent's asymmetric LAN keypair
-    /// rather than its symmetric host-tier HMAC key: a shared file containing
-    /// HMAC secrets would let every channel on the machine *mint* signatures
-    /// for every agent (spec §5).
-    ///
-    /// Empty for entries written before this shipped, and for an agent whose
-    /// LAN keypair has not been minted yet. **An empty value means "cannot
-    /// check," never "failed the check"** — the verifier must map it to
-    /// `None`, not `Some(false)`, or every pre-upgrade sender on a
-    /// mixed-version machine gets escalated (spec §6).
+    /// Empty means that nothing can be checked, never that a check failed: a verifier that reads it as `Some(false)` would mark
+    /// every sender from an older version as forged.
     #[serde(default)]
     pub jekt_public_key: String,
     /// Identity M4d-5 (`SPEC_AGENT_IDENTITY_CARRIED_NOT_DERIVED_2026_09_23.md`
@@ -104,15 +73,8 @@ pub struct AgentEntry {
     pub jekt_features: Vec<String>,
 }
 
-/// Serializes this process's own read-compare-remove sequences
-/// ([`remove_if_nonce`] / [`remove_shared_if_nonce`]) against
-/// its own writes. Both the racing writer (a fallback respawn's
-/// re-registration) and the racing remover (the dying spawn's
-/// exit-handler) live in this same agentmux-srv process — each per-agent
-/// registry file has exactly one writing instance — so a process-local
-/// mutex is sufficient to make the compare-and-remove atomic; no file
-/// locking needed. Plain removes/writes for other controller types don't
-/// need the guard but take it anyway for uniformity (it's uncontended).
+/// Makes this process's read-compare-remove ([`remove_if_nonce`], [`remove_shared_if_nonce`]) one step against its own writes.
+/// No file lock is needed: each registry file is written by one instance only.
 static REGISTRY_OP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Process-wide auth key for the local AgentMux instance.
@@ -280,15 +242,8 @@ pub fn remove(data_dir: &Path, agent_id: &str) {
     let _ = std::fs::remove_file(agent_path(data_dir, agent_id));
 }
 
-/// Remove an agent entry **only if** it was written by the spawn with
-/// `expected_nonce` — compare-and-remove for persistent-controller
-/// exit-handlers (issue #2363; nonce is process-wide unique, so the
-/// guard holds across controller replacement too — codex P1 on PR
-/// #2500). An entry with no recorded nonce
-/// (0) is never removed by this variant: leaving a stale file to the
-/// TTL sweep ([`cleanup_stale`]) is strictly safer than deleting a live
-/// registration. Atomic w.r.t. this process's own writes via
-/// [`REGISTRY_OP_LOCK`].
+/// Removes an agent's entry only if the spawn `expected_nonce` wrote it (#2363). An entry with no nonce (0) stays, for
+/// [`cleanup_stale`]: a stale file does less harm than a live registration that was deleted.
 pub fn remove_if_nonce(data_dir: &Path, agent_id: &str, expected_nonce: u64) {
     let _guard = REGISTRY_OP_LOCK.lock().unwrap();
     let matches = lookup(data_dir, agent_id)
@@ -340,29 +295,9 @@ pub fn cleanup_stale(data_dir: &Path, max_age_ms: u64) {
     }
 }
 
-// ---------------------------------------------------------------------
-// Host-global shared registry (MuxBus Tier 2b — same-host, cross-channel
-// delivery). Sibling API to the per-channel functions above, rooted at a
-// DIFFERENT directory (`registry::resolve_shared_reactive_dir()`, passed
-// in by the caller rather than resolved here to keep this module free of
-// a dependency on the `registry` crate module).
-//
-// Layout: `<shared_dir>/<agent_name>/<channel>.json` (`shared_dir` here is
-// already `resolve_shared_reactive_dir()`'s output, i.e.
-// `~/.agentmux/shared/agents/reactive/`, so the full real path is
-// `~/.agentmux/shared/agents/reactive/<agent_name>/<channel>.json`), one
-// file per (agent, channel) pair — NOT a single JSON array shared across
-// channels.
-// Each channel only ever reads/writes its OWN file, so two channels
-// registering the same agent name concurrently never contend on the same
-// file: no read-modify-write race is possible by construction, and no
-// locking is needed (reagent P1 on PR #2350 — the earlier one-array-per-
-// name design let a concurrent register/unregister from a different
-// channel silently clobber this channel's entry, since two writers could
-// each read the pre-write array before either wrote back, with no
-// periodic repair since a channel only ever writes once at agent spawn).
-// §4.2 of the cross-channel delivery spec.
-// ---------------------------------------------------------------------
+// The registry all channels of this computer share: `<shared_dir>/<agent>/<channel>.json`, where the caller gives
+// `registry::resolve_shared_reactive_dir()`. One file for each agent and channel: with one file per agent, two channels
+// registering at once would overwrite each other's entry, and nothing would write it again.
 
 /// Lowercase + sanitize a single path component (agent name or channel
 /// id) to alphanumeric/dash/underscore only, preventing path traversal
@@ -371,18 +306,8 @@ fn sanitize_path_component(raw: &str) -> String {
     agentmux_common::slug::file_stem(raw)
 }
 
-/// Directory holding one file per channel currently registering
-/// `agent_id` in the host-global shared registry.
-///
-/// Deliberately does NOT go through `agents_dir()` (which appends an
-/// `agents` segment for the per-channel registry, where the caller passes
-/// a bare data dir) — `shared_dir` here is already
-/// `registry::resolve_shared_reactive_dir()`'s output
-/// (`.../shared/agents/reactive`), so entries land at
-/// `.../shared/agents/reactive/<agent>/<channel>.json` as documented,
-/// not double-nested under an extra `agents/` (reagent P2 on #2350 —
-/// harmless since read/write agreed internally, but contradicted the
-/// documented layout).
+/// The folder with one file for each channel that has `agent_id`. Not through `agents_dir()`, which would add a second
+/// `agents/`: `shared_dir` ends in it already.
 fn shared_agent_dir(shared_dir: &Path, agent_id: &str) -> PathBuf {
     shared_dir.join(sanitize_path_component(agent_id))
 }
@@ -447,36 +372,9 @@ impl AgentEntry {
 /// threshold (see that module's own doc comment for why).
 pub const FORWARD_FAILURE_GRACE_MS: u64 = 60_000;
 
-/// Should `server/reactive.rs`'s evict-on-forward-failure sites remove this
-/// entry after a failed forward (`success:false` or a connection error)?
-///
-/// `entry.pid` identifies the OWNING SRV PROCESS (`AgentEntry::pid`'s own
-/// doc comment: "OS PID of the owning agentmux-srv process"), not the
-/// individual agent — every agent registered under the same channel/srv
-/// shares one `pid` value. A first version of this function (PR #2640,
-/// reagent P1 round 2) checked ONLY `pid_alive(entry.pid)`: alive process ⇒
-/// never evict. That over-corrects — it can only ever prove "the whole
-/// process died," never "this ONE agent's controller died while its srv
-/// process kept running for other agents," which is at least as common a
-/// failure mode as a whole-process death on a host running multiple agents
-/// under one shared srv (the default topology — see the retro). Under that
-/// version, a genuinely-dead individual agent's entry would linger in the
-/// shared registry forever as long as ANY other agent kept that same srv
-/// process alive, with no self-healing path short of a full srv restart —
-/// strictly worse than the pre-PR-2640 behavior (unconditional eviction) for
-/// that case.
-///
-/// Evict when EITHER signal indicates death:
-/// - the owning process is confirmed dead (definitive), OR
-/// - the entry is older than [`FORWARD_FAILURE_GRACE_MS`] — a fresh entry
-///   gets one grace window to account for the specific race PR #2640 fixes
-///   (the registering agent's controller hasn't finished its own
-///   registration yet, even though its srv process and this file both
-///   already exist); anything older that still fails a forward is presumed
-///   genuinely gone, matching pre-PR-2640 behavior for everything but a
-///   just-registered entry.
-///
-/// See docs/retro/retro-cross-channel-jekt-eviction-2026-08-17.md.
+/// Whether an entry goes after a message could not be forwarded to it: when its srv process is dead, or when it is older than
+/// [`FORWARD_FAILURE_GRACE_MS`]. The process alone isn't enough: `pid` is the srv's, which lives on when one agent of it dies.
+/// The grace is for an agent that is still registering (docs/retro/retro-cross-channel-jekt-eviction-2026-08-17.md).
 pub fn should_evict_on_forward_failure(entry: &AgentEntry) -> bool {
     if !pid_alive(entry.pid) {
         return true;
@@ -504,18 +402,8 @@ pub fn write_shared_with_nonce(
     channel: &str,
     registration_nonce: u64,
 ) {
-    // Resolved BEFORE taking the guard. This is a synchronous SQLite read
-    // serialized on the store's single `Mutex<Connection>`, and it can itself
-    // queue behind an unrelated slow store operation. Holding the process-wide
-    // REGISTRY_OP_LOCK across it would block every other registry file
-    // operation for every agent in the process — writes, removes, and the
-    // nonce compare-and-remove — behind a DB query (reagent P1 on PR #2959).
-    //
-    // Safe to hoist: the key depends only on `agent_id`, not on anything
-    // REGISTRY_OP_LOCK protects. The lock serialises this process's own
-    // read-compare-remove sequences against its own writes; a stale key here
-    // would be no worse than the entry being rewritten a moment later, which
-    // re-registration does anyway.
+    // Read before the guard is taken: a store read can wait behind a slow one, and would hold up every registry write and
+    // remove of this process. A key that is stale by then does no harm, as registering again writes it anew.
     let jekt_public_key = jekt_public_key_for(agent_id);
     // Same hoisting, same reason: a store read, kept out of the guard.
     let (uid, uid_public_key) = uid_key_for_block(block_id);
@@ -582,34 +470,16 @@ pub fn remove_shared_if_nonce(
     let _ = std::fs::remove_dir(shared_agent_dir(shared_dir, agent_id));
 }
 
-/// This process's own channel id — `AGENTMUX_CHANNEL`, default `"stable"`.
-///
-/// The single source of the `channel` string written into every shared
-/// registry entry ([`write_shared_from_env`] and siblings), and — as of
-/// `SPEC_JEKT_CROSS_CHANNEL_TRUST_2026_09_02.md` Phase B — the string
-/// injected into each agent's MCP env as `AGENTMUX_CHANNEL` so the
-/// `source_channel` a sender binds into its cross-channel signature (§D5)
-/// is byte-identical to the `channel` a receiver finds on the entry it
-/// verifies against. Two independent reads of the env var would agree
-/// today; one function guarantees they keep agreeing.
+/// This process's channel: `AGENTMUX_CHANNEL`, or `stable`. The one source for the shared registry's entries and for the
+/// `AGENTMUX_CHANNEL` agents get: a sender signs with the one and a receiver checks against the other, so they must be equal
+/// to the byte (SPEC_JEKT_CROSS_CHANNEL_TRUST_2026_09_02.md §D5).
 pub fn local_channel_id() -> String {
     std::env::var("AGENTMUX_CHANNEL").unwrap_or_else(|_| "stable".to_string())
 }
 
-/// This machine's host label — the `hostname` half of an agent's WAN instance
-/// identity, paired with
-/// [`local_channel_id`] to identify *which* AgentMux instance under an account
-/// owns a given agent's WAN keypair.
-///
-/// Lowercased and trimmed so the value a sender binds into its signature and
-/// the value an instance publishes alongside its public key can't differ by
-/// case alone — the same normalization discipline `agent_id` already has, and
-/// for the same reason: a mismatch here doesn't fail loudly, it selects a
-/// different key and renders a valid message as an active forgery.
-///
-/// Falls back to `"unknown"` exactly as `bootstrap/network.rs` already does for
-/// the LAN advertisement, rather than erroring — an unresolvable hostname must
-/// not block spawning an agent.
+/// This computer's name, which with [`local_channel_id`] says which AgentMux of an account holds an agent's key. In lower case
+/// and trimmed on both sides: a name that differs selects another key, and a true message reads as forged.
+/// `unknown` when there is none, because a missing name must not stop an agent from starting.
 pub fn local_host_label() -> String {
     whoami::fallible::hostname()
         .unwrap_or_else(|_| "unknown".to_string())

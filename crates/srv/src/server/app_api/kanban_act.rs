@@ -5,6 +5,7 @@
 //! refuses the move; `act_as` records that the board changed after any reply.
 
 use super::*;
+use crate::server::app_api::factory_operate::reachable;
 
 /// One `kanban.act` call: who makes it, what it asks and what the board holds.
 #[derive(Clone, Copy)]
@@ -55,6 +56,23 @@ impl Act<'_> {
             }
         }
         Ok(task)
+    }
+
+    pub(super) fn epic_create(&self) -> Result<Value, String> {
+        let req = self.req;
+        let owner = target_of(self.state, self.regs, req.agent.as_deref().unwrap_or_default());
+        crate::server::work_epics::person_create(
+            self.state,
+            req.title.as_deref().unwrap_or_default(),
+            req.payload.as_deref().unwrap_or_default(),
+            req.done_when.as_deref(),
+            owner,
+        )
+    }
+
+    pub(super) fn epic_take_out(&self) -> Result<Value, String> {
+        let id = self.req.id.as_deref().ok_or("epic_take_out: id is required")?;
+        crate::server::work_epics::person_take_out(self.state, id)
     }
 
     pub(super) fn create(&self) -> Result<Value, String> {
@@ -225,7 +243,7 @@ impl Act<'_> {
         let t = self.task()?;
         let agent = req.agent.as_deref().ok_or("start: which agent?")?;
         let reg = agent_named(regs, agent).ok_or_else(|| format!("no agent named {agent} here"))?;
-        if !alive(&reg) {
+        if !reachable(state, &reg) {
             return Err(format!("{} isn't running", reg.agent_id));
         }
         let uid = reg.uid.clone().unwrap_or_default();
@@ -282,7 +300,7 @@ impl Act<'_> {
         if crate::server::assistant::holds_task(state, &t) {
             crate::server::assistant::answered(state, &t, text, actor.is_operator, now)?;
         } else {
-            let reg = holder_of(regs, &t.item).cloned().filter(alive).ok_or("its agent isn't running")?;
+            let reg = holder_of(regs, &t.item).cloned().filter(|r| reachable(state, r)).ok_or("its agent isn't running")?;
             let msg = format!(
                 "Answer{} on task {} \"{}\": {text}\n\nCarry on with it (id {}, attempt {}).",
                 if actor.is_operator { String::new() } else { format!(" from {}", quote_in_system_note(&actor.name)) },

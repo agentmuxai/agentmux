@@ -10,6 +10,8 @@ import { createMemo, createSignal } from "solid-js";
 export const [fullConfigAtom, setFullConfigAtom] = createSignal<FullConfigType>(null);
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+let lastSentConfig: FullConfigType = null;
+const activeOptimisticSettings = new Map<string, symbol>();
 
 /**
  * `next`, with every part that says what the same part of `prev` says replaced by `prev`'s own object; `prev`
@@ -55,7 +57,42 @@ export function keepUnchanged<T>(prev: T, next: T): T {
  * parts that differ get a new object, and an event that changes nothing wakes no reader at all.
  */
 export function applyFullConfig(next: FullConfigType): void {
+    lastSentConfig = next;
     setFullConfigAtom((prev) => keepUnchanged(prev, next));
+}
+
+/**
+ * Show one setting at once, before srv has written it (`null` removes it). The returned call puts the last value srv
+ * sent back, unless a newer pick or a later server value has superseded it.
+ */
+export function showSetting(key: string, value: unknown): () => void {
+    const optimisticToken = Symbol(key);
+    activeOptimisticSettings.set(key, optimisticToken);
+    const initialConfig = fullConfigAtom();
+    const put = (config: FullConfigType, present: boolean, v: unknown): FullConfigType => {
+        const settings: Record<string, unknown> = { ...(config.settings as Record<string, unknown>) };
+        if (present) settings[key] = v;
+        else delete settings[key];
+        return { ...config, settings: settings as SettingsType };
+    };
+    setFullConfigAtom((prev) => {
+        if (!prev) return prev;
+        return put(prev, value !== null, value);
+    });
+    return () => {
+        setFullConfigAtom((prev) => {
+            if (activeOptimisticSettings.get(key) !== optimisticToken) return prev;
+            activeOptimisticSettings.delete(key);
+            if (!prev) return prev;
+            const settings = (prev.settings ?? {}) as Record<string, unknown>;
+            const shownPresent = Object.hasOwn(settings, key);
+            const shown = shownPresent ? settings[key] : undefined;
+            const pickedPresent = value !== null;
+            if (shownPresent !== pickedPresent || (shownPresent && shown !== value)) return prev;
+            const sentSettings = ((lastSentConfig ?? initialConfig)?.settings ?? {}) as Record<string, unknown>;
+            return put(prev, Object.hasOwn(sentSettings, key), sentSettings[key]);
+        });
+    };
 }
 
 export const settingsAtom = createMemo<SettingsType>(() => fullConfigAtom()?.settings ?? ({} as SettingsType));

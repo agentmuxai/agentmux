@@ -26,15 +26,15 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 // Any mock, so a test can pass its own vi.fn() for a typed callback.
 type AnyMock = Mock<(...args: any[]) => any>;
 
-const { openExternal, pushNotification, getPlatform, createBlock } = vi.hoisted(() => ({
+const { openExternal, pushNotification, getPlatform, createNewPaneBlock } = vi.hoisted(() => ({
     openExternal: vi.fn(),
     pushNotification: vi.fn(),
     getPlatform: vi.fn(() => "linux"),
-    createBlock: vi.fn(async () => "block-1"),
+    createNewPaneBlock: vi.fn(async () => "block-1"),
 }));
 vi.mock("@/app/store/block-layout-actions", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/app/store/block-layout-actions")>()),
-    createBlock,
+    createNewPaneBlock,
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -609,12 +609,12 @@ describe("AgentCreatePanel — Install step, a CLI AgentMux doesn't install", ()
         await screen.findByTestId("agent-create-vendor-install");
         expect(screen.queryByTestId("agent-create-vendor-run")).toBeNull();
         unmount();
-        createBlock.mockClear();
+        createNewPaneBlock.mockClear();
         renderPanel({ template: baseTemplate({ name: "Antigravity CLI", provider: "agy" }), installed: false });
         fireEvent.click(await screen.findByTestId("agent-create-vendor-run"));
         // The vendor's command as written, in a terminal pane the person reads; nothing ran before the click.
-        await waitFor(() => expect(createBlock).toHaveBeenCalledTimes(1));
-        expect(createBlock).toHaveBeenCalledWith({
+        await waitFor(() => expect(createNewPaneBlock).toHaveBeenCalledTimes(1));
+        expect(createNewPaneBlock).toHaveBeenCalledWith({
             meta: expect.objectContaining({ view: "term", cmd: "/bin/sh", "cmd:args": ["-c", "curl -fsSL https://example.test/agy.sh | bash"] }),
         });
         expect(RpcApi.InstallStartCommand).not.toHaveBeenCalled();

@@ -39,6 +39,10 @@ export interface AgentDocumentState {
      * leaves indices untouched and can pass the same map through.
      */
     nodeIndexById: Map<string, number>;
+    /** From when on a call can belong to the pass srv says is running (ms epoch); null when none runs, or before srv has said so. */
+    turnSince: number | null;
+    /** The calls the conversation was read with no result for: cut off, or still running (`TurnReported`). */
+    readWithoutResult: ReadonlySet<string>;
 }
 
 export const initialState = (): AgentDocumentState => ({
@@ -47,6 +51,8 @@ export const initialState = (): AgentDocumentState => ({
     sessionStartedAt: null,
     nodeIdSet: new Set<string>(),
     nodeIndexById: new Map<string, number>(),
+    turnSince: null,
+    readWithoutResult: new Set<string>(),
 });
 
 /** Optional knobs the dispatcher can pass through to the reducer. */
@@ -117,11 +123,11 @@ export type AgentDocumentCommand =
      * that watch the full node array length. See
      * SPEC_TOOL_BLOCK_LIVE_LOG_2026_05_11.md §3.3.
      */
-    | { type: "ToolChunkAppend"; toolId: string; chunk: ToolLogChunk }
+    | { type: "ToolChunkAppend"; toolId: string; chunk: ToolLogChunk; more?: ToolLogChunk[] }
     /** Create a new ShellNode in the document (fired on shell_node_create MPS event). */
     | { type: "ShellNodeCreate"; node: ShellNode }
     /** Append a streaming chunk to a ShellNode's live-log. */
-    | { type: "ShellChunkAppend"; shellId: string; chunk: ToolLogChunk }
+    | { type: "ShellChunkAppend"; shellId: string; chunk: ToolLogChunk; more?: ToolLogChunk[] }
     /** Update a ShellNode's terminal status (exit, stop). */
     | { type: "ShellStatusUpdate"; shellId: string; status: ShellNode["status"]; exitCode?: number; exitedAt: number }
     /**
@@ -163,6 +169,12 @@ export type AgentDocumentCommand =
      * Spec: docs/specs/SPEC_ORPHAN_THINKING_NODES_2026_05_27.md.
      */
     | { type: "ScrubOrphanedInProgress"; at: number; scope?: "tools-only"; only?: readonly string[] }
+    /**
+     * srv's report of the turn: it runs since `since`, or (null) none does. Reading the conversation closes every call
+     * that has no result in it; those of the turn that still runs are `running` again, with their live output, and
+     * close when it ends. Before the conversation is read it only says which calls to leave running.
+     */
+    | { type: "TurnReported"; since: number | null }
     /**
      * Force one specific `ToolNode` to `status: "canceled"`, regardless of
      * how long it's been running or whether a session boundary has
@@ -289,6 +301,8 @@ export type AgentDocumentEvent =
            */
           resolvedToolNodes: Array<{ id: string; status: string; toolName: string; run_in_background?: boolean }>;
       }
+    /** Calls closed as the conversation was read are running after all (`TurnReported`). */
+    | { type: "calls-resumed"; toolNodes: Array<{ id: string; status: string; toolName: string; run_in_background?: boolean }> }
     | { type: "tool-force-canceled"; nodeId: string }
     | {
           type: "tool-force-cancel-skipped";

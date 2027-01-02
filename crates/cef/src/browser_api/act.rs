@@ -119,6 +119,9 @@ pub struct ActData {
     /// A picture of the canvas a click or drag in it is asked about, for srv to mark and show the person.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card: Option<super::types::ScreenshotData>,
+    /// What became of a download the click started: where it is being saved, or why not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download: Option<String>,
 }
 
 /// Where the page is after an action, so the agent needs no snapshot to learn
@@ -860,16 +863,26 @@ pub async fn act_route(
             return fail(e);
         }
     }
-    if let Some(done) = super::canvas_act::route(&state, &mut cdp, &table, backend, &req).await {
-        return done;
+    let clicked = std::time::Instant::now();
+    if let Some((status, Json(mut done))) = super::canvas_act::route(&state, &mut cdp, &table, backend, &req).await {
+        if let ApiResponse::Ok { data, .. } = &mut done {
+            if req.action == "click" && data.after.get("needs_approval").is_none() {
+                data.download = crate::client::agent_downloads::started_since(&req.block_id, clicked).await;
+            }
+        }
+        return (status, Json(done));
     }
     // A click may start a navigation: the page is read once it has loaded, not while it is still the old one.
     let nav = if req.action == "click" { NavWatch::start(&mut cdp).await } else { None };
     let result = act(&mut cdp, &table, backend, frame.as_ref(), &req).await;
+    let mut download = None;
     let page = match &result {
         Ok(after) if after.get("needs_approval").is_none() => {
             if let Some(nav) = nav {
                 nav.settle().await;
+            }
+            if req.action == "click" {
+                download = crate::client::agent_downloads::started_since(&req.block_id, clicked).await;
             }
             page_now(&mut cdp, &table.url).await
         }
@@ -878,7 +891,7 @@ pub async fn act_route(
     match result {
         Ok(after) => {
             let after = super::read_back_text::shorten(super::hidden_secrets::scrub_answer(after));
-            (StatusCode::OK, Json(ApiResponse::ok(ActData { after, page, card: None })))
+            (StatusCode::OK, Json(ApiResponse::ok(ActData { after, page, card: None, download })))
         }
         Err(e) => fail(e),
     }
@@ -1362,7 +1375,7 @@ pub async fn set_files_route(
     }
     let result = set_files(&mut cdp, &table, backend, frame.as_ref(), &req).await;
     match result {
-        Ok(after) => (StatusCode::OK, Json(ApiResponse::ok(ActData { after: super::hidden_secrets::scrub_answer(after), page: None, card: None }))),
+        Ok(after) => (StatusCode::OK, Json(ApiResponse::ok(ActData { after: super::hidden_secrets::scrub_answer(after), page: None, card: None, download: None }))),
         Err(e) => fail(e),
     }
 }

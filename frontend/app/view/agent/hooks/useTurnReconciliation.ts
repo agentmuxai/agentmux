@@ -6,10 +6,15 @@
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { BlockService } from "@/app/store/services";
 import { registerRecycleBlocker } from "@/app/store/recycle-blockers";
+import type { BlockControllerRuntimeStatus } from "@/types/rpc/BlockControllerRuntimeStatus";
 import { createEffect, on, onCleanup, type Accessor } from "solid-js";
+import { sendsStarted } from "../offline/own-send";
 
 /** How often the backend is asked while a deferred refresh waits to hear that the turn ended. */
 export const DEFERRED_REFRESH_REPOLL_MS = 20_000;
+
+/** How often the backend is asked whether a turn runs while a typed message is held. */
+export const HELD_REPOLL_MS = 5_000;
 
 /**
  * Focus/visibility-triggered re-poll — the mount-time GetControllerStatus
@@ -138,20 +143,25 @@ export function useFocusRepoll(opts: {
  * first.
  */
 export function useHeldMessageDelivery(opts: {
-    paneModel: Pick<AgentPaneModel, "state">;
+    blockId: string;
+    paneModel: Pick<AgentPaneModel, "state" | "dispatchPane">;
     hasHeldMessages: () => boolean;
     flushHeldMessages: () => unknown;
     flushPendingControllerRefresh: () => unknown;
+    getControllerStatus?: (blockId: string) => Promise<Partial<BlockControllerRuntimeStatus> | null | undefined>;
 }): void {
     const { paneModel } = opts;
+    askWhileHeld(opts);
     // A reload would drop them: they live only in this page.
     onCleanup(registerRecycleBlocker(() => (opts.hasHeldMessages() ? "a message is waiting to be sent" : null)));
-    let prevTool: string | null = null;
+    let prevToolCalls = 0;
     createEffect(() => {
-        const tool = paneModel.state.currentTool;
+        // Counted, not told by the running tool: one call's end and the next one's start often come in one batch, and then
+        // two calls of the same tool look like one.
+        const toolCalls = paneModel.state.activity.toolCalls ?? 0;
         const phaseKind = paneModel.state.turnPhase.kind;
-        const newToolCall = tool !== null && tool !== prevTool;
-        prevTool = tool;
+        const newToolCall = toolCalls > prevToolCalls;
+        prevToolCalls = toolCalls;
         const turnIdle = phaseKind === "Idle" || phaseKind === "Done";
         if ((newToolCall || turnIdle) && opts.hasHeldMessages()) {
             void opts.flushHeldMessages();
@@ -178,5 +188,62 @@ export function useHeldMessageDelivery(opts: {
         if (turnIdle) {
             void opts.flushPendingControllerRefresh();
         }
+    });
+}
+
+/**
+ * A pane can be left on "Working" with no turn running (its end was missed, or something that was not a turn started
+ * it), and a held message would wait for an end that never comes. So while one is held, ask the backend. Two idle
+ * answers in a row free the pane, and the message goes the way it does at any turn end. Both must belong to the same
+ * quiet stretch: a turn, a send or a relaunch in between starts the count again, and no answer is not an idle one.
+ */
+function askWhileHeld(opts: Parameters<typeof useHeldMessageDelivery>[0]): void {
+    const { paneModel } = opts;
+    const getControllerStatus = opts.getControllerStatus ?? ((id: string) => BlockService.GetControllerStatus(id));
+    /** What the pane has seen: the same twice means no turn and no send started in between. */
+    const seen = () => `${paneModel.state.turnPhase.kind}|${paneModel.state.lastEventMs}|${sendsStarted()}`;
+    let firstIdle: string | null = null;
+    let question = 0;
+    let unanswered = false;
+    let gone = false;
+    const timer = setInterval(() => {
+        // Only a "Working" that no compaction explains can be freed.
+        if (!opts.hasHeldMessages() || paneModel.state.turnPhase.kind !== "Streaming" || paneModel.state.compacting != null) {
+            firstIdle = null;
+            unanswered = false;
+            question++;
+            return;
+        }
+        if (unanswered) firstIdle = null; // the last one timed out
+        const mine = ++question;
+        const before = seen();
+        unanswered = true;
+        void getControllerStatus(opts.blockId)
+            .then((rts) => {
+                if (gone || mine !== question) return;
+                unanswered = false;
+                // A block with no controller answers with no process status: that says nothing about a turn.
+                if (!rts?.shellprocstatus || rts.turn_active || before !== seen()) {
+                    firstIdle = null;
+                    return;
+                }
+                // A relaunch changes what the controller says of itself.
+                const stretch = `${before}|${rts.shellprocstatus}|${rts.version}|${rts.spawn_ts_ms}`;
+                if (firstIdle !== stretch) {
+                    firstIdle = stretch;
+                    return;
+                }
+                firstIdle = null;
+                paneModel.dispatchPane({ type: "ReconcileTurnActive", at: Date.now(), active: false }, "system");
+            })
+            .catch(() => {
+                if (mine !== question) return;
+                unanswered = false;
+                firstIdle = null;
+            });
+    }, HELD_REPOLL_MS);
+    onCleanup(() => {
+        gone = true;
+        clearInterval(timer);
     });
 }

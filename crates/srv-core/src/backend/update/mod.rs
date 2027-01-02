@@ -14,11 +14,13 @@ pub mod offline;
 pub mod plan;
 pub mod prune;
 pub mod release_urls;
+pub mod replaced;
 pub mod restart;
 pub mod restart_acp;
 pub mod rollback;
 pub mod signature;
 pub mod signed_source;
+mod terminal_work;
 pub mod unpack;
 pub mod unsaved_files;
 

@@ -47,6 +47,38 @@ describe("WindowReloadOffer", () => {
         expect(reloadWindow).toHaveBeenCalledTimes(1);
     });
 
+    it("centers and focuses the recovery offer when the window has gone", async () => {
+        render(() => <WindowReloadOffer reason={() => "gone"} onDismiss={() => {}} />);
+
+        const alert = screen.getByRole("alert");
+        expect(alert.textContent).toContain("This window has nothing to show any more.");
+        expect(alert).toHaveStyle({ top: "50%", bottom: "auto", transform: "translate(-50%, -50%)" });
+        expect(alert).toHaveStyle({
+            "max-width": "calc(100% - 24px)",
+            "white-space": "normal",
+            width: "max-content",
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reload" }));
+    });
+
+    it("closes a floating pane instead of reloading it", async () => {
+        const close = vi.fn();
+        render(() => <WindowReloadOffer reason={() => "gone-floating"} onDismiss={() => {}} onAction={close} />);
+
+        const button = screen.getByRole("button", { name: "Close window" });
+        expect(screen.getByRole("alert")).toHaveStyle({
+            "max-width": "calc(100% - 24px)",
+            "white-space": "normal",
+            width: "max-content",
+        });
+        expect(button).toHaveStyle({ "flex-shrink": "0" });
+        button.click();
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(reloadWindow).not.toHaveBeenCalled();
+    });
+
     it("offers Dismiss only for the errors, which do not take themselves back", () => {
         const onDismiss = vi.fn();
         const [reason, setReason] = createSignal<ReloadOfferReason | null>("tabs");

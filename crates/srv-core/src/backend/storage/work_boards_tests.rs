@@ -350,6 +350,7 @@ fn a_moved_task_takes_its_history_pull_requests_and_tokens_with_it() {
         ("db_work_weight", "INSERT INTO db_work_weight (work_id, tool) VALUES ('a', 'Bash')"),
         ("db_work_waste", "INSERT INTO db_work_waste (work_id, name, n) VALUES ('a', 'w', 1)"),
         ("db_work_closed", "INSERT INTO db_work_closed (work_id, how, at) VALUES ('a', 'failed', 1)"),
+        ("db_work_steps", "INSERT INTO db_work_steps (work_id, at, step) VALUES ('a', 1, 'backlog')"),
     ];
     {
         let conn = s.conn().lock().unwrap();
@@ -370,6 +371,26 @@ fn a_moved_task_takes_its_history_pull_requests_and_tokens_with_it() {
     let kinds = |id: &str| s.work_events(id, 10).unwrap().into_iter().map(|e| e.kind).collect::<Vec<_>>();
     assert!(kinds(&moved.id).contains(&"handed_back".to_string()), "{:?}", kinds(&moved.id));
     assert_eq!(kinds("a"), ["moved"], "the closed card keeps only where it went");
+}
+
+#[test]
+fn a_moved_task_keeps_the_job_incident_it_was_filed_for() {
+    let (s, _d) = store();
+    s.work_board_create(&edit("Work"), "t", 1).unwrap();
+    file(&s, "a", "");
+    let incident = crate::backend::storage::job_incidents::JobIncident {
+        id: "i".into(),
+        job_id: "j".into(),
+        first_run_id: "r".into(),
+        last_run_id: "r".into(),
+        failures: 1,
+        ..Default::default()
+    };
+    assert!(s.job_incident_open(&incident).unwrap());
+    s.job_incident_set_task("i", "a", 1).unwrap();
+    let moved = s.work_task_move("#1", "work", "mover", false, 50).unwrap();
+    let kept = s.job_incident_open_for("j").unwrap().unwrap();
+    assert_eq!((kept.work_id, kept.task_num), (moved.id, None), "#1 is not its number on the other board");
 }
 
 #[test]

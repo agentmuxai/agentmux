@@ -465,6 +465,39 @@ fn prompt_sent(rx: &mut mpsc::Receiver<String>) -> (u64, String) {
     (sent["id"].as_u64().unwrap(), sent["params"]["prompt"][0]["text"].as_str().unwrap().to_string())
 }
 
+/// A held message takes its place in the queue like any other, so live messages that keep coming don't keep it out,
+/// and it says it is written only when its prompt goes.
+#[tokio::test]
+async fn a_held_message_among_live_ones_goes_at_the_turns_end_and_only_then_says_written() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let c = AcpController::new("tab".into(), "held-queue-block".into(), None, None, None, None);
+    let (tx, mut rx) = mpsc::channel(32);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sess-1".into());
+    }
+    let r = reader_of(&c);
+    let live = |text: &str| c.submit_input(BlockInputUnion::data(text.as_bytes().to_vec())).unwrap();
+    live("first");
+    let (first_id, _) = prompt_sent(&mut rx);
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    live("live one");
+    let held = c.send_message_from("held".to_string(), None, Some(&RecordOrigin::new(origin))).unwrap();
+    live("live two");
+    assert_eq!(held, SendOutcome::Deferred);
+    assert!(ticket.is_queued());
+    assert_eq!(ticket.end(), None, "queued, not written: its copy stays");
+
+    r.handle_line(json!({ "jsonrpc": "2.0", "id": first_id, "result": { "stopReason": "end_turn" } }).to_string());
+    let (_, text) = prompt_sent(&mut rx);
+    assert_eq!(text, "live one\n\nheld\n\nlive two");
+    assert_eq!(ticket.end(), Some(QueuedEnd::Written));
+}
+
 /// An agent that takes one prompt at a time (dsh) refuses a second with "a prompt is already in flight", and the
 /// message was lost while the sender was told it was delivered: it waits for the turn's end instead (#49083).
 #[tokio::test]
@@ -497,6 +530,37 @@ async fn a_message_sent_during_a_turn_waits_for_its_end_and_goes_then_as_the_nex
     assert!(rx.try_recv().is_err(), "nothing more is waiting");
     assert!(!c.health_monitor.is_active_turn());
     assert_eq!(c.submit_input(BlockInputUnion::data(b"after".to_vec())).unwrap(), SendOutcome::Sent, "an idle agent gets it at once");
+}
+
+/// What waits for a note on a queued message runs when the queue is written, not when the message is taken.
+#[tokio::test]
+async fn a_note_on_a_queued_acp_message_is_delivered_when_the_queue_is_written() {
+    use crate::backend::reactive::held_notes;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let block = "queued-note-block";
+    let c = AcpController::new("tab".into(), block.into(), None, None, None, None);
+    let (tx, mut rx) = mpsc::channel(32);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sess-1".into());
+    }
+    // The reader has to be this pane's: it is what says a prompt was written for the notes that wait on it.
+    let mut r = reader_of(&c);
+    r.block_id_stdout = block.into();
+    c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
+    let (first_id, _) = prompt_sent(&mut rx);
+    held_notes::hold(block, "queued-note", "[AgentMux] a bulletin");
+    let seen = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = seen.clone();
+    held_notes::when_delivered(block, "queued-note", "[AgentMux] a bulletin", move || flag.store(true, Ordering::SeqCst));
+    let (message, attached) = held_notes::attach(block, "second");
+    assert_eq!(c.submit_input(BlockInputUnion::data(message.into_bytes())).unwrap(), SendOutcome::Deferred);
+    attached.queued();
+    assert!(!seen.load(Ordering::SeqCst), "nothing has been written yet");
+    r.handle_line(json!({ "jsonrpc": "2.0", "id": first_id, "result": { "stopReason": "end_turn" } }).to_string());
+    assert!(prompt_sent(&mut rx).1.contains("a bulletin"));
+    assert!(seen.load(Ordering::SeqCst), "written now");
 }
 
 /// The turn ends by an error (the agent refused the prompt): a message queued behind it still goes.
@@ -546,6 +610,35 @@ async fn a_vertex_prompt_that_cannot_be_written_is_queued_and_reported_deferred_
     c.inner.lock().unwrap().stdin_tx = Some(tx);
     assert_eq!(c.submit_input(BlockInputUnion::data(b"hello vertex".to_vec())).unwrap(), SendOutcome::Sent);
     assert_eq!(prompt_sent(&mut rx).1, "hello vertex");
+}
+
+/// A retry of the same words that fails too must leave the queued message's disk copy: it is written only once the
+/// words reach the agent.
+#[tokio::test]
+async fn a_retry_that_cannot_be_written_either_keeps_the_queued_messages_copy() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+    let (tx, rx) = mpsc::channel(32);
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::from_sender("some-agent");
+    origin.copy = copy;
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sess-1".into());
+        inner.vertex_reservations.insert(1, 424242);
+        inner.pending_prompt = Some(crate::backend::blockcontroller::waiting_prompt::WaitingPrompt::new("hello".to_string(), Some(RecordOrigin::new(origin))));
+        inner.pending_failed_write = true;
+    }
+    drop(rx);
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"hello".to_vec())).unwrap(), SendOutcome::Deferred);
+    assert_eq!(ticket.end(), None, "not written, so its copy stays");
+    let (tx, mut rx) = mpsc::channel(32);
+    c.inner.lock().unwrap().stdin_tx = Some(tx);
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"hello".to_vec())).unwrap(), SendOutcome::Sent);
+    assert_eq!(prompt_sent(&mut rx).1, "hello", "one copy");
+    assert_eq!(ticket.end(), Some(QueuedEnd::Written));
 }
 
 /// The dedup above is only for a failed-send copy: a message queued the ordinary way (behind a turn)

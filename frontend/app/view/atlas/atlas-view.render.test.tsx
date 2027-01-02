@@ -8,7 +8,7 @@
 
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const reveal = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("@/app/util/reveal-block", () => ({ revealBlock: reveal }));
@@ -20,6 +20,20 @@ vi.mock("@/app/store/agent-runtime-live", () => ({
 vi.mock("@/app/store/contextmenu", () => ({ ContextMenuModel: { showContextMenu: vi.fn() } }));
 // What an open card reads from srv and the Kanban (atlas-work-store.test.ts): here, which pane it is asked about.
 const workFor = vi.hoisted(() => ({ asked: [] as (string | null)[], board: [] as unknown[] }));
+// What the other computers say of their agents' tasks (atlas-peer-tasks.test.ts), and whether the map asks for it.
+const others = vi.hoisted(() => ({ said: null as unknown, looking: (): boolean => false }));
+vi.mock("./atlas-peer-tasks", async (original) => ({
+    ...(await original<Record<string, unknown>>()),
+    usePeerTasks: (looking: () => boolean) => {
+        others.looking = looking;
+        const said = () => (looking() ? (others.said as never) : null);
+        return { tasks: () => readPeerTasks(said()), unread: () => readUnread(said()) };
+    },
+}));
+vi.mock("./atlas-cross-route", async (original) => {
+    const real = await original<typeof import("./atlas-cross-route")>();
+    return { ...real, crossRoutes: vi.fn(real.crossRoutes) };
+});
 vi.mock("./atlas-work-store", () => ({
     useAtlasTasks: () => () => workFor.board,
     useAtlasWork: (agent: () => { blockId: string | null } | null) => () => {
@@ -51,8 +65,11 @@ vi.mock("@/app/element/confirm-modal", () => ({
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { buildAtlasGraph, type AtlasAgent, type AtlasExtras, type AtlasMachine } from "./atlas-graph";
 import type { AtlasFlow } from "./atlas-flow";
-import { GAP_X, GAP_Y, fitMap, NODE_H, NODE_W, nodeHeight } from "./atlas-layout";
+import { GAP_Y, fitMap, NODE_H, NODE_W, nodeHeight } from "./atlas-layout";
 import type { AtlasData } from "./atlas-model";
+import { readPeerTasks, readUnread } from "./atlas-peer-tasks";
+import { crossRoutes } from "./atlas-cross-route";
+import { POINT_MS } from "./atlas-lines";
 import { AtlasView } from "./atlas-view";
 
 afterEach(cleanup);
@@ -159,7 +176,8 @@ function rig(agents: AtlasAgent[], meta: Record<string, unknown> = {}, flows: At
         flows: () => flows,
         cloudUnavailable: () => !!extras.cloudUnavailable,
     };
-    const ctx = { meta: m, setMeta } as unknown as PaneTabHostContext;
+    const [visibility, setVisibility] = createSignal<"active" | "dormant">("active");
+    const ctx = { meta: m, setMeta, visibility } as unknown as PaneTabHostContext;
     const utils = render(() => <AtlasView data={data} ctx={ctx} />);
     /** A drag over the map from one pane point to another (the test pane's map starts 16 px in, at life size). */
     const drag = (from: [number, number], to: [number, number], init: Record<string, unknown> = {}) => {
@@ -173,8 +191,10 @@ function rig(agents: AtlasAgent[], meta: Record<string, unknown> = {}, flows: At
         const p = fitMap(buildAtlasGraph(machines, agents, extras), "machine", { w: 0, h: 0 }).layout.nodes.get(key)!;
         return [p.x + 16, p.y + 16];
     };
-    return { ...utils, setMeta, model, drag, at, setAgents: setLive };
+    return { ...utils, setMeta, model, drag, at, setAgents: setLive, setVisibility };
 }
+
+const BY_SEAT = { "atlas:layout": "seat" };
 
 describe("AtlasView", () => {
     it("offers Refit from its bar, and no share control", () => {
@@ -217,19 +237,26 @@ describe("AtlasView", () => {
         expect(card.textContent).toContain("reports to the operator");
     });
 
-    it("draws no box per host, and a node per running agent with its state and its host in its name", () => {
-        const { getAllByTestId, queryAllByTestId, container } = rig([
+    it("draws a section per computer with what its agents do, and a node per running agent with its state and its host in its name", () => {
+        const { getAllByTestId } = rig([
             agent("Ann", "local", { state: "working" }),
             agent("Bo", "local"),
             agent("Cy", "lab"),
         ]);
-        expect(queryAllByTestId("atlas-region")).toHaveLength(0);
-        expect(container.querySelector(".atlas-region")).toBeNull();
+        expect(getAllByTestId("atlas-frame").map((f) => f.getAttribute("aria-label"))).toEqual([
+            "desk, this machine, 1 working, 1 idle",
+            "lab-1, LAN, 1 idle",
+        ]);
         const nodes = getAllByTestId("atlas-node");
         expect(nodes.map((n) => n.getAttribute("aria-label"))).toEqual(["Ann, Working, on desk", "Bo, Idle, on desk", "Cy, Idle, on lab-1"]);
         expect(nodes[0].className).toContain("atlas-node--working");
-        // The host in words on the node itself, so the colour is never the only way to tell.
-        expect(nodes.map((n) => n.querySelector(".atlas-node__host")?.textContent)).toEqual(["desk", "desk", "lab-1"]);
+        // The state is a word and a shape as well as a colour.
+        expect(nodes.map((n) => n.querySelector(".atlas-node__state")?.textContent)).toEqual(["working", undefined, undefined]);
+        expect(nodes.map((n) => n.querySelector(".atlas-mark")!.className)).toEqual([
+            "atlas-mark atlas-mark--working",
+            "atlas-mark atlas-mark--idle",
+            "atlas-mark atlas-mark--idle",
+        ]);
     });
 
     it("draws every agent node with the harness-and-model pair, and leaves a non-agent node plain", () => {
@@ -322,10 +349,10 @@ describe("AtlasView", () => {
         const nums = d.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
         const xs = nums.filter((_, i) => i % 2 === 0);
         const ys = nums.filter((_, i) => i % 2 === 1);
-        // Out the lower card's right side, up the gap right of the column, into the upper card's right side.
+        // Out the lower card's right side, up beside the column, into the upper card's right side.
         expect([nums[0], nums[1]]).toEqual([left + NODE_W, top + NODE_H + GAP_Y + NODE_H / 2]);
         expect(nums.slice(-2)).toEqual([left + NODE_W, top + NODE_H / 2]);
-        expect(Math.max(...xs)).toBeCloseTo(left + NODE_W + GAP_X / 2, 5);
+        expect(Math.max(...xs)).toBeGreaterThan(left + NODE_W);
         expect(Math.min(...xs)).toBeGreaterThanOrEqual(left + NODE_W);
         expect(Math.min(...ys)).toBeGreaterThanOrEqual(top + NODE_H / 2);
         expect(Math.max(...ys)).toBeLessThanOrEqual(top + NODE_H + GAP_Y + NODE_H / 2);
@@ -340,8 +367,8 @@ describe("AtlasView", () => {
         expect(artwork()).not.toBe(before);
     });
 
-    it("rings the nodes of one host alike and the nodes of two hosts apart, and sets each host's ring beside its name", () => {
-        const { getAllByTestId, getByTestId } = rig([agent("Ann", "local"), agent("Bo", "local"), agent("Cy", "lab")]);
+    it("By seat marks the nodes of one host alike and of two hosts apart, names the host on each, and sets each mark beside its name", () => {
+        const { getAllByTestId, getByTestId } = rig([agent("Ann", "local"), agent("Bo", "local"), agent("Cy", "lab")], BY_SEAT);
         const [ann, bo, cy] = getAllByTestId("atlas-node");
         const ring = (n: HTMLElement) => `${n.getAttribute("data-host-colour")}:${n.getAttribute("data-host-line")}`;
         expect(ann.getAttribute("data-host-colour")).not.toBeNull();
@@ -350,22 +377,22 @@ describe("AtlasView", () => {
         const legend = getByTestId("atlas-legend");
         expect(legend.textContent).toContain("desk");
         expect(legend.textContent).toContain("lab-1");
-        // The legend's ring is the node's ring.
+        expect(cy.querySelector(".atlas-node__host")?.textContent).toBe("lab-1");
+        // The legend's mark is the node's.
         const sample = [...legend.querySelectorAll<HTMLElement>(".atlas-legend__ring")].map(ring);
         expect(sample.sort()).toEqual([ring(ann), ring(cy)].sort());
     });
 
-    it("draws no ring and no legend with one host, and still says the host on each node", () => {
-        const { getAllByTestId, queryByTestId } = rig([agent("Ann", "local"), agent("Bo", "local")]);
+    it("By seat draws no legend with one host, and still says the host on each node", () => {
+        const { getAllByTestId, queryByTestId } = rig([agent("Ann", "local"), agent("Bo", "local")], BY_SEAT);
         const [ann] = getAllByTestId("atlas-node");
-        expect(ann.hasAttribute("data-host-colour")).toBe(false);
         expect(queryByTestId("atlas-legend")).toBeNull();
         expect(ann.querySelector(".atlas-node__host")?.textContent).toBe("desk");
     });
 
     it("keeps each host's row of the legend when an update makes every agent again", () => {
         const agents = () => [agent("Ann", "local"), agent("Bo", "lab"), agent("Cy", "far")];
-        const { getByTestId, setAgents } = rig(agents());
+        const { getByTestId, setAgents } = rig(agents(), BY_SEAT);
         const rows = () => [...getByTestId("atlas-legend").querySelectorAll(".atlas-legend__host")];
         const before = rows();
         expect(before).toHaveLength(3);
@@ -377,9 +404,9 @@ describe("AtlasView", () => {
         expect(rows().every((row) => before.includes(row))).toBe(true);
     });
 
-    it("gives a host the same ring however the agents are ordered", () => {
+    it("gives a host the same colour however the agents are ordered", () => {
         const ringOf = (agents: AtlasAgent[], name: string) => {
-            const { getAllByTestId, unmount } = rig(agents);
+            const { getAllByTestId, unmount } = rig(agents, BY_SEAT);
             const node = getAllByTestId("atlas-node").find((n) => n.getAttribute("aria-label")!.startsWith(name))!;
             const out = `${node.getAttribute("data-host-colour")}:${node.getAttribute("data-host-line")}`;
             unmount();
@@ -428,16 +455,15 @@ describe("AtlasView", () => {
         expect(queryByText("Open")).toBeNull();
     });
 
-    it("keeps the layout in the pane's meta, and both layouts draw the same nodes with the same rings", async () => {
+    it("keeps the layout in the pane's meta, and both layouts draw the same nodes with the same host colours", async () => {
         const { getByText, getAllByTestId, queryAllByTestId, setMeta } = rig([agent("Ann", "local"), agent("Cy", "lab")]);
-        const rings = () => getAllByTestId("atlas-node").map((n) => n.getAttribute("data-host-colour") + n.getAttribute("data-host-line"));
-        const before = rings();
-        expect(queryAllByTestId("atlas-region")).toHaveLength(0);
+        const colours = (what: string) => getAllByTestId(what).map((n) => `${n.getAttribute("data-host-colour")}${n.getAttribute("data-host-line")}`);
+        const before = colours("atlas-frame");
         fireEvent.click(getByText("By seat"));
         expect(setMeta).toHaveBeenCalledWith({ "atlas:layout": "seat" });
         await Promise.resolve();
         expect(queryAllByTestId("atlas-node")).toHaveLength(2);
-        expect(rings()).toEqual(before);
+        expect(colours("atlas-node")).toEqual(before);
     });
 
     it("zooms with the wheel", () => {
@@ -484,6 +510,96 @@ describe("AtlasView", () => {
         expect(getAllByTestId("atlas-node")[0]).toBe(ann);
         expect(ann.getAttribute("aria-pressed")).toBe("true");
         expect(getByTestId("atlas-card").textContent).toContain("New line");
+    });
+});
+
+describe("a lead and its reports on two computers", () => {
+    const under = (name: string, lead: string, m: string) => agent(name, m, { seat: { role: "worker", qualifier: null, lead: { id: `id-${lead}`, name: lead }, area: null } });
+    const fleet = () => [agent("Lea", "local"), under("Wim", "Lea", "lab"), under("Ida", "Lea", "local"), agent("Zo", "far")];
+    const named = (c: HTMLElement, name: string) => [...c.querySelectorAll<HTMLElement>("[data-testid=atlas-node]")].find((n) => n.getAttribute("aria-label")!.startsWith(name))!;
+    const lines = (c: HTMLElement) => c.querySelectorAll("[data-testid=atlas-cross-lines] path").length;
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    it("says it on both cards and draws no line between the computers, until one of them is pointed at for a moment", () => {
+        const { container } = rig(fleet());
+        expect(named(container, "Lea").textContent).toContain("↓ 1 elsewhere");
+        expect(named(container, "Wim").textContent).toContain("↑ Lea");
+        expect(named(container, "Ida").textContent).not.toContain("↑");
+        expect(named(container, "Lea").getAttribute("aria-label")).toContain(", leads 1 elsewhere");
+        expect(named(container, "Wim").getAttribute("aria-label")).toContain(", reports to Lea");
+        expect(container.querySelectorAll("path.atlas-edge")).toHaveLength(1);
+
+        fireEvent.pointerEnter(named(container, "Lea"));
+        expect(lines(container)).toBe(0);
+        vi.advanceTimersByTime(POINT_MS);
+        expect(lines(container)).toBe(1);
+        expect(named(container, "Wim").className).toContain("atlas-node--linked");
+        expect(named(container, "Zo").className).toContain("atlas-node--quiet");
+
+        // On its way to another card the pointer is off both for a moment: nothing goes and comes back.
+        fireEvent.pointerLeave(named(container, "Lea"));
+        fireEvent.pointerEnter(named(container, "Wim"));
+        expect(lines(container)).toBe(1);
+        fireEvent.pointerLeave(named(container, "Wim"));
+        vi.advanceTimersByTime(POINT_MS);
+        expect(lines(container)).toBe(0);
+        expect(container.querySelector(".atlas-node--quiet")).toBeNull();
+    });
+
+    it("shows the selected agent's links again when the one pointed at leaves the map, which sends no event", () => {
+        const { container, setAgents } = rig(fleet());
+        fireEvent.click(named(container, "Lea"));
+        fireEvent.pointerEnter(named(container, "Zo"));
+        vi.advanceTimersByTime(POINT_MS);
+        expect(lines(container)).toBe(0);
+        setAgents(fleet().filter((a) => a.name !== "Zo"));
+        expect(lines(container)).toBe(1);
+    });
+
+    // Each step of the wheel closes the gaps, which is a new layout to search.
+    it("searches for no line while the wheel zooms the map with a lead selected, and shows them when it rests", () => {
+        const { container, getByTestId } = rig(fleet());
+        fireEvent.click(named(container, "Lea"));
+        expect(lines(container)).toBe(1);
+        vi.mocked(crossRoutes).mockClear();
+        for (let i = 0; i < 2; i++) {
+            fireEvent.wheel(getByTestId("atlas-viewport"), { deltaY: -200, clientX: 10, clientY: 10 });
+            vi.advanceTimersByTime(50);
+        }
+        expect(crossRoutes).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1000);
+        expect(crossRoutes).toHaveBeenCalledOnce();
+        expect(lines(container)).toBe(1);
+    });
+
+    it("dashes the line of a further lead on another computer, and not the one of the agent's own lead", () => {
+        const wim = agent("Wim", "lab", { seat: { role: "worker", qualifier: null, lead: { id: "id-Lea", name: "Lea" }, also_leads: [{ id: "id-Zo", name: "Zo" }], area: null } });
+        const { container } = rig([agent("Lea", "local"), agent("Zo", "far"), wim]);
+        fireEvent.pointerEnter(named(container, "Wim"));
+        vi.advanceTimersByTime(POINT_MS);
+        expect(lines(container)).toBe(2);
+        expect(container.querySelectorAll("[data-testid=atlas-cross-lines] .atlas-edge--also")).toHaveLength(1);
+    });
+
+    it("says the new lead's name when a report is moved between two that are not on the map", () => {
+        const { container, setAgents } = rig([agent("Ann", "local"), under("Wim", "Old", "lab")]);
+        expect(named(container, "Wim").textContent).toContain("↑ Old");
+        setAgents([agent("Ann", "local"), under("Wim", "New", "lab")]);
+        expect(named(container, "Wim").textContent).toContain("↑ New");
+    });
+
+    it("goes to the lead from the report's card: it is selected and has the focus", () => {
+        const { container, getByRole } = rig(fleet());
+        // As with a mouse: the pointer is on the report's card, and stays there.
+        fireEvent.pointerEnter(named(container, "Wim"));
+        vi.advanceTimersByTime(POINT_MS);
+        fireEvent.click(getByRole("button", { name: "Reports to Lea. Go there" }));
+        expect(named(container, "Lea").className).toContain("atlas-node--self");
+        expect(named(container, "Lea").getAttribute("aria-pressed")).toBe("true");
+        expect(document.activeElement).toBe(named(container, "Lea"));
+        expect(named(container, "Wim").getAttribute("aria-pressed")).toBe("false");
+        expect(lines(container)).toBe(1);
     });
 });
 
@@ -746,9 +862,8 @@ describe("what is not an agent", () => {
         const node = getByTestId("atlas-orphan");
         expect(node.textContent).toContain("agentmux-x");
         expect(node.textContent).toContain("No agent · stopped");
-        // A container is a node of its host too: its name says where it is, and it has its host's ring.
+        // A container is a node of its host too: its name says where it is.
         expect(node.getAttribute("aria-label")).toContain(", on desk");
-        expect(node.querySelector(".atlas-node__host")?.textContent).toBe("desk");
         expect(getAllByTestId("atlas-node")).toHaveLength(3);
         fireEvent.click(node);
         expect(getByTestId("atlas-card").textContent).toContain("no agent of this machine uses it");
@@ -766,7 +881,7 @@ describe("what is not an agent", () => {
     });
 
     it("marks one of the account's other machines in the legend, and says when they could not be read", () => {
-        const { getByTestId } = rig([agent("Ann", "local"), agent("Zo", "far")], {}, [], { cloudUnavailable: true });
+        const { getByTestId } = rig([agent("Ann", "local"), agent("Zo", "far")], BY_SEAT, [], { cloudUnavailable: true });
         const legend = getByTestId("atlas-legend").textContent!;
         expect(legend).toContain("far-1");
         expect(legend).toContain("cloud");
@@ -775,15 +890,25 @@ describe("what is not an agent", () => {
     });
 
     it("says nothing of the cloud while it reads fine, and says what is wrong with this machine after its badge", () => {
-        const { queryByTestId, getByTestId } = rig([agent("Ann", "local")], {}, [], { localNote: "container runtime not running" });
+        const { queryByTestId, getByTestId } = rig([agent("Ann", "local")], BY_SEAT, [], { localNote: "container runtime not running" });
         expect(queryByTestId("atlas-cloud-note")).toBeNull();
         expect(getByTestId("atlas-machine-note").textContent).toBe("desk: this machine · container runtime not running");
     });
 
-    it("says a machine's trouble once, in the legend, when there is one: no line of it in the corner over the nodes", () => {
-        const { queryByTestId, getByTestId } = rig([agent("Ann", "local"), agent("Zo", "far")], {}, [], { localNote: "container runtime not running" });
-        expect(getByTestId("atlas-legend").textContent).toContain("container runtime not running");
-        expect(queryByTestId("atlas-machine-note")).toBeNull();
+    it("says a machine's trouble once, on its section's strip or By seat in the legend: no line of it in the corner over the nodes", () => {
+        for (const meta of [{}, BY_SEAT]) {
+            const { queryByTestId, getByTestId, getAllByTestId, unmount } = rig([agent("Ann", "local"), agent("Zo", "far")], meta, [], { localNote: "container runtime not running" });
+            const says = meta === BY_SEAT ? getByTestId("atlas-legend") : getAllByTestId("atlas-frame")[0];
+            expect(says.textContent).toContain("container runtime not running");
+            expect(queryByTestId("atlas-machine-note")).toBeNull();
+            unmount();
+        }
+    });
+
+    it("says the trouble of a computer with nothing drawn in the corner: it has no section to say it", () => {
+        const { getByTestId, getAllByTestId } = rig([agent("Ann", "local", { state: "stopped" }), agent("Zo", "far")], {}, [], { localNote: "container runtime not running" });
+        expect(getAllByTestId("atlas-frame")).toHaveLength(1);
+        expect(getByTestId("atlas-machine-note").textContent).toContain("container runtime not running");
     });
 });
 
@@ -905,6 +1030,56 @@ describe("the tasks on the nodes", () => {
         expect(getAllByTestId("atlas-node")[0].querySelector("[data-testid=atlas-node-tasks]")).toBeNull();
     });
 
+    it("lists the tasks of an agent on another computer as that computer says them, as text: the number may be another task's here", () => {
+        workFor.board = [held(5, "b-ann")];
+        others.said = {
+            machines: {
+                lab: [
+                    {
+                        agent: "cy",
+                        total: 8,
+                        tasks: [5, 6, 7, 8].map((num) => ({ num, title: `Theirs ${num}`, column: "progress", held: num < 7, ...(num === 5 && { pr_url: "https://github.com/o/r/pull/71" }) })),
+                    },
+                ],
+            },
+        };
+        const { getAllByTestId, getByTestId, getByText, setVisibility } = rig([agent("Ann", "local", { blockId: "b-ann" }), agent("Cy", "lab")]);
+        const cy = () => getAllByTestId("atlas-node").find((n) => n.getAttribute("aria-label")!.startsWith("Cy"))!;
+        const lines = [...cy().querySelectorAll("[data-testid=atlas-node-task]")];
+        expect(lines.map((l) => l.querySelector(".atlas-node__task")!.textContent)).toEqual(["#5 Theirs 5", "#6 Theirs 6", "#7 Theirs 7"]);
+        expect(cy().querySelector("[data-testid=atlas-node-more]")!.textContent).toBe("+5 more");
+        expect(cy().style.height).toBe(`${nodeHeight(4)}px`);
+        // Its pull request opens; the task itself opens no task of this board, only the node's card.
+        fireEvent.click(getByText("#71"));
+        expect(opened.links).toEqual(["https://github.com/o/r/pull/71"]);
+        expect(lines[0].querySelector("button.atlas-node__task")).toBeNull();
+        fireEvent.click(lines[0].querySelector(".atlas-node__task")!);
+        expect(opened.tasks).toEqual([]);
+        expect(getByTestId("atlas-card-tasks").querySelectorAll(".atlas-card__task")).toHaveLength(4);
+        expect(getByTestId("atlas-card-more-tasks").textContent).toBe("+4 more");
+        // Off the screen the other computers are not asked, and what they said is gone.
+        setVisibility("dormant");
+        expect(others.looking()).toBe(false);
+        expect(cy().querySelector("[data-testid=atlas-node-tasks]")).toBeNull();
+        others.said = null;
+    });
+
+    it("says on the map and on the agent's card why another computer's tasks are not shown", () => {
+        others.said = { machines: {}, unread: { lab: "no_answer" } };
+        const { getAllByTestId, getByTestId } = rig([agent("Ann", "local"), agent("Cy", "lab")]);
+        expect(getAllByTestId("atlas-frame")[1].textContent).toContain("tasks not shown: it isn't answering");
+        const cy = getAllByTestId("atlas-node").find((n) => n.getAttribute("aria-label")!.startsWith("Cy"))!;
+        expect(cy.querySelector("[data-testid=atlas-node-tasks]")).toBeNull();
+        fireEvent.click(cy);
+        expect(getByTestId("atlas-card").textContent).toContain("tasks not shown: it isn't answering");
+        others.said = null;
+    });
+
+    it("asks no other computer when the map shows no agent of one", () => {
+        rig([agent("Ann", "local")]);
+        expect(others.looking()).toBe(false);
+    });
+
     it("says only a state and a name in a pane too small for more, and all of it once the person zooms in", () => {
         size.w = 440;
         size.h = 260;
@@ -915,7 +1090,7 @@ describe("the tasks on the nodes", () => {
         expect(getAllByTestId("atlas-node")).toHaveLength(45);
         expect(words()).toBe("A0");
         const [first] = getAllByTestId("atlas-node");
-        expect(first.querySelector(".atlas-node__dot")).not.toBeNull();
+        expect(first.querySelector(".atlas-mark--working")).not.toBeNull();
         expect(first.className).toContain("atlas-node--working");
         // The rest is still said to a screen reader, and by the tooltip.
         expect(first.getAttribute("aria-label")).toBe("A0, Working, on desk");
@@ -927,8 +1102,8 @@ describe("the tasks on the nodes", () => {
     });
 
     it("keeps whole cards with how many tasks where only compact ones would fit with the lines", () => {
-        size.w = 448;
-        size.h = 256;
+        size.w = 512;
+        size.h = 304;
         const names = Array.from({ length: 16 }, (_, i) => `A${i}`);
         workFor.board = names.flatMap((n, i) => [1, 2, 3].map((t) => held(i * 10 + t, `b-${n}`)));
         const { getAllByTestId, queryAllByTestId } = rig(names.map((n) => agent(n, "local", { blockId: `b-${n}` })));

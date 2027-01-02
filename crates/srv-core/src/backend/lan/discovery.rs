@@ -355,7 +355,7 @@ fn query_peers_concurrently<'a>(
 }
 
 pub struct LanDiscovery {
-    daemon: ServiceDaemon,
+    daemon: Option<ServiceDaemon>, // None only in tests, which need the rest of it and no sockets
     instances: Arc<RwLock<HashMap<String, LanInstance>>>,
     instance_id: String,
     event_bus: Arc<EventBus>,
@@ -575,7 +575,7 @@ impl LanDiscovery {
         let instances = Arc::new(RwLock::new(HashMap::new()));
 
         let discovery = Arc::new(Self {
-            daemon,
+            daemon: Some(daemon),
             instances: instances.clone(),
             instance_id: instance_id.clone(),
             event_bus: event_bus.clone(),
@@ -921,21 +921,21 @@ impl LanDiscovery {
     /// requires no special socket option on the receiving end) and replies
     /// with a plain unicast send back to the probe's source address.
     async fn udp_responder_loop(self: Arc<Self>, cancel_rx: oneshot::Receiver<()>) {
-        self.udp_responder_loop_on(UDP_DISCOVERY_PORT, UDP_RESPONDER_RETRY, cancel_rx)
-            .await;
+        self.udp_responder_loop_on((Ipv4Addr::UNSPECIFIED, UDP_DISCOVERY_PORT), UDP_RESPONDER_RETRY, cancel_rx).await;
     }
 
-    /// [`Self::udp_responder_loop`] on a given port and retry interval, so a
-    /// test can drive the takeover without the production port.
+    /// [`Self::udp_responder_loop`] on a given address, port and retry interval, so a
+    /// test can drive the takeover without the production port, on this computer only.
     async fn udp_responder_loop_on(
         self: Arc<Self>,
-        port: u16,
+        (ip, port): (Ipv4Addr, u16),
         retry_every: std::time::Duration,
         mut cancel_rx: oneshot::Receiver<()>,
     ) {
         let mut retrying = false;
+        super::reachable::opening_at(ip.into(), "the UDP discovery responder");
         let socket = loop {
-            match UdpSocket::bind(("0.0.0.0", port)).await {
+            match crate::backend::sockets::bind_udp((ip, port)) {
                 Ok(s) => break s,
                 Err(e) => {
                     // Logged once, not per attempt: a second channel on this
@@ -1064,66 +1064,8 @@ impl LanDiscovery {
             ServiceEvent::ServiceResolved(info) => {
                 let fullname = info.get_fullname().to_string();
 
-                // Skip self. Compared by `fullname` (deterministic from
-                // `service_name`, set once at registration — see `start()`)
-                // rather than the TXT-record `instance_id` property: on this
-                // machine's own virtual/link-local interfaces (WSL/Hyper-V/
-                // VPN adapters), `enable_addr_auto()` re-fires
-                // `ServiceResolved` far more often than fresh TXT data
-                // arrives — most of those events resolve with an empty TXT
-                // record (confirmed via `LAN peer discovered` log: ~96% of
-                // events for this instance's own addresses logged
-                // `peer_id=""`). Comparing on `instance_id` alone meant a
-                // blank-TXT self-resolution was never recognized as self and
-                // was inserted as a phantom peer that could never self-heal
-                // (see the instance_id-preservation fix below for why).
-                // THE self-check. One test, and it is the only one: a service
-                // on OUR port at an address belonging to THIS machine is us. A
-                // genuine remote peer cannot satisfy both — it would have to be
-                // reachable at one of our own interface addresses.
-                //
-                // There used to be a second, independent check above this one
-                // comparing the resolved `fullname` against our own. It is gone
-                // as of 2026-09-06, because it was actively harmful and,
-                // once this check existed, entirely redundant (any event a
-                // fullname match could legitimately skip is one this check
-                // already skips — reagent P2 on PR #3048 caught that keeping it
-                // as a conjunct left dead code that also bypassed the debug log
-                // below).
-                //
-                // Why it was harmful, and the answer to a question the previous
-                // revision of this comment recorded as unexplained ("Why the
-                // fullname check misses them is not established — plausibly
-                // mdns-sd conflict-renaming"): it WAS conflict-renaming. The
-                // mDNS instance label used to be `agentmux-{instance_id}` where
-                // `instance_id` is the VERSION, so every host on a release
-                // registered the same name AND that name contained dots, which
-                // is malformed for a single DNS-SD label. mdns-sd split it at
-                // the first dot and conflict-renamed the loser
-                // ("agentmux-v0 (2).55.37._agentmux._tcp.local."). Two
-                // consequences: a genuine peer's fullname could equal ours
-                // exactly, and on a renamed host `service_fullname` — captured
-                // before `register()` — went stale and matched the peer that
-                // WON the name. Either way that host silently dropped every
-                // announcement from its peer, forever, reporting `lan: []`
-                // while the peer saw it fine. `mdns_instance_label` now makes
-                // the collision impossible; deleting the check makes the
-                // consequence impossible even if a future naming scheme
-                // regresses.
-                //
-                // The blank-TXT self-resolution storm the fullname check was
-                // originally added for is still caught here: live logs showed
-                // ~96% of resolution events for this instance's own
-                // virtual/link-local addresses carrying an empty TXT record
-                // (`peer_id=""`), all on this instance's own port at its own
-                // addresses — so this check catches them on its own, which is
-                // what made the fullname comparison redundant rather than
-                // load-bearing.
-                //
-                // Cost of getting it wrong, and why it is worth being careful:
-                // `find_agent` fans out concurrently to every known peer, so a
-                // phantom self-entry spent a request per lookup asking
-                // ourselves a question we had already answered locally.
+                // Our own service, seen on one of this computer's own addresses. Listed, it would stay as a peer that is really
+                // us, and every lookup would ask it.
                 if self.resolves_to_this_instance(&info) {
                     tracing::debug!(
                         address = %info.get_addresses().iter().next().map(|a| a.to_string()).unwrap_or_default(),
@@ -1194,8 +1136,7 @@ impl LanDiscovery {
                 entry.other_ttl_secs = other_ttl_secs;
                 // TXT-derived fields only: `enable_addr_auto()` re-fires
                 // `ServiceResolved` on every interface/address change, and
-                // most of those re-fires resolve with an empty TXT record
-                // (see the self-skip comment above) — apply a value only
+                // most of those re-fires resolve with an empty TXT record — apply a value only
                 // when this event actually carried one, so a stale re-fire
                 // never erases previously-known-good peer identity. Address/
                 // port come from the SRV/A record, not TXT, and are always
@@ -2372,7 +2313,7 @@ mod handle_event_tests {
     pub(super) fn test_discovery(self_host_seed: &str, self_port: u16) -> LanDiscovery {
         let self_info = test_service_info(self_host_seed, self_port, &[]);
         LanDiscovery {
-            daemon: mdns_sd::ServiceDaemon::new().expect("daemon construction (no register/browse)"),
+            daemon: None,
             instances: Arc::new(RwLock::new(HashMap::new())),
             instance_id: self_host_seed.to_string(),
             event_bus: Arc::new(crate::backend::eventbus::EventBus::new()),
@@ -2494,10 +2435,8 @@ mod handle_event_tests {
         // This is the exact failure mode from the live logs: mdns-sd
         // re-resolves this instance's own service on a virtual/link-local
         // interface and the TXT record (instance_id/hostname/version/
-        // auth_key) comes back empty. Skipping by `fullname` (SRV-record
-        // derived, always present) rather than the TXT `instance_id`
-        // property must catch this even though the property itself is
-        // blank on this event.
+        // auth_key) comes back empty. The self-check asks for the port, the name and the
+        // address, which are always there, and never for the TXT record.
         let discovery = test_discovery("self-id", 56023);
         let blank_self_event = test_service_info_at("self-id", 56023, &own_addr(), &[]);
 

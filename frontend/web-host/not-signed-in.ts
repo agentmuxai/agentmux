@@ -45,14 +45,33 @@ export async function signInProblem(
 
 const COMMAND = "agentmux open";
 
+/** When this tab signed in, as srv's sign-in page noted it (`local_session_routes.rs` writes the same name). */
+const SIGNED_IN_AT = "amx-session-since";
+
+/** How long a sign-in lasts however much it is used (srv's `SESSION_MAX_LIFE`). */
+const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+function signedInAt(): number | undefined {
+    try {
+        return Number(window.sessionStorage.getItem(SIGNED_IN_AT)) || undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** Why an ended sign-in ended, as far as the tab can tell. A restart of the server is no reason: it keeps them. */
+function endedText(since: number | undefined): string {
+    if (since !== undefined && Date.now() - since >= MAX_AGE_MS) {
+        return "This browser's sign-in has ended: it is over 30 days old. A sign-in also ends after 12 hours without use.";
+    }
+    return "This browser's sign-in has ended. A sign-in ends after 30 days, after 12 hours without use, or when it is signed out.";
+}
+
 /** The words of the card for each problem: what is so, then what to do. */
 export function notSignedInText(problem: SignInProblem): { title: string; lead: string } {
     return {
         title: "This browser isn't signed in",
-        lead:
-            problem === "ended"
-                ? "This browser's sign-in has ended. It was signed out, or AgentMux Headless was restarted."
-                : "AgentMux is running, but this browser hasn't been signed in to it.",
+        lead: problem === "ended" ? endedText(signedInAt()) : "AgentMux is running, but this browser hasn't been signed in to it.",
     };
 }
 

@@ -6,6 +6,8 @@
 //! (`Controller::take_waiting_others`) and carried here until the agent has them in the pane it went to: in their order, each
 //! once, with the marker they came with. Nobody typed them, so they never go to the message box.
 //!
+//! One ended on purpose says so (`reactive::queued_copy`), so its copy on disk goes too.
+//!
 //! In memory, as the queue they come from is. One that finds nobody to take it stays for [`KEEP_MS`]. One the agent refuses is
 //! tried again after longer and longer waits, and given up after [`MAX_TRIES`].
 
@@ -15,6 +17,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 use super::waiting_typed::typed_words;
 use crate::backend::blockcontroller::health::TriggerKind;
 use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+use crate::backend::reactive::queued_copy::Undelivered;
 use crate::backend::rpc_types::AttachmentRef;
 
 /// How long a message is carried for an agent that can't take it: as long as one is held for an agent that isn't running.
@@ -86,10 +89,18 @@ impl Queue {
     }
 }
 
+/// Whether `message` stays: one that is `dropped` says so.
+fn keep_unless(message: &WaitingOther, dropped: bool) -> bool {
+    if dropped {
+        message.origin.copy.discarded();
+    }
+    !dropped
+}
+
 /// Carry `messages` for `agent`, behind what is carried for it already. Not a continuation of the Supervisor: the run it was
 /// decided in is over once the agent leaves its pane.
 pub fn carry(agent: &str, mut messages: Vec<WaitingOther>, now_ms: i64) {
-    messages.retain(|m| m.origin.kind != TriggerKind::Supervisor);
+    messages.retain(|m| keep_unless(m, m.origin.kind == TriggerKind::Supervisor));
     if agent.is_empty() || messages.is_empty() {
         return;
     }
@@ -103,17 +114,19 @@ pub fn next_for(agent: &str) -> Option<WaitingOther> {
     carried().get(agent)?.messages.front().map(|c| c.message.clone())
 }
 
-/// The messages carried for `agent` whose time has passed: they are carried no more, and nothing gives them to it.
+/// The messages carried for `agent` whose time has passed: they are carried no more, and nothing gives them to it. One whose
+/// copy on disk is over already (`QueuedCopy::is_over`) is dropped too and not returned: the hold says how it ended.
 pub fn take_expired(agent: &str, now_ms: i64) -> Vec<WaitingOther> {
     let mut all = carried();
     let Some(queue) = all.get_mut(agent) else { return Vec::new() };
+    queue.messages.retain(|c| !c.message.origin.copy.is_over());
     let is_over = |c: &Carried| now_ms - c.since_ms >= KEEP_MS || c.message.expires_at_ms.is_some_and(|at| at <= now_ms);
     let (over, left): (VecDeque<_>, VecDeque<_>) = std::mem::take(&mut queue.messages).into_iter().partition(is_over);
     queue.messages = left;
     if queue.messages.is_empty() {
         all.remove(agent);
     }
-    over.into_iter().map(|c| c.message).collect()
+    over.into_iter().inspect(|c| c.message.origin.copy.undelivered(Undelivered::Expired)).map(|c| c.message).collect()
 }
 
 /// Nothing more is to be done with `message`, the one [`next_for`] gave: the agent has it, or no try would get it there. How many
@@ -143,6 +156,7 @@ pub fn failed(agent: &str, message: &WaitingOther, refusal: Option<(String, Stri
         return false;
     }
     queue.tries = MAX_TRIES - 1;
+    message.origin.copy.undelivered(Undelivered::Failed);
     queue.take_first(message);
     if queue.messages.is_empty() {
         all.remove(agent);
@@ -171,7 +185,7 @@ pub(super) fn drop_from(person_ids: &[String]) -> usize {
     let count = |all: &HashMap<String, Queue>| all.values().map(|q| q.messages.len()).sum::<usize>();
     let before = count(&all);
     all.retain(|_, queue| {
-        queue.messages.retain(|c| !c.message.from_person_in(person_ids));
+        queue.messages.retain(|c| keep_unless(&c.message, c.message.from_person_in(person_ids)));
         !queue.messages.is_empty()
     });
     before - count(&all)

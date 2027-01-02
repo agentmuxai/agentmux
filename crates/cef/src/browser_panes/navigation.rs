@@ -15,7 +15,10 @@ use crate::state::AppState;
 use super::BrowserPaneManager;
 
 impl BrowserPaneManager {
+    // `navigate`, `go_back`, `go_forward`, `reload` and `start_download` are reached only by the person (the
+    // toolbar, menus, shortcuts, side buttons; an agent drives the page over CDP), so each notes their use.
     pub fn navigate(&self, block_id: &str, url: &str, state: &Arc<AppState>) -> Result<(), String> {
+        crate::browser_api::last_input::note_toolbar(block_id);
         if let Some(browser) = self.live_browser(state, block_id) {
             if let Some(frame) = browser.main_frame() {
                 frame.load_url(Some(&CefString::from(url)));
@@ -33,6 +36,9 @@ impl BrowserPaneManager {
         // to call notify_move_or_resize_started (a CEF-side hint, unrelated
         // to which HWND owns the actual on-screen rect).
         let views = crate::pane_backend::pane_is_views(state, block_id);
+        if let Some(label) = state.live_browser_pane_label(block_id) {
+            super::unmade::note(&label, &rect);
+        }
         #[cfg(target_os = "windows")]
         if let Some(browser) = self.live_browser(state, block_id).filter(|_| !views) {
             let resized = state
@@ -64,13 +70,28 @@ impl BrowserPaneManager {
     }
 
     pub fn go_back(&self, block_id: &str, state: &Arc<AppState>) {
+        crate::browser_api::last_input::note_toolbar(block_id);
         if let Some(b) = self.live_browser(state, block_id) { b.go_back(); }
     }
     pub fn go_forward(&self, block_id: &str, state: &Arc<AppState>) {
+        crate::browser_api::last_input::note_toolbar(block_id);
         if let Some(b) = self.live_browser(state, block_id) { b.go_forward(); }
     }
     pub fn reload(&self, block_id: &str, state: &Arc<AppState>) {
+        crate::browser_api::last_input::note_toolbar(block_id);
+        if self.load_failed_address(block_id, state) {
+            return;
+        }
         if let Some(b) = self.live_browser(state, block_id) { b.reload(); }
+    }
+    /// On a "could not load", crash or stopped page, load the address it stands for and answer true: a reload
+    /// would load that page again, not the site.
+    pub fn load_failed_address(&self, block_id: &str, state: &Arc<AppState>) -> bool {
+        let Some(frame) = self.live_browser(state, block_id).and_then(|b| b.main_frame()) else { return false };
+        let shown = CefString::from(&frame.url()).to_string();
+        let Some(address) = crate::client::navigation::error_page_failed_url(&shown) else { return false };
+        frame.load_url(Some(&CefString::from(address.as_str())));
+        true
     }
     /// The toolbar's Stop button (Reload turns into it while the page loads).
     ///
@@ -99,6 +120,7 @@ impl BrowserPaneManager {
         if !crate::client::downloads::download_url_allowed(url) {
             return;
         }
+        crate::browser_api::last_input::note_toolbar(block_id);
         if let Some(b) = self.live_browser(state, block_id) {
             if let Some(host) = b.host() { host.start_download(Some(&CefString::from(url))); }
         }

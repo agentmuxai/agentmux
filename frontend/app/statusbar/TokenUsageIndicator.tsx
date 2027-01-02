@@ -15,6 +15,7 @@ import { formatCompactNumber } from "@/util/format-count";
 import { TokenBreakdownPopover } from "./TokenBreakdownPopover";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
+import { Tint } from "./StatusTint";
 
 export const TokenUsageIndicator = (): JSX.Element => {
     // Trigger reactivity by reading the store field; then compute total.
@@ -54,11 +55,15 @@ export const TokenUsageIndicator = (): JSX.Element => {
                 data-tip={t("tokenUsage.tip")}
             >
                 <span class="token-usage-indicator-counts">
-                    <span class="token-usage-indicator-arrow">↑</span>
-                    {formatCompactNumber(total().input)}
+                    <span class="sb" data-field="tokens">
+                        <span class="token-usage-indicator-arrow sb-l">↑</span>
+                    </span>
+                    <Tint field="tokens" text={formatCompactNumber(total().input)} />
                     {" "}
-                    <span class="token-usage-indicator-arrow">↓</span>
-                    {formatCompactNumber(total().output)}
+                    <span class="sb" data-field="tokens">
+                        <span class="token-usage-indicator-arrow sb-l">↓</span>
+                    </span>
+                    <Tint field="tokens" text={formatCompactNumber(total().output)} />
                 </span>
                 <Show when={failing() > 0}>
                     <span

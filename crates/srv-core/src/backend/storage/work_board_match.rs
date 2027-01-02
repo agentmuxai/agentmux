@@ -56,6 +56,18 @@ impl Store {
         self.work_board_read(None, Some(wanted), finished_since_ms, limit, now_ms)
     }
 
+    /// [`Self::work_board_match`] on one board (by id), or every board when `None`. The limit is on that board's matches.
+    pub fn work_board_match_in(
+        &self,
+        board_id: Option<&str>,
+        wanted: &TaskMatch<'_>,
+        finished_since_ms: i64,
+        limit: usize,
+        now_ms: i64,
+    ) -> Result<Vec<BoardTask>, StoreError> {
+        self.work_board_read(board_id, Some(wanted), finished_since_ms, limit, now_ms)
+    }
+
     /// `wanted` of `None` is the list itself, whose limit is on finished tasks alone.
     fn work_board_read(
         &self,

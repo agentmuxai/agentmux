@@ -27,7 +27,7 @@ pub(super) static HERMES: ProviderConfig = ProviderConfig {
     auth_extra_env: &[("HERMES_DISABLE_LAZY_INSTALLS", "1")],
     unset_env: &[],
     npm_package: "",
-    pinned_version: "0.19.0",
+    pinned_version: super::pins::HERMES,
     base_url_env_var: None,
     supported_vendors: &["hermes"],
     // Not checked against a real session yet: the build's live check settles that Hermes loads AGENTS.md from the folder

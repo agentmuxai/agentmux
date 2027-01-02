@@ -73,6 +73,11 @@ export const AgentContainerCaches = (props: AgentContainerCachesProps): JSX.Elem
                                 {t("containerCaches.large")}
                             </p>
                         </Show>
+                        <Show when={confirming()}>
+                            <p class="agent-primitive-modal-global-note" data-testid="container-caches-kept-too">
+                                {t("containerCaches.keptToo")}
+                            </p>
+                        </Show>
                         <div class="agent-primitive-modal-actions">
                             <Show
                                 when={confirming()}

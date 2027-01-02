@@ -92,8 +92,10 @@ function showLinkedCard(s: ConnectorsState, pane: SectionPaneModel<ConnectorsSec
             if (typeof key !== "string" || !key) return;
             const person = pane.meta()?.["deeplink:focus"] === true;
             pane.setMeta({ "connectors:card": null, "deeplink:focus": null });
-            // The accounts decide the card's group (Connected or Available): shown once they are read.
-            void refreshAccountCache().then(() => showCard(s, pane, key, person));
+            // The accounts decide the card's group (Connected or Available): shown once they are read. AgentMux's is
+            // decided by its sign-in: opened before that is read, it would close again when the connection showed up.
+            const signIn = linkTarget(key).key === "agentmux" ? s.muxbus.refresh() : undefined;
+            void Promise.all([refreshAccountCache(), signIn]).then(() => showCard(s, pane, key, person));
         })
     );
 }
@@ -166,6 +168,9 @@ export function ConnectorsList(props: { pane?: SectionPaneModel<ConnectorsSectio
                                 openRows={s.openRows}
                                 openRow={s.openRow}
                                 toggleRow={s.toggleRow}
+                                openTile={s.show}
+                                openAssistants={() => props.pane?.selectSection("assistants")}
+                                onScreen={() => !props.pane || props.pane.sectionAtom() === "accounts"}
                             />
                         )}
                     />

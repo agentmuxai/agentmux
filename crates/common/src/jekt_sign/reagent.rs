@@ -85,7 +85,7 @@ pub fn is_reagent_trusted_signing_key(key_id: &str) -> bool {
 /// `key_id`, malformed base64, a malformed/wrong-length signature, or a
 /// signature that simply doesn't verify — callers should treat all of
 /// these identically: "not verified," rendering `SIG=invalid` rather than
-/// `SIG=verified` in the marker (see `wrap_jekt_message`'s doc comment).
+/// `SIG=verified` in the marker (`Marker` in srv-core's `sanitize.rs`).
 ///
 /// This function alone does NOT make a verified sender: a message signed
 /// under the production key verifies here, and receivers must still use

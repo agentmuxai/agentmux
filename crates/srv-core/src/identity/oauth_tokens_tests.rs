@@ -491,6 +491,7 @@ fn connector_fixture() -> (tempfile::TempDir, std::sync::Arc<Store>, std::path::
 
 #[tokio::test]
 async fn a_sealed_row_wins_over_an_os_entry_and_leftovers_are_removed() {
+    if crate::test_support::ran_in_own_process() { return; } // it looks into the store it attaches, and the first one attached stays
     let (_dir, store, db) = connector_fixture();
     // 1. Only an OS entry: the read seals it, reads it back, and removes the OS entry.
     let blob_a = r#"{"access_token":"access-a1","refresh_token":"refresh-a1","expires_at":0}"#;

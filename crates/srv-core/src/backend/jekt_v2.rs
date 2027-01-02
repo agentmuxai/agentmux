@@ -73,6 +73,9 @@ pub struct Due {
     pub env: String,
     /// What was said (`jekt_core::reliable::message_digest`): a copy of the message, sent again, has the same one.
     pub digest: String,
+    /// The name the envelope is addressed to, as its sender wrote it: the receipt goes out under it, whatever the pane is
+    /// called now, since the sender drops a receipt from any other name.
+    pub to: String,
 }
 
 /// What a v2 message proved, as the marker shows it.
@@ -437,6 +440,7 @@ pub enum Inbound {
 /// tying that instance to the person, and the instance must be the one the envelope says it came from.
 fn check_quote_of(quote: &serde_json::Value, env: &Envelope, expect: &Expect<'_>) -> Quoted {
     let person = serde_json::from_value::<jekt_core::quote::Quote>(quote.clone()).ok().map(|q| q.person);
+    // TRUST-43: A quote reads as attested only when it was signed by an install tied to that person.
     let key = person.and_then(|person| {
         expect
             .quote_tie
@@ -521,7 +525,7 @@ fn open_carried(message: &str, expect: &Expect<'_>, registry: &dyn super::jekt_s
         },
         (true, None) => return Inbound::Refused(Refusal::UnsupportedBody),
     };
-    let due = (env.receipt == Some(true)).then(|| due_of(&env.id, &wire["envelope"])).flatten();
+    let due = (env.receipt == Some(true)).then(|| due_of(&env.id, &env.to.agent, &wire["envelope"])).flatten();
     let quote = env.quote.as_ref().map(|q| Box::new(check_quote_of(q, &env, expect)));
     // A message that asks for a sensitive action without a verified chain is refused here (Jekt 2.2, section 6.3).
     let chain = match super::jekt_chain_open::check(&env, quote.as_deref(), expect) {
@@ -554,16 +558,17 @@ fn open_unkeyed(wire: &serde_json::Value, expect: &Expect<'_>) -> Inbound {
 }
 
 /// The receipt owed for the envelope `value`, whose id is `id`: the hash of its signed bytes and the digest of what it says.
-fn due_of(id: &str, value: &serde_json::Value) -> Option<Box<Due>> {
+fn due_of(id: &str, to: &str, value: &serde_json::Value) -> Option<Box<Due>> {
     let env = envelope::envelope_hash(value).ok()?;
     let digest = jekt_core::reliable::message_digest(value).ok()?;
-    Some(Box::new(Due { msg: id.to_string(), env, digest }))
+    Some(Box::new(Due { msg: id.to_string(), env, digest, to: to.to_string() }))
 }
 
 /// An envelope that names a service (draft part 4, section 4): the key is the one the registry holds for that name and `from.key`,
 /// not one the transport proves; the kind and the recipient are the entry's to allow. Nothing here takes a person's words or asks for a reply.
 fn open_service(wire: &serde_json::Value, name: &str, expect: &Expect<'_>, registry: &dyn super::jekt_services::Registry) -> Inbound {
     let Some(key_id) = wire["envelope"]["from"]["key"].as_str() else { return Inbound::Refused(Refusal::Malformed) };
+    // TRUST-30: A signed service message gets its label only when its key is in this computer's list of services.
     let Some(key) = super::jekt_services::key_for(registry, name, key_id) else { return Inbound::Refused(Refusal::NotCertified) };
     let mut opts = VerifyOptions::new(expect.now);
     opts.window_secs = expect.window_secs;
@@ -898,6 +903,7 @@ pub fn outside_assistant_delivery(service: &str, kind: &str, wants_answer: bool)
         _ => return None,
     };
     let reply = if kind == "question" && wants_answer { "optional" } else { "none" };
+    // TRUST-44: A message from an outside assistant is labelled as a service and is always `info`.
     let admitted = jekt_core::service::Admitted { name: service.to_string(), tier: jekt_core::envelope::Tier::Info };
     Some(Delivery { chain: None, kind, reply, priority: "normal", expires: None, due: None, quote: None, order: None, service: Some(Box::new(admitted)) })
 }

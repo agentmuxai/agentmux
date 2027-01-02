@@ -59,7 +59,6 @@ describe.skipIf(!BROWSER)("a resize report's border-box height", () => {
                 expect(r.borderBox, `zoom ${r.zoom}, height ${r.css}`).toBeCloseTo(r.read, 1);
                 expect(r.borderBox).toBeCloseTo(parseFloat(r.css), 1);
             }
-        },
-        30_000
+        }
     );
 });

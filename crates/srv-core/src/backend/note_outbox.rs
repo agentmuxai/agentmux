@@ -12,7 +12,8 @@
 //!
 //! The decision (`Outbox`) is pure and takes the time as an argument, so it is tested with no clock and no
 //! runtime; `queue` and `flush_due` hand what is due to `worker_notes::deliver`, and `worker_notes::install`'s tick
-//! calls `flush_due`.
+//! calls `flush_due`. A note that could not be delivered is kept and tried again at the next tick: whoever queued it
+//! already counts its leader as told.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -22,6 +23,9 @@ use crate::backend::wconfig::ConfigState;
 
 /// How long notes to one leader are gathered after the first.
 pub(crate) const WINDOW_MS: u64 = 20_000;
+
+/// How long a note that could not be delivered is tried again.
+pub(crate) const UNDELIVERED_MS: u64 = 60 * 60 * 1000;
 
 /// One agent's line in a note to a leader.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,8 +49,13 @@ pub(crate) struct Out {
     pub leader: String,
     pub text: String,
     pub wait_key: Option<String>,
+    /// When the first of its lines was queued.
+    pub since_ms: u64,
     /// [`Line::about`] of the lines in this note.
     pub about: Vec<String>,
+    /// The lines that are not about a failed try of a held message: nothing else says these again, so they are
+    /// what is tried again when the note is not delivered.
+    pub plain: Vec<Line>,
 }
 
 #[derive(Debug)]
@@ -59,6 +68,7 @@ struct Window {
 #[derive(Debug, Default)]
 pub(crate) struct Outbox {
     windows: HashMap<String, Window>,
+    undelivered: Vec<Out>,
     /// [`Line::about`] of the lines a later line replaced before they left: nobody will read those.
     replaced: Vec<String>,
 }
@@ -83,12 +93,24 @@ impl Outbox {
         }
     }
 
-    /// The notes whose window has run its time at `now_ms`; their windows close.
+    /// The notes whose window has run its time at `now_ms` (their windows close), after those still to be delivered.
     pub fn take_due(&mut self, now_ms: u64) -> Vec<Out> {
         let due: Vec<String> = self.windows.iter().filter(|(_, w)| now_ms.saturating_sub(w.opened_ms) >= WINDOW_MS).map(|(k, _)| k.clone()).collect();
         let mut out: Vec<Out> = due.into_iter().filter_map(|leader| self.windows.remove(&leader).map(|w| compose(&leader, w.opened_ms, &w.lines))).collect();
         out.sort_by(|a, b| a.leader.cmp(&b.leader));
-        out
+        let mut due_out = std::mem::take(&mut self.undelivered);
+        due_out.append(&mut out);
+        due_out
+    }
+
+    /// Hand each of `notes` to `deliver`, and keep what it did not take for the next [`Self::take_due`], for
+    /// [`UNDELIVERED_MS`] from when it was queued. A line about a failed try is not kept: the next try says it again.
+    pub fn hand_over(outbox: &parking_lot::Mutex<Self>, notes: Vec<Out>, now_ms: u64, deliver: impl Fn(&Out) -> bool) {
+        for note in notes {
+            if !deliver(&note) && !note.plain.is_empty() && now_ms.saturating_sub(note.since_ms) < UNDELIVERED_MS {
+                outbox.lock().undelivered.push(compose(&note.leader, note.since_ms, &note.plain));
+            }
+        }
     }
 
     /// What was replaced since the last call.
@@ -96,9 +118,9 @@ impl Outbox {
         std::mem::take(&mut self.replaced)
     }
 
-    /// Whether any window is open.
+    /// Whether no window is open and nothing waits to be delivered again.
     pub fn is_empty(&self) -> bool {
-        self.windows.is_empty()
+        self.windows.is_empty() && self.undelivered.is_empty()
     }
 }
 
@@ -109,7 +131,8 @@ impl Outbox {
 pub(crate) fn compose(leader: &str, opened_ms: u64, lines: &[Line]) -> Out {
     if let [only] = lines {
         let about = only.about.iter().cloned().collect();
-        return Out { leader: leader.to_string(), text: format!("[AgentMux] {}", only.text), wait_key: only.held_key.clone(), about };
+        let plain = lines.iter().filter(|l| l.about.is_none()).cloned().collect();
+        return Out { leader: leader.to_string(), text: format!("[AgentMux] {}", only.text), wait_key: only.held_key.clone(), since_ms: opened_ms, about, plain };
     }
     let agents: std::collections::HashSet<&str> = lines.iter().map(|l| l.agent.as_str()).collect();
     let mut text = if agents.len() == lines.len() {
@@ -123,7 +146,8 @@ pub(crate) fn compose(leader: &str, opened_ms: u64, lines: &[Line]) -> Out {
     }
     let wait_key = lines.iter().all(|l| l.held_key.is_some()).then(|| format!("group:{leader}:{opened_ms}"));
     let about = lines.iter().filter_map(|l| l.about.clone()).collect();
-    Out { leader: leader.to_string(), text, wait_key, about }
+    let plain = lines.iter().filter(|l| l.about.is_none()).cloned().collect();
+    Out { leader: leader.to_string(), text, wait_key, since_ms: opened_ms, about, plain }
 }
 
 static OUTBOX: LazyLock<parking_lot::Mutex<Outbox>> = LazyLock::new(Default::default);
@@ -138,7 +162,7 @@ pub(crate) fn queue(mstore: &Store, config: &ConfigState, leaders: &[String], li
     for id in replaced {
         super::worker_failure_note::note_sent(&id, false);
     }
-    send(mstore, config, now_out);
+    send(mstore, config, now_out, now_ms);
 }
 
 /// Deliver the notes whose window is over. Called by a tick.
@@ -150,11 +174,11 @@ pub(crate) fn flush_due(mstore: &Store, config: &ConfigState, now_ms: u64) {
         }
         outbox.take_due(now_ms)
     };
-    send(mstore, config, due);
+    send(mstore, config, due, now_ms);
 }
 
-fn send(mstore: &Store, config: &ConfigState, notes: Vec<Out>) {
-    for n in notes {
+fn send(mstore: &Store, config: &ConfigState, notes: Vec<Out>, now_ms: u64) {
+    Outbox::hand_over(&OUTBOX, notes, now_ms, |n| {
         let reached = super::worker_notes::deliver(mstore, config, &n.leader, &n.text, n.wait_key.as_deref());
         for id in &n.about {
             super::worker_failure_note::note_sent(id, reached);
@@ -164,7 +188,8 @@ fn send(mstore: &Store, config: &ConfigState, notes: Vec<Out>) {
                 }
             }
         }
-    }
+        reached
+    });
 }
 
 #[cfg(test)]

@@ -410,7 +410,15 @@ async fn mirror_browser_wait(state: &AppState, changed: &[AgentRuntime]) {
     }
 }
 
-/// Look at the states on a short interval and publish each change to `agentruntime:changed:<id>`.
+static LOOK_NOW: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Looks at once: something a state is read from has just changed, and the old state must not stay shown.
+pub(crate) fn look_now() {
+    LOOK_NOW.notify_one();
+}
+
+/// Look at the states on a short interval, or when [`look_now`] asks, and publish each change to
+/// `agentruntime:changed:<id>`.
 pub(crate) fn spawn(state: AppState) {
     super::registry_reconcile::spawn(state.clone()); // a running agent missing from the registry is put back
     tokio::spawn(async move {
@@ -441,7 +449,10 @@ pub(crate) fn spawn(state: AppState) {
                     );
                 }
             }
-            tokio::time::sleep(LOOK_EVERY).await;
+            tokio::select! {
+                _ = tokio::time::sleep(LOOK_EVERY) => {}
+                _ = LOOK_NOW.notified() => {}
+            }
         }
     });
 }
@@ -466,6 +477,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             let block_id = agent_attach::start_agent_from(&state, &cmd.agent_id, cmd.block_id.as_deref())
                 .await
                 .map_err(|e| format!("agent.start: {e}"))?;
+            crate::backend::reactive::start_wait::end(&block_id);
             Ok::<AgentStartResult, String>(AgentStartResult { agent_id: cmd.agent_id, block_id })
         }
     });

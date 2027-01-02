@@ -347,6 +347,15 @@ pub(crate) fn remove_for_drone(state: &AppState, drone_id: &str) {
     let mut changed = false;
     for job in jobs.into_iter().filter(|j| action_drone_id(j).as_deref() == Some(drone_id)) {
         state.cron_scheduler.cancel_job(&job.id);
+        // Said on its open runs first: with the job's row gone, one waiting with its message would read as paused.
+        if let Some(ledger) = state.cron_scheduler.runs() {
+            let runs = ledger.store().job_runs_for_job(&job.id, 100, None).unwrap_or_default();
+            for run in runs.iter().filter(|run| run.ended_at_ms.is_none()) {
+                if let Err(e) = ledger.store().job_run_add_links(&run.id, &serde_json::json!({ "drone_deleted": true })) {
+                    tracing::warn!(run_id = %run.id, error = %e, "drone triggers: couldn't note the deletion on a run");
+                }
+            }
+        }
         match store.cron_delete(&job.id) {
             Ok(_) => changed = true,
             Err(e) => tracing::warn!(trigger_id = %job.id, error = %e, "drone triggers: couldn't remove a deleted drone's trigger row"),

@@ -36,6 +36,11 @@ vi.mock("@/store/global", () => ({
             h.closed += 1;
             pageGoes();
         },
+        closeWindowByLabel: async () => {
+            if (h.closeFails) throw new Error("the window would not close");
+            h.closed += 1;
+            pageGoes();
+        },
     }),
     pushNotification: () => {},
 }));
@@ -49,7 +54,7 @@ vi.mock("./window-close-confirm", () => ({ WindowCloseConfirm: "WindowCloseConfi
 vi.mock("@/app/store/mos", () => ({ makeORef: (type: string, id: string) => `${type}:${id}`, reloadMuxObject: async () => ({}) }));
 vi.mock("@/app/view/editor/editor-unsaved-reveal", () => ({ revealForQuestion: async () => {} }));
 
-import { requestCloseWindow, requestRemoveWindow } from "./window-close";
+import { requestCloseFloatingWindow, requestCloseWindow, requestRemoveWindow } from "./window-close";
 
 const kept = () => unsavedTextOf("ed-1").map((text) => text.text);
 let stop = () => {};
@@ -93,6 +98,18 @@ describe("closing a window after Discard", () => {
     it("does the same when the window is removed from its own status bar", async () => {
         const question = editor();
         await answered(question, true, requestRemoveWindow({ windowId: "win-1", label: "main" }, undefined, undefined, () => {}));
+        expect(h.closed).toBe(1);
+        expect(kept()).toEqual([]);
+    });
+
+    it("does the same for a floating pane closed by the system, and keeps the text if it stays", async () => {
+        h.closeFails = true;
+        const question = editor();
+        await answered(question, true, requestCloseFloatingWindow("floating-1").catch(() => {}));
+        expect(kept()).toEqual(["a secret"]);
+
+        h.closeFails = false;
+        await answered(question, true, requestCloseFloatingWindow("floating-1"));
         expect(h.closed).toBe(1);
         expect(kept()).toEqual([]);
     });

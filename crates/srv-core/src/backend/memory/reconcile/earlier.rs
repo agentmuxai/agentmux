@@ -10,7 +10,8 @@
 //!   notes stayed behind at its first switch. The agent's log of starts names such a folder; it is taken in once, as at a
 //!   first sighting.
 //!
-//! Only a folder that is still the agent's alone ([`Used::is_own`]), and nothing is written to any of them. A note of a name the record already has
+//! Only a folder that is still the agent's alone ([`Used::is_own`]), and nothing is written to any of them (a shared
+//! folder is never recorded; [`bring_shared_folder`] only copies it forward). A note of a name the record already has
 //! never replaces that one: its text is kept beside it, as a conflict copy. A folder that can't be listed is passed over:
 //! it must not keep the agent's memory from the folder it starts in.
 
@@ -34,6 +35,261 @@ pub(super) fn record_earlier_folders(
     record_changes_elsewhere(fs, mstore, uid, dir_id, &used, deadline, report)?;
     adopt_unmet(fs, mstore, uid, dir_id, &used, deadline, report)?;
     Ok(recorded(report) - before)
+}
+
+/// Copy in, at a first start in a shared folder, the notes of the folder the agent used before for that directory: under a
+/// new account the CLI finds it empty. With `alone` ([`shares_working_directory`]) only a folder that was not its alone.
+/// The budget does not stop it: a start is logged next. A copy cut off is taken up again. Returns how many were copied.
+pub(super) fn bring_shared_folder(fs: &FileStore, mstore: &Store, uid: &str, dir: &Path, cwd: &str, alone: bool) -> Result<usize, StoreError> {
+    if let Some(ready) = beside_folders(dir, READY, uid).first() {
+        let brought = hand_over(fs, uid, dir, ready, alone)?;
+        discard_unfinished(uid, dir);
+        return Ok(brought);
+    }
+    let unfinished = !beside_folders(dir, INCOMING, uid).is_empty();
+    let notes_here = read_disk(dir)?.unwrap_or_default();
+    let deadline = Instant::now() + CATCH_UP_BUDGET;
+    let used = used_folders(fs, uid, deadline);
+    let id = claims::dir_id(dir);
+    // Started here before, with nothing still to do: what is not here was removed, and stays so.
+    if !unfinished && used.iter().any(|u| u.id == id) {
+        return Ok(0);
+    }
+    let here = project_root(cwd);
+    let mut before = None;
+    for folder in used.iter().filter(|u| u.id != id && project_root(&u.cwd) == here) {
+        if alone && folder.is_own(fs, mstore, uid, deadline)? {
+            break;
+        }
+        // An older folder is not taken in place of one that can't be read: what it holds is older.
+        let files = notes_to_copy(&folder.dir)?;
+        if !files.is_empty() {
+            before = Some((folder, files));
+            break;
+        }
+    }
+    let Some((before, files)) = before else {
+        discard_unfinished(uid, dir);
+        return Ok(0);
+    };
+    // Notes are here though no pass of this agent's was due to bring any: another agent of the folder was here first and
+    // wrote, or the folder had notes of its own. It is left as it is.
+    if !unfinished && !notes_here.is_empty() {
+        let differs = |(name, old): (&String, &OnDisk)| match (old, notes_here.get(name)) {
+            (_, None) => true,
+            (OnDisk::Body(old), Some(OnDisk::Body(new))) => old != new,
+            _ => false,
+        };
+        let left: Vec<&String> = files.iter().filter(|f| differs(*f)).map(|(name, _)| name).collect();
+        if !left.is_empty() {
+            let named = &left[..left.len().min(10)];
+            tracing::warn!(uid, from = %before.id, to = %id, count = left.len(), ?named, "memory reconcile: the folder already holds notes, so none were copied; these are missing or differ and stay in the folder used before");
+        }
+        return Ok(0);
+    }
+    let ready = fill(uid, dir, &files)
+        .map_err(|e| StoreError::Other(format!("memory reconcile: copy from {} to {id}: {e}", before.id)))?;
+    let brought = hand_over(fs, uid, dir, &ready, alone)?;
+    discard_unfinished(uid, dir);
+    tracing::info!(uid, from = %before.id, brought, "memory reconcile: copied a shared folder's notes to the new one");
+    Ok(brought)
+}
+
+/// Leave the mark of a copy still to be made, so that a later pass makes it though a start is logged here by then. Only
+/// at a first start in a folder with no notes. Whether a copy is due.
+pub(super) fn mark_unfinished(fs: &FileStore, uid: &str, dir: &Path) -> bool {
+    if !beside_folders(dir, INCOMING, uid).is_empty() || !beside_folders(dir, READY, uid).is_empty() {
+        return true;
+    }
+    let id = claims::dir_id(dir);
+    // A folder that can't be listed is marked too: nothing is ever copied over a file.
+    let holds_notes = matches!(read_disk(dir), Ok(Some(files)) if !files.is_empty());
+    if holds_notes || used_folders(fs, uid, Instant::now() + RECONCILE_BUDGET).iter().any(|u| u.id == id) {
+        return false;
+    }
+    let marked = std::fs::create_dir_all(beside(dir, INCOMING, uid));
+    if let Err(e) = &marked {
+        tracing::warn!(uid, to = %id, error = %e, "memory reconcile: could not note that the folder is still to be filled");
+    }
+    marked.is_ok()
+}
+
+/// Whether another agent has the agent's working directory. Their memory folder is one under each account they are both
+/// on, but the agent is alone in it under an account the others haven't moved to, and its record never had what the
+/// folder they shared holds.
+pub(super) fn shares_working_directory(mstore: &Store, uid: &str, cwd: &str) -> Result<bool, StoreError> {
+    let here = project_root(cwd);
+    let agents = mstore.agent_def_list()?;
+    Ok(agents.iter().any(|a| a.id != uid && !a.working_directory.trim().is_empty() && project_root(&a.working_directory) == here))
+}
+
+/// The directory whose memory folder an agent started in `cwd` uses.
+fn project_root(cwd: &str) -> std::path::PathBuf {
+    crate::backend::claude_layout::memory_project_root(&crate::backend::base::expand_home_dir_safe(cwd))
+}
+
+/// Remove what the agent left beside `dir`: it has nothing left to copy. Copies only, of notes that are still where they
+/// came from.
+pub(super) fn discard_unfinished(uid: &str, dir: &Path) {
+    for folder in beside_folders(dir, INCOMING, uid).iter().chain(&beside_folders(dir, READY, uid)) {
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}
+
+/// The notes of `dir` to copy, none when it is gone. An error when the folder, or a note within the size cap, can't be
+/// read now: that is not the same as not having it.
+fn notes_to_copy(dir: &Path) -> Result<BTreeMap<String, OnDisk>, StoreError> {
+    let files = read_disk(dir)?.unwrap_or_default();
+    let due = |name: &str| match std::fs::metadata(dir.join(name)) {
+        Ok(meta) => meta.len() as usize <= record::MAX_BODY_BYTES,
+        // A link to nothing is not a note.
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    };
+    if let Some((name, _)) = files.iter().find(|(name, on_disk)| matches!(on_disk, OnDisk::Unreadable) && due(name)) {
+        return Err(StoreError::Other(format!("memory reconcile: copy: can't read {name} in {}", dir.display())));
+    }
+    Ok(files)
+}
+
+/// At the first start in `dir`, say what the folder used before holds that does not come along: only the notes at its top
+/// do, not other files or folders.
+pub(super) fn log_left_behind(fs: &FileStore, uid: &str, dir: &Path, deadline: Instant) {
+    let id = claims::dir_id(dir);
+    let used = used_folders(fs, uid, deadline);
+    if used.iter().any(|u| u.id == id) {
+        return;
+    }
+    let Some(before) = used.first() else { return };
+    let Ok(entries) = std::fs::read_dir(&before.dir) else { return };
+    let left: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let note = e.file_type().is_ok_and(|t| !t.is_dir()) && crate::backend::memory::native_files::validate_filename(&name).is_ok();
+            (!note).then_some(name)
+        })
+        .collect();
+    if !left.is_empty() {
+        let named = &left[..left.len().min(10)];
+        tracing::warn!(uid, from = %before.id, to = %id, count = left.len(), ?named, "memory reconcile: only notes come along; these stay in the folder used before");
+    }
+}
+
+/// What marks a folder beside the one a copy is for: being filled (or only marked as due).
+const INCOMING: &str = ".agentmux-incoming-";
+/// What marks one that was filled whole and holds what has not been handed over yet.
+const READY: &str = ".agentmux-ready-";
+
+/// Whose a folder beside another is, as its name says it: agents of a shared folder can have come from different ones,
+/// so none takes or removes another's copy.
+pub(super) fn owner_tag(uid: &str) -> String {
+    record::sha256_hex(uid.as_bytes())[..8].to_string()
+}
+
+/// A new folder's path beside `dir`, the agent's.
+fn beside(dir: &Path, mark: &str, uid: &str) -> std::path::PathBuf {
+    let mut name = dir.file_name().unwrap_or_default().to_os_string();
+    name.push(format!("{mark}{}-{}", owner_tag(uid), uuid::Uuid::new_v4().simple()));
+    dir.with_file_name(name)
+}
+
+/// The agent's folders beside `dir` with `mark`.
+fn beside_folders(dir: &Path, mark: &str, uid: &str) -> Vec<std::path::PathBuf> {
+    let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) else { return Vec::new() };
+    let prefix = format!("{}{mark}{}-", name.to_string_lossy(), owner_tag(uid));
+    let Ok(entries) = std::fs::read_dir(parent) else { return Vec::new() };
+    entries.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&prefix)).map(|e| e.path()).collect()
+}
+
+/// Copy the notes into a folder beside `dir`, and name it ready once all are there.
+fn fill(uid: &str, dir: &Path, files: &BTreeMap<String, OnDisk>) -> std::io::Result<std::path::PathBuf> {
+    let staging = beside(dir, INCOMING, uid);
+    std::fs::create_dir_all(&staging)?;
+    for (name, on_disk) in files {
+        let OnDisk::Body(body) = on_disk else { continue };
+        std::fs::write(staging.join(name), body)?;
+    }
+    let ready = beside(dir, READY, uid);
+    rename_patiently(&staging, &ready)?;
+    Ok(ready)
+}
+
+/// [`move_in`], for a filled copy. What an agent alone in its folder is brought is marked in its record first: those
+/// notes are its own though another's record has them, also after a pass cut off here.
+fn hand_over(fs: &FileStore, uid: &str, dir: &Path, ready: &Path, alone: bool) -> Result<usize, StoreError> {
+    let failed = |e: std::io::Error| StoreError::Other(format!("memory reconcile: copy: {e}"));
+    if alone {
+        for note in std::fs::read_dir(ready).map_err(failed)? {
+            let path = note.map_err(failed)?.path();
+            record::mark_brought(fs, uid, &std::fs::read(path).map_err(failed)?)?;
+        }
+    }
+    move_in(dir, ready).map_err(failed)
+}
+
+/// Hand a filled copy over to `dir`. Into an empty or missing folder it is one rename, so another agent of the folder
+/// finds all of the notes or none. Into one that holds something, note by note, never over a file that is there. What is
+/// handed over leaves the copy, so a note the agent removes afterwards is not brought again.
+fn move_in(dir: &Path, ready: &Path) -> std::io::Result<usize> {
+    let notes: Vec<std::ffi::OsString> = std::fs::read_dir(ready)?.flatten().map(|e| e.file_name()).collect();
+    if !has_notes(dir) {
+        // Only an empty folder makes way.
+        let _ = std::fs::remove_dir(dir);
+        if !dir.exists() && rename_patiently(ready, dir).is_ok() {
+            return Ok(notes.len());
+        }
+    }
+    std::fs::create_dir_all(dir)?;
+    let mut brought = 0;
+    for name in notes {
+        let (from, to) = (ready.join(&name), dir.join(&name));
+        if publish(&from, &to)? {
+            brought += 1;
+        } else {
+            // A note there with another text stays, and this one is kept beside it.
+            let text = std::fs::read(&from)?;
+            if std::fs::read(&to)? != text {
+                let beside_it = conflict_file_name(&name.to_string_lossy(), &record::sha256_hex(&text));
+                publish(&from, &dir.join(beside_it))?;
+            }
+        }
+        match std::fs::remove_file(&from) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    std::fs::remove_dir(ready)?;
+    Ok(brought)
+}
+
+/// Put the note `from` at `to`, whole and never over a file there. Whether it did; `from` may be gone afterwards.
+fn publish(from: &Path, to: &Path) -> std::io::Result<bool> {
+    match std::fs::hard_link(from, to) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        // A file system without hard links: renamed into place. A rename replaces, hence the look first.
+        Err(_) if !to.try_exists()? => rename_patiently(from, to).map(|()| true),
+        Err(_) => Ok(false),
+    }
+}
+
+/// Windows refuses a rename while a scanner still holds a file just written.
+fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && tries < 10 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            done => return done,
+        }
+    }
+}
+
+/// Whether `dir` holds notes. A folder that can't be listed counts as holding some.
+fn has_notes(dir: &Path) -> bool {
+    read_disk(dir).map_or(true, |files| files.is_some_and(|f| !f.is_empty()))
 }
 
 /// A memory folder the agent's log of starts names, and the working directory it was started in: what says whose the folder is.
@@ -252,7 +508,7 @@ fn adopt_one(fs: &FileStore, mstore: &Store, uid: &str, folder: &Used, deadline:
         return Ok(());
     }
     let disk = read_disk(&folder.dir)?.unwrap_or_default();
-    let mut all = Budget { deadline, files_left: None };
+    let mut all = Budget { deadline, files_left: None, pass: Pass::Start };
     adopt_baseline(fs, uid, &folder.id, &disk, "first sighting, in a folder used before", &mut all, report)?;
     if std::mem::take(&mut report.deferred) || !keep_uncaptured(fs, uid, &folder.dir, &folder.id, &[], report)? {
         return Ok(());

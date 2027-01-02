@@ -32,7 +32,7 @@
 //! between one sweep and the next collapse into one detected version, and
 //! `source_detail` never guesses a `session_id` for a drift-detected write.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -76,10 +76,11 @@ pub fn owned_targets(mstore: &Store, owned: &OwnedAgents) -> Vec<(String, PathBu
 /// What the sweep knows across ticks about files that have a recorded history.
 #[derive(Default)]
 pub(crate) struct DeletionWatch {
-    /// Files this process has itself found on disk. Only one of these can be "deleted": a file with
-    /// history that this process never saw is one it cannot find (a directory resolved another way,
-    /// a store another channel filled), not one that was removed.
-    seen: HashSet<(String, String)>,
+    /// The folder each file was last found in by this process. Only a file gone from that folder is
+    /// "deleted": one never seen there is one this process cannot find (a directory resolved another
+    /// way, a store another channel filled, a new account's folder the note is not in yet), not one
+    /// that was removed.
+    seen: HashMap<(String, String), PathBuf>,
     /// Deletions already reported, so a file that stays gone is reported once, not every tick.
     reported: HashSet<(String, String)>,
 }
@@ -268,10 +269,10 @@ pub(crate) fn reconciliation_sweep_once(
         let key = (agent_id.clone(), filename.clone());
         if memory_dir.join(&filename).is_file() {
             watch.reported.remove(&key);
-            watch.seen.insert(key);
+            watch.seen.insert(key, memory_dir.clone());
             continue;
         }
-        if !watch.seen.contains(&key) {
+        if watch.seen.get(&key) != Some(memory_dir) {
             continue;
         }
         if watch.reported.insert(key) {
@@ -902,6 +903,21 @@ mod tests {
             Some(v) => std::env::set_var("AGENTMUX_SHARED_DIR", v),
             None => std::env::remove_var("AGENTMUX_SHARED_DIR"),
         }
+    }
+
+    /// An agent whose account changed looks at another folder. A note that is not in that one yet was not deleted.
+    #[tokio::test]
+    async fn a_note_missing_from_another_folder_is_not_reported_deleted() {
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        let id_store = Store::open_shared(tmp.path()).unwrap();
+        let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(old.path().join("MEMORY.md"), "content").unwrap();
+        let (broker, client) = crate::test_support::broker_recording("agent:memory:changed:moved-agent");
+        let mut watch = DeletionWatch::default();
+        let at = |dir: &std::path::Path| vec![("moved-agent".to_string(), dir.to_path_buf())];
+        reconciliation_sweep_once(&at(old.path()), &id_store, &broker, &mut watch);
+        reconciliation_sweep_once(&at(new.path()), &id_store, &broker, &mut watch);
+        assert_eq!(client.received_events().len(), 1, "only the first sweep's write");
     }
 }
 

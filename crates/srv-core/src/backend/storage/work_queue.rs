@@ -37,9 +37,12 @@ use super::store::Store;
 use super::work_queue_holder::{holder_or_expired_update, holder_update};
 use super::StoreError;
 
-/// The note on a task whose last lease expired after a pull request of it merged: held, not failed.
+/// The note on a task whose lease expired after a pull request of it merged: held, not failed or handed out again.
 pub const LEASE_EXPIRED_MERGED: &str =
-    "lease expired after every claim was used, but a pull request of this task merged: check what is left, then complete it or take it back";
+    "lease expired and a pull request of this task has merged: check what is left, then complete it or lift the hold";
+
+/// The note in a task's history when a claim by its name lifted the hold, which nobody else decided.
+pub const CLAIMED_BY_NAME: &str = "claimed by name";
 
 /// The same, for a task with a linked pull request or its holder's progress and no merge recorded.
 pub const LEASE_EXPIRED_STARTED: &str =
@@ -200,6 +203,11 @@ pub const HANDED_BACK_EVENT: &str = "handed_back";
 /// at it or its groups), or with `priority >= floor`. An integer, so it is part of the text safely.
 fn floor_exempt(floor: i64) -> String {
     format!("(target_agent_uid <> '' OR target_agent <> '' OR target_group <> '' OR priority >= {floor})")
+}
+
+/// [`floor_exempt`] for a task already read.
+pub fn passes_floor(item: &WorkItem, floor: i64) -> bool {
+    !item.target_agent_uid.is_empty() || !item.target_agent.is_empty() || !item.target_group.is_empty() || item.priority >= floor
 }
 
 impl Store {
@@ -571,6 +579,8 @@ impl Store {
             params![id, agent_id, attempt, reason, now_ms, caller_uid],
         )?;
         if matched.is_some() {
+            // The attempt is given back, so only this says the task is no longer one that waits to be started.
+            tx.execute("DELETE FROM db_work_autostart WHERE work_id = ?1", params![id])?;
             // The claim is given up, so the open question on the card goes with it.
             tx.execute(
                 "UPDATE db_work_cards SET question = '', updated_at = MAX(updated_at, ?2) WHERE work_id = ?1",
@@ -587,7 +597,8 @@ impl Store {
         Ok(matched)
     }
 
-    /// Reclaim every item whose lease expired: to Review with its holder while a pull request of it is open, else back to
+    /// Reclaim every item whose lease expired: to Review with its holder while a pull request of it is open; to `held`
+    /// when a pull request of it merged and nobody has answered that merge, whatever claims are left; else back to
     /// `open`, or once `attempts >= max_attempts` to `held` when it has a pull request or its holder's progress (a person
     /// decides what is left, and the card says why), else to `failed`.
     ///

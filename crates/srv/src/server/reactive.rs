@@ -198,6 +198,7 @@ pub(super) fn verify_jekt_signature(state: &AppState, req: &mut InjectionRequest
     crate::backend::agent_resolve::record_uid_fallback("m4d.host_hmac_by_name");
     let msgid = req.request_id.clone().unwrap_or_default();
     let ts = req.ts_secs.unwrap_or(0);
+    // TRUST-12: A signature made on this computer proves nothing once it is more than 300 seconds old.
     let within_freshness_window = within(ts, now_unix_secs(), JEKT_SIG_MAX_AGE_SECS);
     let verified = within_freshness_window
         && req.jekt_sig.as_deref().map_or(false, |sig| {
@@ -277,6 +278,7 @@ pub(super) async fn verify_lan_signature(state: &AppState, req: &mut InjectionRe
 
     let msgid = req.request_id.clone().unwrap_or_default();
     let ts = req.ts_secs.unwrap_or(0);
+    // TRUST-14: A local network signature proves nothing once it is more than 600 seconds old.
     let within_freshness_window = within(ts, now_unix_secs(), LAN_SIG_MAX_AGE_SECS);
     let verified = within_freshness_window
         && agentmux_common::jekt_sign::verify_lan_jekt(
@@ -311,6 +313,7 @@ pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
 pub(crate) mod lan_refusals;
 pub(crate) mod lan_cause;
 pub(crate) mod replay;
+mod record_watch;
 mod register;
 pub(super) use register::handle_reactive_register;
 #[cfg(test)]
@@ -568,7 +571,8 @@ async fn deliver_settled(
         replay.delivered();
         flow_notes::note_delivered(state, &req);
         echo_local_delivery(state, &req, &resp);
-        super::jekt_receipt_out::delivered(state, &req);
+        // A queued message's receipt goes when it is written (`jekt_queued`).
+        if !super::jekt_queued::is_waiting(&state.mstore, &resp.request_id) { super::jekt_receipt_out::delivered(state, &req); }
         return super::jekt_files::with_count(serde_json::to_value(&resp).unwrap_or_default(), &req);
     }
 
@@ -606,6 +610,7 @@ async fn deliver_settled(
             return flow_notes::noted(state, &req, held);
         }
     } else if is_not_found {
+        replay.passed_on();
         if let Some(body) = super::lan_watch::during("forwarding", forward_tiers::Tiers::new(state, auth_via, caller_uid, &req, &resp).run(&mut replay)).await {
             return body;
         }
@@ -628,7 +633,7 @@ fn not_running_here(request_id: &str, target: &str) -> serde_json::Value {
 
 /// The answer to a copy of a message this machine delivered (or holds) already, which has no signature that holds: delivered is
 /// what the sender is told, because it was, and a sender told that stops sending it.
-fn already_delivered(req: &InjectionRequest) -> serde_json::Value {
+pub(super) fn already_delivered(req: &InjectionRequest) -> serde_json::Value {
     serde_json::json!({
         "success": true,
         "duplicate": true,
@@ -665,8 +670,11 @@ async fn admit(
     lan_v2::log_receipt(req);
     take_receipt(req, made_here(auth_via, caller_uid, req) && (req.route_install.is_some() || defined_here(&state.mstore, &req.target_agent).is_none()))?; // a Jekt v2 receipt is taken and never delivered; one this machine made, for a sender on a peer, goes on to it
     open_envelope(req)?; // a Jekt v2 envelope in the text is checked and unwrapped before anything else reads the text
+    // Both boxed, as the delivery future must not grow. A copy of a message already taken is answered, not delivered again; one whose
+    // first copy is still on its way waits for how that ends.
+    Box::pin(lan_v2_copy::answer_copy(req)).await?;
     super::lan_gate::jekt::address_shared(state, req); // another person's message goes to the agent its share covers
-    let mut replay = replay::reserve(req, now_unix_secs());
+    let mut replay = super::lan_watch::during("the claim on the message", Box::pin(replay::reserve_in_turn(req))).await?;
     if replay.is_redelivery() { return Err(already_delivered(req)); } // a sender's own hold or outbox sent it again: answered as delivered, so it stops
     if let Some(answer) = super::quiet_remote::intercept(state, req, &mut replay).await { return Err(answer); } // a quiet note is answered, never delivered
     req.route_unsigned_target();
@@ -679,6 +687,8 @@ async fn admit(
     }
     // What the sending agent asked of the message (kind, reply, times) is settled, and refused when the Jekt v2 draft does not allow it.
     if let Some(refused) = super::jekt_terms::settle_terms(auth_via, req) { return Err(refused); }
+    // Who sent it is noted for its delivery, and a message is not acted on when its sender has been shut out since.
+    if let Some(refused) = Box::pin(super::jekt_standing::gate(state, auth_via, req)).await { return Err(refused); }
     // The person's words it quotes and the chain it acts on reach a receiver on this machine, as they reach one on another.
     // Both sign the receiver's name: an agent here is named by its id first.
     super::jekt_terms::address_by_id(&state.mstore, &state.reactive_handler, auth_via, req);
@@ -837,7 +847,7 @@ use super::jekt_hold::{hold_applies, hold_before_delivery};
 
 mod cloud_month;
 mod cloud_tier;
-pub(in crate::server) use cloud_tier::{cloud_relay_verdict, try_cloud_relay, CloudVerdict};
+pub(in crate::server) use cloud_tier::{cloud_relay_verdict, CloudVerdict};
 
 pub(super) async fn handle_reactive_agents(
     State(state): State<AppState>,
@@ -1440,6 +1450,11 @@ mod lan_retry_tests;
 #[path = "tests/reactive/deliver_tiers_tests.rs"]
 mod deliver_tiers_tests;
 
+/// Two copies of one message at the same time, and a first copy that fails.
+#[cfg(test)]
+#[path = "tests/reactive/one_delivery_tests.rs"]
+mod one_delivery_tests;
+
 /// PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02 §5-§6: the relay's lease
 /// answer as a route. Holding here is the default; only "another install
 /// runs it" or an answer the relay cannot give plainly sends it to the relay.
@@ -1447,11 +1462,11 @@ mod deliver_tiers_tests;
 #[path = "tests/reactive/absent_route_tests.rs"]
 mod absent_route_tests;
 
-/// Tier-4 (cloud relay) gating tests: the decisions `try_cloud_relay` makes before it would
+/// Tier-4 (cloud relay) gating tests: the decisions `cloud_relay_verdict` makes before it would
 /// touch the network, the guards that keep it from firing when it must not. The wire contract
 /// (headers, body shape, status handling) is tested against a stub relay in
 /// `crate::muxbus::relay`'s own tests. A `test_state()` has no muxbus credential, so any path
-/// that reaches token resolution returns `None` and no request is made; the tests assert `None`
+/// that reaches token resolution is skipped and no request is made; the tests assert that
 /// rather than mock the relay, because the point is which guard stopped it, and each test
 /// isolates one.
 #[cfg(test)]

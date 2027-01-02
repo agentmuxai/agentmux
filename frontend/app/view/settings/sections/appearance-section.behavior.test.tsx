@@ -88,14 +88,15 @@ vi.mock("../settings-controls", () => ({
             onClick={() => (log(`ToggleControl ${p.checked} click`), p.onChange(!p.checked))}
         />
     ),
-    SliderControl: (p: { min: number; max: number; step: number; value: number; onChange: (v: number) => void }) => (
+    SliderControl: (p: { min?: number; max?: number; step?: number; stops?: readonly number[]; value: number; onChange: (v: number) => void }) => (
         <span
             data-stand="SliderControl"
             data-min={p.min}
             data-max={p.max}
             data-step={p.step}
+            data-stops={p.stops?.join(" ")}
             data-value={p.value}
-            onClick={() => (log(`SliderControl ${p.value} click`), p.onChange(p.max))}
+            onClick={() => (log(`SliderControl ${p.value} click`), p.onChange((p.stops?.at(-1) ?? p.max)!))}
         />
     ),
     NumberControl: (p: {

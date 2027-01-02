@@ -484,8 +484,11 @@ impl Incidents {
 
     /// The run's `links.kanban_task`: the incident's task.
     fn link_run(&self, run_id: &str, incident: &JobIncident) {
-        let Some(num) = incident.task_num else { return };
-        let link = json!({ "kanban_task": { "id": incident.work_id, "num": num } });
+        if incident.work_id.is_empty() {
+            return;
+        }
+        // No number for a task moved to another board.
+        let link = json!({ "kanban_task": { "id": incident.work_id, "num": incident.task_num } });
         if let Err(e) = self.store.job_run_add_links(run_id, &link) {
             tracing::warn!(run_id, error = %e, "jobs: couldn't link a run to its incident");
         }

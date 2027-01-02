@@ -828,6 +828,26 @@ mod tests {
         }
     }
 
+    /// The pane files what the person typed under the agent's id as well as its names: deleting the agent drops that too.
+    #[test]
+    fn deleting_an_agent_drops_the_words_kept_under_its_id() {
+        use crate::backend::jekt_delivered::Delivered;
+        use crate::backend::jekt_quotes::Heard;
+        use crate::backend::storage::agents::test_agent_def;
+        let store = object_store();
+        let (_wan_dir, wan) = crate::backend::storage::wan_identity::attach_temp_wan_identity(&store);
+        let mut def = test_agent_def("uid-gone", "Gone", "claude", "agent", 1, "");
+        store.agent_def_insert(&mut def).unwrap();
+        let key = crate::backend::vault::seal::test_key();
+        let heard = Heard { person: "person-1".to_string(), text: Some("yes".to_string()), at: 1_796_000_000 };
+        wan.person_heard_keep(&key, "uid-gone", &heard, 600, 8).unwrap();
+        let mut delivered = Delivered { msg: "msg-00000001".to_string(), from: "alice".to_string(), digest: String::new(), trust: "lan-verified".to_string(), quote: None, quote_status: None, chain: None, chain_status: None, conflict: false, at: heard.at, proof: None };
+        wan.delivered_keep(&key, "uid-gone", &mut delivered, 600, 8).unwrap();
+        assert!(store.agent_def_delete("uid-gone").unwrap());
+        assert!(wan.person_heard_at(&key, "uid-gone", heard.at).unwrap().is_empty(), "typed to it");
+        assert!(wan.delivered_get(&key, "uid-gone", "msg-00000001").unwrap().is_none(), "delivered to it");
+    }
+
     /// Identity M4d-1 (spec §6.5.10): deleting an agent also deletes keys
     /// filed under the other names it answered to — display name,
     /// `instance_name`, and `agent.open`'s fallback id — except a name another

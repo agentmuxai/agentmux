@@ -168,10 +168,10 @@ impl PersistentSubprocessController {
         // across it.
         // The agent's memory is in its folder before the provider reads it.
         // Runs before the resume claim below, not under it: a pass can take
-        // up to its one-second budget, and that lock is meant to be held only
-        // briefly (reagent P1 on #3721). Not for a session already live in
-        // another pane — that spawn is about to be refused, and its pass
-        // would run beside the live provider writing the same folder. (A
+        // up to its budget (seconds for a new account's folder), and that lock
+        // is meant to be held only briefly (#3721). Not for a session already
+        // live in another pane — that spawn is about to be refused, and its
+        // pass would run beside the live provider writing the same folder. (A
         // second pass for the agent at the same moment skips on its lease.)
         if requested_sid.as_deref().is_none_or(|sid| self.session_held_elsewhere(sid).is_none()) {
             self.reconcile_memory_before_spawn(config);
@@ -250,6 +250,7 @@ impl PersistentSubprocessController {
             );
             return Err(e);
         }
+        inner.give_unread_again();
         // The replacement process is here, so the quiesce window is over —
         // messages may take `DeliverDirect` against this new `stdin_tx`
         // again. Cleared unconditionally rather than only when set: any
@@ -277,6 +278,7 @@ impl PersistentSubprocessController {
         // requested it, which is the only one it ever meant anything for.
         inner.restart_when_idle = false;
         inner.spawn_generation += 1;
+        inner.stop_watch.installed();
         crate::backend::mcp_rewrite::remember_workdir(&self.block_id, &config.working_dir);
         // Requests parked for the user belong to the process that asked: a new process is not
         // waiting on them. Left in place, an abandoned question would read the new turns as
@@ -420,15 +422,8 @@ impl PersistentSubprocessController {
             // blindly wiping a fallback respawn's (or replacement
             // controller's) fresh ones (issue #2363; codex P1 on PR
             // #2500 for why not the controller-local generation).
-            // `try_register_agent_with_nonce`, not the plain
-            // `register_agent_with_nonce` — this spawn can be running on the
-            // same thread as an in-flight `inject_message` (the
-            // reactive-delivery fallback's synchronous respawn), and that
-            // call already holds this same handler's lock. The plain
-            // version would re-lock it on that thread and deadlock the
-            // reactive handler process-wide. See
-            // `ReactiveHandler::try_register_agent_with_nonce`'s doc comment
-            // and `docs/incident/INCIDENT_2026_09_07_BACKEND_UPTIME_TIMER_FROZEN.md`.
+            // The `try_` form: this thread may hold the handler's lock already, in a delivery that starts this
+            // agent, and waiting for it would lock the handler for ever (`ReactiveHandler::try_lock_bounded`).
             match crate::backend::reactive::get_global_handler()
                 .try_register_agent_full(
                     agent_id,

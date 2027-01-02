@@ -13,14 +13,17 @@ import { makeORef } from "@/app/store/mos";
 import { ObjectService } from "@/app/store/services";
 import { confirmClosingUnsaved, unsavedBlocks } from "@/app/view/editor/editor-unsaved";
 import { revealForQuestion } from "@/app/view/editor/editor-unsaved-reveal";
+import { forgetUnsavedTextForClose } from "@/app/view/editor/editor-unsaved-text";
 import { atoms, getApi, openFloatingPaneEntriesAtom, pushNotification } from "@/store/global";
 
 export const CLOSE_ASK_META = "window:closeask";
 export const CLOSE_ANSWER_META = "window:closeanswer";
+/** Written once nothing can cancel the close; taken off again if the window stays after all. */
+export const CLOSE_GOING_META = "window:closegoing";
 
 interface CloseAnswer {
     ask: number;
-    answer: "asking" | "go" | "stay";
+    answer: "asking" | "go" | "stay" | "forgotten";
 }
 
 /** How long a pane has to say it got the ask. The person then has as long as they like. */
@@ -79,6 +82,34 @@ function sayItDidNotAnswer(): void {
     });
 }
 
+/** How long a pane has to say it forgot its discarded text; the close goes on either way. */
+const FORGOTTEN_WITHIN_MS = 1000;
+
+/**
+ * The last window is going, every question answered: each floating pane that was asked stops keeping the text that was
+ * discarded, which the host's close of it would leave stored. Returns what to call if the window stays after all.
+ */
+export async function forgetFloatingUnsaved(unsavedIn: (windowId: string) => Promise<number | null>): Promise<() => Promise<void>> {
+    const going = Date.now();
+    const told: string[] = [];
+    const tell = async (windowId: string): Promise<void> => {
+        if ((await unsavedIn(windowId)) === 0) return;
+        try {
+            await writeMeta(windowId, { [CLOSE_GOING_META]: going });
+            told.push(windowId);
+            while (Date.now() - going < FORGOTTEN_WITHIN_MS && (await answerTo(windowId, going)) !== "forgotten") {
+                await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+        } catch (e) {
+            console.warn("[floating-unsaved] couldn't tell a floating pane the window is going", e);
+        }
+    };
+    await Promise.all(openFloatingPaneEntriesAtom().flatMap(({ windowId }) => (windowId ? [tell(windowId)] : [])));
+    return async () => {
+        await Promise.all(told.map((windowId) => writeMeta(windowId, { [CLOSE_GOING_META]: null }).catch(console.warn)));
+    };
+}
+
 /** Counts the closes. A later one takes over: it asks afresh, so a pane that lost the question (it reloaded) can't hold the window. */
 let closes = 0;
 
@@ -99,7 +130,8 @@ export async function confirmFloatingUnsaved(unsavedIn: (windowId: string) => Pr
 
 let answering: (() => void) | null = null;
 
-/** The pane's side: put this window's Editors' questions when its record asks. Once per page; returns the stop. */
+/** The pane's side: put this window's Editors' questions when its record asks, and forget the discarded text once the
+ *  window that asked is going. Once per page; returns the stop. */
 export function answerCloseAsks(windowId: string): () => void {
     if (answering) return answering;
     // An ask left on the record from before this page was up is nobody's question now.
@@ -113,7 +145,19 @@ export function answerCloseAsks(windowId: string): () => void {
             console.warn("[floating-unsaved] couldn't answer a close ask", e);
         }
     };
+    const started = last;
+    let stays: (() => void) | undefined;
     const dispose = createRoot((stop) => {
+        createEffect(() => {
+            const going = (atoms.muxWindow()?.meta as Record<string, unknown> | undefined)?.[CLOSE_GOING_META];
+            if (typeof going !== "number") {
+                stays?.();
+                stays = undefined;
+            } else if (going > started && !stays) {
+                stays = forgetUnsavedTextForClose();
+                writeMeta(windowId, { [CLOSE_ANSWER_META]: { ask: going, answer: "forgotten" } }).catch(console.warn);
+            }
+        });
         createEffect(() => {
             const ask = (atoms.muxWindow()?.meta as Record<string, unknown> | undefined)?.[CLOSE_ASK_META];
             if (typeof ask !== "number" || ask <= last) return;

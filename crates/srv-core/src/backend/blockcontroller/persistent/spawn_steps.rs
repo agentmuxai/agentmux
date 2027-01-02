@@ -309,6 +309,7 @@ impl PersistentSubprocessController {
             crate::identity::token_warmup::started(&self.block_id);
             inner.kill_tx = Some(kill_tx);
             inner.stdin_tx = Some(msg_tx);
+            inner.stop_watch.restart_under_way = false;
             // The same `Arc` when an earlier generation's lease was reused
             // (see `acquire_agent_lease`), so no release happens here.
             inner.agent_lease = agent_lease.clone();
@@ -446,7 +447,7 @@ impl PersistentSubprocessController {
         }
 
         // The user turns the stdin writer sends, by uuid: the CLI echoes them back (`cli_native::sent`).
-        let sent_prompts = crate::backend::cli_native::sent::SentPrompts::default();
+        let sent_prompts = self.inner.lock().unwrap().sent.successor();
         self.inner.lock().unwrap().sent = sent_prompts.clone();
         Self::spawn_stdin_writer(
             stdin,

@@ -35,7 +35,7 @@ pub(super) async fn on_frame<W>(
     token: &str,
     http: &reqwest::Client,
     agents: &Arc<Mutex<HashSet<String>>>,
-    mstore: &Arc<Store>,
+    shared_store: &Arc<Store>,
 ) -> Option<Result<(), String>>
 where
     W: futures_util::Sink<Message, Error = WsError> + Unpin,
@@ -45,7 +45,7 @@ where
         Some(Err(e)) => return Some(Err(format!("ws recv: {e}"))),
         Some(Ok(Message::Text(text))) => {
             if let Ok(server_msg) = serde_json::from_str::<ServerMsg>(&text) {
-                match handle_server_msg(server_msg, base, token, http, agents, mstore).await {
+                match handle_server_msg(server_msg, base, token, http, agents, shared_store).await {
                     Ok(()) => {}
                     // Eviction or expired token — close stream to trigger reconnect.
                     Err(ref e) if e.starts_with("reconnect:") => {
@@ -75,7 +75,7 @@ pub(super) async fn on_control<W>(
     token: &str,
     http: &reqwest::Client,
     agents: &Arc<Mutex<HashSet<String>>>,
-    mstore: &Arc<Store>,
+    shared_store: &Arc<Store>,
 ) -> bool
 where
     W: futures_util::Sink<Message, Error = WsError> + Unpin,
@@ -88,10 +88,10 @@ where
             let _ = send(write, Message::Text(msg.into())).await;
             // A message may already be waiting for this agent (it
             // reached the relay before the agent was subscribed).
-            return catch_up(base, token, http, agents, mstore).await;
+            return catch_up(base, token, http, agents, shared_store).await;
         }
         Some(CtrlMsg::RemoveAgent(id)) => {
-            session::release_in_background(id.clone(), base.to_string(), token.to_string(), http.clone(), mstore.clone(), agents.clone());
+            session::release_in_background(id.clone(), base.to_string(), token.to_string(), http.clone(), shared_store.clone(), agents.clone());
             let msg = serde_json::to_string(&ClientMsg::SubscribeRemove { agents: vec![id] })
                 .unwrap_or_default();
             let _ = send(write, Message::Text(msg.into())).await;

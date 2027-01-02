@@ -347,6 +347,11 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
 
 const srvBackend = makeSrvBackend();
 
+/** Whether a sign-in's CLI runs on the computer the person is at: not in a container, and not on srv for a web page. */
+export function loginRunsHere(containerBlockId?: string): boolean {
+    return !containerBlockId && loginBackend() === hostBackend;
+}
+
 /**
  * The host's login unless the host says it has none (`hostLogin: false`). "No
  * host yet" keeps the host's, as before this seam existed: the login flows

@@ -105,7 +105,8 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
     // agents don't know of the move.
     let leaving = running.as_deref().map(|holder| Leaving::start(&uid, holder, block_id));
     let give = |from: &str, to: &str, words| {
-        return_typed::hand_over(mstore, &panes.event_bus, &panes.broker, &box_of, from, to, words);
+        let stayed = return_typed::hand_over(mstore, &panes.event_bus, &panes.broker, &box_of, from, to, words);
+        return_typed::tell_still_held(&panes.broker, &box_of, from, to, stayed);
     };
     // What the person typed there and nothing has run: taken first, as a stop empties Claude's queue and the others would start
     // the next message when the turn ends.
@@ -134,7 +135,7 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
     let from = running.or_else(named);
     if let Some(holder) = &from {
         address_here(panes, &uid, holder, block_id).await;
-        super::leaving_pane::moved(holder, block_id);
+        super::leaving_pane::moved(&uid, holder, block_id);
     }
     // The agent is here: the refusal this pane asked the move for no longer stands, and an Open here mark has done its work.
     crate::backend::open_here_mark::settle_after_move(block_id, mstore, &Some(panes.event_bus.clone()), &panes.broker);

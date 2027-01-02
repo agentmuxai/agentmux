@@ -6,7 +6,7 @@
  * A pane moved to another tab of its window mounts there before the old one is disposed, both under one block id.
  */
 
-import { createRoot } from "solid-js";
+import { batch, createRoot } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const hub = vi.hoisted(() => ({ agentIds: vi.fn(), agentInput: vi.fn(), draft: vi.fn(), settings: {} as Record<string, unknown>, events: new Set<[string, (data: any) => void]>() }));
@@ -119,6 +119,7 @@ function composer(pane: ReturnType<typeof mount>) {
             showingLaunchActivity: () => true,
         } as any);
         useHeldMessageDelivery({
+            blockId: "b1",
             paneModel: pane.paneModel,
             hasHeldMessages: commands.hasHeldMessages,
             flushHeldMessages: commands.flushHeldMessages,
@@ -144,6 +145,34 @@ describe("a message typed on a moved pane, still loading, while its agent works"
         await new Promise((resolve) => setTimeout(resolve, 0));
 
         expect(hub.agentInput.mock.calls.map(([data]) => (data as { message: string }).message)).toEqual(["typed after the move"]);
+    });
+});
+
+describe("a message typed while a tool runs", () => {
+    const sent = () => hub.agentInput.mock.calls.map(([data]) => (data as { message: string }).message);
+
+    it("goes once, at the next call, also when that is the same tool and comes with the end of the first", async () => {
+        hub.agentInput.mockResolvedValue(undefined);
+        const pane = mount();
+        startTurn(pane);
+        const commands = composer(pane);
+        const starts = (id: string) => pane.paneModel.dispatchPane({ type: "ToolStart", name: "Bash", id }, "system");
+        starts("t1");
+
+        await commands.sendMessage("typed meanwhile", true, null, []);
+        starts("t1"); // its full input, after the placeholder
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(sent()).toEqual([]);
+
+        // As the stream's inbox hands them on. Two calls of one step.
+        batch(() => {
+            pane.paneModel.dispatchPane({ type: "ToolEnd", id: "t1" }, "system");
+            starts("t2");
+            starts("t3");
+        });
+        starts("t4");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(sent()).toEqual(["typed meanwhile"]);
     });
 });
 
@@ -264,6 +293,7 @@ async function heldThenStopped(announce: () => void) {
     createRoot((gone) => {
         mounted.push(gone);
         useHeldMessageDelivery({
+            blockId: "b1",
             paneModel: pane.paneModel,
             hasHeldMessages: pane.commands.hasHeldMessages,
             flushHeldMessages: pane.commands.flushHeldMessages,

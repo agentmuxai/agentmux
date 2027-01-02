@@ -800,4 +800,4 @@ more code, in the legacy component, for a setting with no UI.
 - Manual (`task dev`): with `"multi-only"` hand-set in `settings.json`, a
   one-tab pane shows a pill. Its tab can be dragged to another pane
   (which closes it, per tweak 2), and it accepts a tab dragged from another
-  pane with the header flash (tweak 1).
+  pane with the incoming pill but without a header flash (tweak 1).

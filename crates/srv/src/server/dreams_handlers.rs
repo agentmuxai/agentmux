@@ -436,6 +436,11 @@ mod tests {
         assert_eq!(got.dream.id, "d1");
         assert_eq!(got.ops.iter().map(|o| (o.id.as_str(), o.seq, o.filename.as_str())).collect::<Vec<_>>(), [("o1", 0, "b.md"), ("o2", 1, "a.md")]);
         assert_eq!((got.ops[0].base_text.as_str(), got.ops[0].new_text.as_str()), ("old", "new"));
+        // With no second check srv marks its own line approved: the person is not told a check ran.
+        use crate::backend::storage::dreams::OpCheck;
+        state.id_store.dream_checks_insert("d1", &[OpCheck::approved("o1", "[]", ""), OpCheck::approved("o2", "[]", "m")]).unwrap();
+        let got = dream_get(&state, &RpcContext::operator_for_tests(), CommandDreamGetData { id: "d1".into() }).unwrap();
+        assert_eq!((got.ops[0].check.as_str(), got.ops[1].check.as_str()), ("", "approved"));
         let e = dream_get(&state, &RpcContext::operator_for_tests(), CommandDreamGetData { id: "nope".into() }).unwrap_err();
         assert!(e.starts_with("not-found"), "{e}");
     }

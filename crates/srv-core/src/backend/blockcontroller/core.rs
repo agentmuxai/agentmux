@@ -407,7 +407,7 @@ pub fn persist_last_failure(
         }
         Ok(_) => {
             if failure.is_none() {
-                // A cleared failure can free held messages (a limited agent's clean turn).
+                crate::backend::reactive::start_wait::end(block_id); // A cleared failure can free held messages.
                 crate::backend::reactive::held_jekt_wake().notify_one();
             }
             let Some(ref bus) = event_bus else {

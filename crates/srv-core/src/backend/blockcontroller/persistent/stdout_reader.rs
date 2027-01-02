@@ -192,6 +192,8 @@ impl StdoutReader {
         // lines drive the background-task registry, including tasks a
         // subagent owns (see `background_task_feed.rs`).
         let task_feed = crate::backend::background_task_feed::TaskFeed::of_a_cli_started_at(cli_started_at_ms);
+        // What the last process of this pane held ended with it.
+        crate::backend::in_session_work::forget(&block_id_read);
         // Clears its retry when dropped, so also when this task is aborted.
         let api_retry =
             crate::backend::agent_api_retry::ApiRetryReader::new(&block_id_read, my_generation_read, broker_read.clone());
@@ -276,6 +278,7 @@ impl StdoutReader {
         if line.trim().is_empty() {
             return;
         }
+        self.cli_native.wrote();
         // A turn the CLI found cut off with a tool call pending (we
         // interrupted it at a restart or an upgrade) is told plainly, not
         // as the CLI's raw diagnostic; the diagnostic stays in the log.
@@ -390,7 +393,7 @@ impl StdoutReader {
         // can go back to false without waiting for process exit —
         // see `send_message`'s matching `set_active_turn(true)`.
         if is_result_frame {
-            self.on_turn_end(parsed);
+            self.on_turn_end(parsed, early_failure.as_ref().map(|failure| failure.title.as_str()));
         }
         // A turn WE interrupted to close the pane ends in an
         // `is_error: true` result (`error_during_execution`).
@@ -399,6 +402,11 @@ impl StdoutReader {
         // stale-`--resume` retry tracking (pane-close spec §9.4).
         let closing_this_generation = is_result_frame
             && self.inner_read.lock().unwrap().shutdown_generation == Some(self.my_generation_read);
+        // A turn cut off to close the pane did not end: its process going does that.
+        if is_result_frame && !closing_this_generation {
+            let unreachable = parsed.get("is_error").and_then(|v| v.as_bool()) == Some(true) && crate::connectivity::is_offline(&self.model_api);
+            self.cli_native.turn_ended(early_failure.is_some() || unreachable);
+        }
         let is_error_result = is_result_frame
             && !closing_this_generation
             && ended_because.is_none()
@@ -532,6 +540,8 @@ impl StdoutReader {
         let mut release_parked_notices = false;
         self.api_retry.observe(parsed, || self.inner_read.lock().unwrap().spawn_generation);
         crate::connectivity::observe_claude_frame(parsed, &self.model_api);
+        // Subagents, workflows and session timers: they keep an idle agent from being stopped.
+        crate::backend::in_session_work::note_stream_line(&self.block_id_read, parsed, agentmux_common::time::now_ms_u64());
         if let Some(store) = self.mstore_read.as_deref() {
             let now_ms = agentmux_common::time::now_ms();
             self.task_feed.apply(
@@ -655,11 +665,14 @@ impl StdoutReader {
     }
 
     /// A turn ended: free what waited on it, apply a deferred restart, and publish the flip.
-    fn on_turn_end(&mut self, parsed: &serde_json::Value) {
+    fn on_turn_end(&mut self, parsed: &serde_json::Value, refused: Option<&str>) {
         // The first turn on an expired identity is over: others waiting on its refresh may go. Not a
-        // replaced process's late frame, which would free its replacement's hold.
+        // replaced process's late frame, which would free its replacement's hold, or call its turn refused.
         if self.inner_read.lock().unwrap().spawn_generation == self.my_generation_read {
             crate::identity::token_warmup::release(&self.block_id_read);
+            if let Some(why) = refused {
+                self.health_read.note_turn_refused(why);
+            }
             if parsed.get("is_error").and_then(|v| v.as_bool()) == Some(true) {
                 self.health_read.note_turn_failed();
             }

@@ -165,9 +165,26 @@ impl ProcessWaiter {
             self.clear_active_pid();
         }
 
+        self.give_back_to_hold(&record);
+
         self.apply_exit_effects(exit_code, record.effects);
 
         self.respawn_if_due(record.respawn_after_restart);
+    }
+
+    /// With no resume retry, restart or respawn for queued messages to follow, a message this process never began with
+    /// would wait for some later start, its job's run open all along: the hold sends it instead.
+    fn give_back_to_hold(&self, record: &ExitRecord) {
+        let retried = record.effects.iter().any(|effect| matches!(effect, persistent_resume::ResumeEffect::FireRetry { .. }));
+        if !record.is_current_generation || record.respawn_after_restart || retried {
+            return;
+        }
+        let inner = self.inner.lock().unwrap();
+        // A replacement may have started since the exit was recorded: the tracker is then its own.
+        let replaced = inner.spawn_generation != self.generation;
+        if !replaced && !inner.spawning_in_progress && !inner.drain_claim && inner.pending_send_messages.is_empty() {
+            inner.sent.give_unbegun_to_hold();
+        }
     }
 
     /// The failure of a turn its process left unfinished. An error line this exit still flushes says more, when it is one that is
@@ -319,6 +336,10 @@ impl ProcessWaiter {
         let turn_cut_off = is_current_generation && !inner.stop_pending && self.health.is_active_turn();
         if is_current_generation {
             self.release_process(&mut inner, exit_code);
+            // A Stop that sent no kill, or lost to this exit: what was queued when it asked goes with the process.
+            if inner.stop_watch.stopped_since_install() {
+                inner.end_queue_with_process();
+            }
         }
         // One event resolves the ENTIRE retry/error-line
         // decision — including any earlier `StopRequested`
@@ -351,6 +372,7 @@ impl ProcessWaiter {
     fn release_process(&self, inner: &mut PersistentInner, exit_code: i32) {
         crate::identity::token_warmup::release(&self.block_id);
         inner.proc_exit_code = exit_code;
+        inner.sent.process_gone();
         if let Some(ended) = inner.current_pid.take() {
             crate::backend::cli_native::pids::clear(&self.block_id, ended);
         }
@@ -736,9 +758,7 @@ impl ProcessWaiter {
             {
                 let mut inner = self.inner.lock().unwrap();
                 inner.stdin_tx = None; // drops the sender → stdin writer exits → stdin closes
-                // reagentx P0 on PR #2360 (sixth review pass,
-                // round 10): must clear pending_send_messages/
-                // spawning_in_progress in this SAME lock
+                // The queue and the process's claim end in this SAME lock
                 // acquisition as stdin_tx, not only later
                 // (after child.wait()/the 5s timeout below).
                 // During that window,
@@ -756,8 +776,7 @@ impl ProcessWaiter {
                 // resolves), only this graceful one, since it
                 // specifically needs stdin_tx gone early to
                 // trigger EOF.
-                inner.pending_send_messages.clear();
-                inner.spawning_in_progress = false;
+                inner.end_queue_with_process();
             }
             // Wait until the caller's deadline (a close shares
             // one deadline across every agent it stops — spec
@@ -830,15 +849,17 @@ impl ProcessWaiter {
         // still queued, treat that as a stall, and hand off to
         // `respawn_once_for_leftover_queue` — silently
         // reviving the agent moments after the user explicitly
-        // stopped it. Clearing the queue AND releasing the
+        // stopped it. Ending the queue AND the process's
         // claim here means that same check instead sees an
         // empty queue and just concludes normally, with no
-        // fallback respawn triggered. Gated the same way as
+        // fallback respawn triggered. A message sent since the
+        // process was asked to go has a claim of its own on the
+        // next start, and stays. Gated the same way as
         // the process state — a NEWER generation's own claim/queue must
         // never be cleared by this stale one's cleanup.
         if is_current_generation {
-            inner.pending_send_messages.clear();
-            inner.spawning_in_progress = false;
+            inner.end_queue_with_process();
+            inner.sent.process_gone();
             PersistentSubprocessController::set_status(&mut inner, STATUS_DONE);
         }
         // This kill was a deferred config restart of THIS

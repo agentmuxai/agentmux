@@ -134,3 +134,14 @@ fn with_no_account_of_the_right_kind_the_first_of_that_email_is_kept_so_the_usua
     assert_eq!(pick_account(vec![other], "me@example.com", true).map(|a| a.id), None);
     assert_eq!(pick_account(vec![drive], "ME@example.com", false).map(|a| a.id), Some("drive".to_string()));
 }
+
+#[test]
+fn gmail_alone_on_a_sign_in_that_cant_take_it_is_a_new_connection_for_the_same_address() {
+    let old = google_account("old", "me@example.com", "main.apps.googleusercontent.com");
+    let again = |services: &[Service], saved: bool, needs_own: bool| new_gmail_connection(&old, services, saved, needs_own);
+    assert_eq!(again(&[Service::Gmail], false, true).as_deref(), Some("me@example.com"));
+    assert_eq!(again(&[Service::Gmail], false, false), None, "a sign-in that can take Gmail keeps it");
+    assert_eq!(again(&[Service::Gmail], true, true), None, "a client the person saved takes Gmail where it is");
+    assert_eq!(again(&[Service::Gmail, Service::Drive], false, true), None, "mixed services get the usual answer");
+    assert_eq!(again(&[Service::Drive], false, true), None);
+}

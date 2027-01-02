@@ -1,10 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-// The Pane Tab strip's drop-target hover lands inverted and stays so until the
-// hover ends: docs/specs/SPEC_DROP_TARGET_LANDS_INVERTED_2026_10_21.md. jsdom
-// runs no CSS animations, so this compiles the real stylesheets and checks the
-// rules that make it so.
+// Compile the real stylesheets and check the pane-header drop feedback.
 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,41 +29,28 @@ function rule(css: string, selector: string): string {
     return lines.slice(0, end).join("\n");
 }
 
-describe("drop target hover that lands inverted", () => {
+describe("the pane header's drop target", () => {
     const strip = compile("element/PaneTabStrip.scss");
     const indicators = compile("drag/drop-indicators.scss");
 
-    it("a hover costs at most three flashes in any one second, counting its entry and its exit (WCAG 2.3.1)", () => {
-        const own = rule(strip, ".pane-tab-strip--foreign-hover");
-        const m = /tab-drop-invert-strobe (\d+)ms steps\(1, end\) (\d+)/.exec(own);
+    it("costs at most three flashes in any one second, counting entry and exit (WCAG 2.3.1)", () => {
+        const header = rule(strip, ".pane-header--foreign-hover");
+        const m = /tab-drop-invert-strobe (\d+)ms steps\(1, end\) (\d+)/.exec(header);
         expect(m).not.toBeNull();
         const [cycleMs, count] = [Number(m![1]), Number(m![2])];
-        // The stylesheet and the clock that budgets it must agree on the blinks, and a phase is no faster than the clock's.
         expect(count).toBe(BLINK_COUNT);
         expect(cycleMs / 2).toBeGreaterThanOrEqual(BLINK_PHASE_MS);
-        // The burst is the only flashing, and it ends normal: entering (1) and two per blink at the most (the clock's cost).
         expect(cycleMs * count).toBeLessThanOrEqual(1000);
         const changes = 1 + 2 * count + 1;
         expect(changes).toBeLessThanOrEqual(CHANGES_PER_SECOND);
         expect(changes).toBe(BLINK_COST);
     });
 
-    it("the outline pulse runs at 0.4 s a direction, twice as fast as before", () => {
-        expect(rule(strip, ".pane-tab-strip--foreign-hover")).toMatch(/tab-drop-pulse 0\.4s /);
+    it("runs the outline pulse for 0.4 s", () => {
+        expect(rule(strip, ".pane-header--foreign-hover")).toMatch(/tab-drop-pulse 0\.4s /);
     });
 
-    it("a strip used as its own drop zone that finds room for its two changes but not a burst is inverted without the blink", () => {
-        expect(rule(strip, ".pane-tab-strip--foreign-hover.pane-tab-strip--no-blink")).toContain("filter: invert(1)");
-    });
-
-    it("a strip used as its own drop zone that finds the flash budget spent shows the outline alone", () => {
-        for (const prefix of ["", ":root[data-motion-reduce~=feedback] "]) {
-            const own = rule(strip, prefix + ".pane-tab-strip--foreign-hover.pane-tab-strip--no-invert");
-            expect(own).toContain("filter: none");
-        }
-    });
-
-    it("the hold keyframes end inverted, after a blink", () => {
+    it("holds the header inverted after a blink", () => {
         const start = indicators.indexOf("@keyframes tab-drop-invert-hold");
         expect(start).toBeGreaterThanOrEqual(0);
         const block = indicators.slice(start, indicators.indexOf("\n}", start));
@@ -78,26 +62,34 @@ describe("drop target hover that lands inverted", () => {
         ]);
     });
 
-    it("the Pane Tab strip, the pane header and the Window Tab run the same flash, which settles back to normal", () => {
+    it("uses the same flash as the Window Tab", () => {
         const tabbar = compile("tab/tabbar.scss");
         expect(tabbar).toContain("tab-drop-invert-strobe 400ms steps(1, end) 2");
         expect(tabbar).not.toContain("tab-drop-invert-hold");
-        for (const sel of [".pane-tab-strip--foreign-hover", ".pane-header--foreign-hover"]) {
-            const own = rule(strip, sel);
-            expect(own, sel).toContain("tab-drop-invert-strobe 400ms steps(1, end) 2");
-            expect(own, sel).not.toContain("tab-drop-invert-hold");
-            expect(own, sel).toMatch(/tab-drop-pulse 0\.4s /);
-        }
+        const header = rule(strip, ".pane-header--foreign-hover");
+        expect(header).toContain("tab-drop-invert-strobe 400ms steps(1, end) 2");
+        expect(header).not.toContain("tab-drop-invert-hold");
+        expect(header).toMatch(/tab-drop-pulse 0\.4s /);
     });
-});
 
-describe("the pane header's drop target", () => {
-    const strip = compile("element/PaneTabStrip.scss");
-
-    it("takes the strip's flash, not a gradient: the same mixin, so one look with the Window Tab", () => {
+    it("takes the same flash mixin as the Window Tab, not a gradient", () => {
         const header = rule(strip, ".pane-header--foreign-hover");
         expect(header).toContain("outline: 2px solid var(--drop-target-border)");
         expect(header).not.toContain("gradient");
+    });
+
+    it("keeps the incoming tab label and its readable floor in stepped strips", () => {
+        expect(strip).toMatch(
+            /\.pane-tab-strip\[data-step=icon\][\s\S]*\.pane-tab:not\(\.pane-tab--active\):not\(\.doc-tab--no-icon\):not\(\.pane-tab--incoming\)/,
+        );
+        for (const step of ["icon-close", "icon"]) {
+            expect(strip).toContain(`.pane-tab-strip[data-step=${step}] .pane-tab:not(.pane-tab--active):not(.pane-tab--incoming)`);
+            expect(strip).toMatch(
+                new RegExp(
+                    `\\.pane-tab-strip\\[data-step=${step}\\][\\s\\S]*\\.pane-tab--incoming\\s*\\{\\s*width:\\s*max\\(76px,\\s*var\\(--pane-tab-active-floor,\\s*76px\\)\\);`,
+                ),
+            );
+        }
         expect(strip).not.toContain(".pane-header--foreign-hover::");
     });
 

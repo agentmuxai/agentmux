@@ -215,9 +215,9 @@ pub struct DownloadStatus {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<WaitingOn>>")]
     pub waiting_on: Vec<WaitingOn>,
-    /// While `waiting` or `restarting`: what agents left running that the
-    /// restart stops, a line each ("Agent-1: an AgentMux instance (`task
-    /// dev`), running 9 h"; `background_work`).
+    /// While `waiting` or `restarting`: what agents left running and what runs
+    /// in terminals that the restart stops, a line each ("Agent-1: an AgentMux
+    /// instance (`task dev`), running 9 h"; `background_work`, `terminal_work`).
     #[serde(default)]
     pub stopping: Vec<String>,
     /// After a restart that was asked for and then not confirmed (the user said No, nobody answered the launcher's
@@ -576,6 +576,13 @@ pub fn current_status() -> AppUpdateStatus {
         .get()
         .map(|s| s.read().clone())
         .unwrap_or_else(|| AppUpdateStatus::initial(env!("CARGO_PKG_VERSION")))
+}
+
+/// Makes `status` what srv knows. For a test in a program of its own: every test of a program shares the one status.
+#[cfg(test)]
+pub(crate) fn set_status_for_tests(status: AppUpdateStatus) {
+    EVENT_BUS.get_or_init(|| Arc::new(crate::backend::eventbus::EventBus::new()));
+    *STATUS.get_or_init(|| RwLock::new(AppUpdateStatus::initial(env!("CARGO_PKG_VERSION")))).write() = status;
 }
 
 /// The latest release's tag, from where `releases/latest` redirects to. Not

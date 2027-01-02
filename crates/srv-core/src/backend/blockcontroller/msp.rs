@@ -640,7 +640,7 @@ impl MspController {
             }
             Self::set_status(&mut inner, STATUS_DONE);
             crate::backend::context_reading::cancel_acp_compaction(&outlet.block_id);
-            let had_work = inner.session.process_ended();
+            let had_work = inner.session.process_ended(exited.is_none());
             let tail: Vec<String> = inner.stderr_tail.iter().cloned().collect();
             outlet.turn_lost(&inner, exited.is_some() && had_work);
             drop(inner);
@@ -671,6 +671,17 @@ async fn process_end(mut child: tokio::process::Child, kill_rx: tokio::sync::one
 }
 
 impl MspController {
+    /// Drop what another person under one of `person_ids` sent that waits for a session, or that a stop kept.
+    pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let held = WaitingPrompt::drop_from(&mut inner.session.held, person_ids);
+        let pending = WaitingPrompt::drop_from(&mut inner.session.pending, person_ids);
+        if pending > 0 && !inner.session.turn_active() {
+            self.set_turn(&inner, false);
+        }
+        held + pending
+    }
+
     /// Send `message` as a prompt, or keep it for the session that is opening.
     fn submit(&self, message: String, record: Option<&RecordOrigin>) -> Result<(), String> {
         use crate::backend::transcript::origin_ledger;
@@ -687,7 +698,8 @@ impl MspController {
             // sends the message once the process is up (delivery.rs).
             return Err("Muse Code is not running".to_string());
         };
-        match inner.session.prompt(&message, record)? {
+        let outcome = inner.session.prompt(&message, record)?;
+        match outcome {
             PromptOutcome::Send { id, line } => {
                 // Marked before the send: the lock is held until it is
                 // queued, so the reader can't report the turn's end first.
@@ -703,6 +715,11 @@ impl MspController {
                     }
                     return Err(format!("Muse Code stdin send failed: {e}"));
                 }
+                drop(inner);
+                if let Some(record) = record {
+                    record.origin.copy.written();
+                }
+                crate::backend::reactive::held_notes::written_in(&self.block_id, &message);
             }
             PromptOutcome::Queued { reopen } => {
                 self.set_turn(&inner, true);
@@ -725,7 +742,13 @@ fn write_to_host(block_id: &str, inner: &mut MspInner, fx: &Effects) {
         }
         None => {}
     }
-    let Some(tx) = inner.stdin_tx.clone() else { return };
+    let Some(tx) = inner.stdin_tx.clone() else {
+        // Stopped as the session opened: what was taken for it waits with the rest.
+        if let Some((_, waited)) = &fx.waited {
+            inner.session.put_back(waited.clone());
+        }
+        return;
+    };
     if let Some(waited) = &fx.expect {
         let entry = crate::backend::transcript::origin_ledger::expect(block_id, &waited.text, waited.source.clone());
         inner.noted.insert(waited.request, entry);
@@ -736,6 +759,9 @@ fn write_to_host(block_id: &str, inner: &mut MspInner, fx: &Effects) {
             if let Some(waited) = fx.expect.as_ref().filter(|w| w.line == line) {
                 inner.unnote(waited.request);
             }
+        } else if let Some((_, waited)) = fx.waited.as_ref().filter(|(at, _)| *at == line) {
+            waited.written();
+            crate::backend::reactive::held_notes::written_in(block_id, waited);
         }
     }
 }
@@ -877,7 +903,11 @@ impl Controller for MspController {
 
     fn take_waiting_others(&self) -> Vec<super::waiting_others::WaitingOther> {
         // Its record is Muse's own echo of it, which has not come.
-        WaitingPrompt::take_others(&mut self.inner.lock().unwrap().session.pending, false)
+        let mut inner = self.inner.lock().unwrap();
+        let session = &mut inner.session;
+        let mut others = WaitingPrompt::take_others(&mut session.held, false);
+        others.extend(WaitingPrompt::take_others(&mut session.pending, false));
+        others
     }
 
     fn turn_tracker(&self) -> Option<Arc<TurnActivityTracker>> {

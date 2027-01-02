@@ -512,7 +512,7 @@ describe("Theme and Opacity are this window's", () => {
             window.__AGENTMUX_PAGE_FADE__ = true;
             render(() => <LogoMenu />);
             expect(labels()).not.toContain("Menus turn solid after a restart");
-            expect(labels().at(-1)).toBe("35%");
+            expect(labels().at(-1)).toBe("50%");
         } finally {
             delete window.__AGENTMUX_PAGE_FADE__;
             cleanup();

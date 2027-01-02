@@ -785,6 +785,10 @@ pub struct OwnedPanesReq {
     /// Each agent-owned pane's workspace: where its downloads may be saved without a dialog.
     #[serde(default)]
     pub download_workdirs: std::collections::HashMap<String, String>,
+    /// The same for the panes in the Personal profile, where only a download that follows the agent's own action
+    /// is saved without one.
+    #[serde(default)]
+    pub download_workdirs_after_agent: std::collections::HashMap<String, String>,
     /// The `browser:identity` values blocks still use: other jars are dropped
     /// (SPEC_BROWSER_PANE_PROFILES_MENU_2026_10_09.md §6). Absent from an
     /// older srv: keep every jar.
@@ -818,7 +822,7 @@ pub async fn owned_panes(
         super::zoom::clear_unowned(&state, &owned, &req.handoff);
     }
     crate::client::jsdialog::set_handoff(&state, req.handoff);
-    crate::client::agent_downloads::set_workdirs(req.download_workdirs);
+    crate::client::agent_downloads::set_workdirs(req.download_workdirs, req.download_workdirs_after_agent);
     crate::client::allowed_origins::replace_lists_confirmed(&state.site_limits, req.allowed, &req.unlimited);
     if let Some(jars) = req.jars {
         crate::browser_pane::identity::retain_jars(&jars.into_iter().collect());
@@ -856,6 +860,11 @@ pub async fn reload(
         Ok(cdp) => cdp,
         Err(e) => return ok_body(ApiResponse::err(e)),
     };
+
+    if state.browser_panes.load_failed_address(&req.block_id, &state) {
+        state.browser_api.target_cache.forget(&req.block_id);
+        return ok_body(ApiResponse::ok(AckData::new()));
+    }
 
     let reply = cdp
         .call("Page.reload", json!({ "ignoreCache": req.ignore_cache }))

@@ -19,13 +19,13 @@ import { __resetImageBlobCache } from "./markdown-media-images";
 
 const h = vi.hoisted(() => ({
     fetch: vi.fn(),
-    createBlock: vi.fn(async () => "new-block"),
+    createNewPaneBlock: vi.fn(async () => "new-block"),
 }));
 
 vi.mock("@/util/fetchutil", () => ({ fetch: (...a: unknown[]) => h.fetch(...a) }));
 vi.mock("@/util/endpoints", () => ({ getWebServerEndpoint: () => "http://srv" }));
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ getAuthKey: () => "k" }) }));
-vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: h.createBlock }));
+vi.mock("@/app/store/block-layout-actions", () => ({ createNewPaneBlock: h.createNewPaneBlock }));
 // No Editor pane on screen: a click opens a new one.
 vi.mock("@/app/util/editor-open", () => ({ openInEditorPaneOnScreen: async () => false }));
 
@@ -49,7 +49,7 @@ function okResponse(bytes = 10, type = "image/png") {
 
 beforeEach(() => {
     h.fetch.mockReset();
-    h.createBlock.mockClear();
+    h.createNewPaneBlock.mockClear();
     h.fetch.mockImplementation(async () => okResponse());
     __resetImageBlobCache();
     urls = 0;
@@ -268,7 +268,7 @@ describe("a local image in an agent message", () => {
         const c = mount("![x](shots/a.png)").container;
         await waitFor(() => expect(c.querySelector("img")).not.toBeNull());
         fireEvent.click(c.querySelector("img")!);
-        await waitFor(() => expect(h.createBlock).toHaveBeenCalledWith({ meta: { view: "editor", file: "C:/work/shots/a.png", "editor:follow_folder": true } }));
+        await waitFor(() => expect(h.createNewPaneBlock).toHaveBeenCalledWith({ meta: { view: "editor", file: "C:/work/shots/a.png", "editor:follow_folder": true } }));
     });
 
     it("shows a card instead of an image over the 25 MB cap, without downloading it", async () => {
@@ -282,7 +282,7 @@ describe("a local image in an agent message", () => {
         expect(card.textContent).toContain("huge.png");
         expect(card.textContent).toContain("30.0 MB");
         fireEvent.click(card);
-        await waitFor(() => expect(h.createBlock).toHaveBeenCalledWith({ meta: { view: "editor", file: "C:/work/shots/huge.png", "editor:follow_folder": true } }));
+        await waitFor(() => expect(h.createNewPaneBlock).toHaveBeenCalledWith({ meta: { view: "editor", file: "C:/work/shots/huge.png", "editor:follow_folder": true } }));
     });
 });
 

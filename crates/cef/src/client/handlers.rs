@@ -453,7 +453,10 @@ fn note_person_key(inner: &Arc<Mutex<AgentMuxHandler>>, browser: Option<&Browser
     let state = handler.state.clone();
     drop(handler);
     if let Some(block_id) = crate::browser_pane::callbacks::resolve_pane_block_id(&state, browser) {
-        crate::browser_api::last_input::note(&block_id);
+        // A key that arrives while an agent's input call is out is the agent's.
+        if !crate::browser_pane::agent_input::sending(browser.identifier()) {
+            crate::browser_api::last_input::note(&block_id);
+        }
         // Ctrl with Alt is AltGr, which types; Cmd (macOS) is the other command key.
         let held = |flag: u32| ev.modifiers & flag != 0;
         let command = (held(EVENTFLAG_CONTROL_DOWN) && !held(EVENTFLAG_ALT_DOWN)) || (cfg!(target_os = "macos") && held(1 << 7));

@@ -92,7 +92,6 @@ describe.skipIf(!BROWSER)("the Load earlier messages box, laid out", () => {
             expect(m.atTop, "scrolled up to it").toMatchObject({ seen: true, over: 0 });
             expect(m.reader.gone).toBe(m.reader.before);
             expect(m.reader.back).toBe(m.reader.before);
-        },
-        30_000
+        }
     );
 });

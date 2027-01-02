@@ -11,7 +11,7 @@
 import type { Placement } from "@floating-ui/dom";
 import type { Properties as CSSProperties } from "csstype";
 import { createEffect, createSignal, on, onCleanup, type Accessor, type JSX } from "solid-js";
-import { hoverPanelMayOpen } from "@/app/drag/drag-session";
+import { hoverPanelMayOpen, onHoverPanelsBlocked } from "@/app/drag/drag-session";
 import { tipHeldByMenu } from "@/app/util/menu-at-open";
 import { isPrimaryButtonDown, isRestingAtPress, onPrimaryButtonRelease } from "@/app/util/pointer-drag-state";
 import { claimOpen, forgetOpen, HIDE_DELAY_MS, releaseOpen, SHOW_DELAY_MS, isWarm, type OpenTip } from "./tooltip-timing";
@@ -22,6 +22,8 @@ export interface TooltipProps {
     placement?: "top" | "bottom" | "left" | "right";
     forceOpen?: boolean;
     disable?: boolean;
+    /** Keep a press from closing a tooltip whose anchor is a passive reading. */
+    keepOnPress?: boolean;
     divClassName?: string;
     divStyle?: CSSProperties;
     divOnClick?: (e: MouseEvent) => void;
@@ -81,13 +83,13 @@ function createHover(props: TooltipProps, anchor: () => HTMLElement | null) {
     // Hover is tracked even while `forceOpen` holds the tooltip open, so the pointer state is true when
     // the hold ends (a chip pinned by focus that the pointer has since left must close on blur).
     const handleMouseEnter = (e: MouseEvent) => {
-        setIsPressed(isRestingAtPress(e));
+        if (!props.keepOnPress) setIsPressed(isRestingAtPress(e));
         const el = anchor();
         if (isPrimaryButtonDown() || !hoverPanelMayOpen() || (el && tipHeldByMenu(el))) return;
         setIsHovering(true);
     };
     const handlePointerDown = () => {
-        setIsPressed(true);
+        if (!props.keepOnPress) setIsPressed(true);
     };
 
     // The gate above drops the mouseenter that arrives mid-drag. If the drag
@@ -120,7 +122,7 @@ function createHover(props: TooltipProps, anchor: () => HTMLElement | null) {
         ),
     );
 
-    return { isHovering, isPressed, handleMouseEnter, handleMouseLeave, handlePointerDown };
+    return { isHovering, setIsHovering, isPressed, handleMouseEnter, handleMouseLeave, handlePointerDown };
 }
 
 /** When the panel is open, visible and placed, and the delays and sharing with the other tooltips that go with it. */
@@ -211,7 +213,7 @@ function createOpenState(props: TooltipProps, isHovering: Accessor<boolean>, isP
         forgetOpen(self);
     });
 
-    return { immediate, isOpen, isVisible, isPositioned, setIsPositioned };
+    return { immediate, isOpen, isVisible, isPositioned, setIsPositioned, close: self.close };
 }
 
 /** One tooltip's state: whether its panel is open, visible and placed, and the anchor's pointer handlers. */
@@ -220,6 +222,12 @@ export function createTooltip(props: TooltipProps) {
     let referenceEl: HTMLElement | null = null;
     const hover = createHover(props, () => referenceEl);
     const open = createOpenState(props, hover.isHovering, hover.isPressed);
+    onCleanup(
+        onHoverPanelsBlocked(() => {
+            hover.setIsHovering(false);
+            if (!isForced(props)) open.close();
+        }),
+    );
     return {
         placement,
         ...open,

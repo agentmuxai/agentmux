@@ -6,11 +6,11 @@ import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/element/markdown", () => ({ Markdown: (props: { text?: string }) => <span>{props.text}</span> }));
-const { createBlockSplitHorizontally, createBlock } = vi.hoisted(() => ({
+const { createBlockSplitHorizontally, createNewPaneBlock } = vi.hoisted(() => ({
     createBlockSplitHorizontally: vi.fn((..._args: unknown[]) => Promise.resolve("new-block")),
-    createBlock: vi.fn((..._args: unknown[]) => Promise.resolve("new-block")),
+    createNewPaneBlock: vi.fn((..._args: unknown[]) => Promise.resolve("new-block")),
 }));
-vi.mock("@/app/store/block-layout-actions", () => ({ createBlockSplitHorizontally, createBlock }));
+vi.mock("@/app/store/block-layout-actions", () => ({ createBlockSplitHorizontally, createNewPaneBlock }));
 
 import { ChatRefusal, setChatClient } from "../chat/chat-client";
 import { conversation, createFakeChat, ME, type FakeChat } from "../chat/chat-fake-client";
@@ -61,7 +61,7 @@ afterEach(() => {
     setBlockMeta({});
     setMeta.mockClear();
     createBlockSplitHorizontally.mockClear();
-    createBlock.mockClear();
+    createNewPaneBlock.mockClear();
     Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, value: 0 });
 });
 

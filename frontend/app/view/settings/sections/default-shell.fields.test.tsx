@@ -15,7 +15,7 @@ const shellList = vi.fn(async () => ({
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { ShellListCommand: () => shellList() } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: async () => {} }));
+vi.mock("@/app/store/block-layout-actions", () => ({ createNewPaneBlock: async () => {} }));
 
 const [saved, setSaved] = createSignal<Record<string, unknown>>({});
 vi.mock("@/app/store/global", () => ({ settingsAtom: () => saved() }));

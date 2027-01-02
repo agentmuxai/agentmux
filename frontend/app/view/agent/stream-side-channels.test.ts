@@ -18,8 +18,16 @@ vi.mock("@/app/store/rpc-api", () => ({
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
+const reconnects: Array<() => void> = [];
+vi.mock("@/app/store/domain-store", () => ({
+    onReconnectRefresh: (refresh: () => void) => {
+        reconnects.push(refresh);
+        return () => void reconnects.splice(reconnects.indexOf(refresh), 1);
+    },
+}));
+
 import type { AgentPaneModel } from "@/app/store/agent-pane-model";
-import { createToolOutputNoter, startSharedZonePoll } from "./stream-side-channels";
+import { catchUpOnReconnect, createToolOutputNoter, startSharedZonePoll } from "./stream-side-channels";
 
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
@@ -147,5 +155,21 @@ describe("startSharedZonePoll", () => {
         await tick();
         expect(countCalls).toHaveLength(0);
         stop();
+    });
+});
+
+describe("catchUpOnReconnect", () => {
+    it("hands on what the inbox keeps once the count is read, before the cursor uses it", async () => {
+        const order: string[] = [];
+        let read: Promise<unknown> | undefined;
+        lineCounts.push({ stream: "g:a", gen: "g1", count: 4 });
+        const stop = catchUpOnReconnect("blk", "output", { catchUp: (r) => void (read = r().then(() => order.push("count used"))) }, () =>
+            order.push("handed on")
+        );
+        reconnects.forEach((refresh) => refresh());
+        await read;
+        expect(order).toEqual(["handed on", "count used"]);
+        stop();
+        expect(reconnects).toEqual([]);
     });
 });

@@ -31,6 +31,11 @@ describe("the harness logos", () => {
         expect(rule("claude")).not.toContain("currentColor;mask");
     });
 
+    it("draws GitHub Copilot with the monochrome mark in the link's theme colour", () => {
+        expect(rule("copilot")).toContain("GitHub Copilot");
+        expect(rule("copilot")).toContain("background:currentColor;mask:");
+    });
+
     it("draws a logo with no colours in the link's, so it reads on a dark and a light theme", () => {
         for (const harness of ["grok", "opencode", "hermes"]) expect(rule(harness)).toContain("background:currentColor;mask:");
     });

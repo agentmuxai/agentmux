@@ -59,6 +59,7 @@ import type { AgentSkill } from "@/types/rpc/AgentSkill";
 import type { AgentSpendReq } from "@/types/rpc/AgentSpendReq";
 import type { AgentSpendResult } from "@/types/rpc/AgentSpendResult";
 import type { AgentStartResult } from "@/types/rpc/AgentStartResult";
+import type { AgentStopResult } from "@/types/rpc/AgentStopResult";
 import type { AgentTakeoverResult } from "@/types/rpc/AgentTakeoverResult";
 import type { AgentTrackedBlocksResult } from "@/types/rpc/AgentTrackedBlocksResult";
 import type { AgentWithdrawResult } from "@/types/rpc/AgentWithdrawResult";
@@ -154,6 +155,7 @@ import type { CommandAgentShutdownKeepData } from "@/types/rpc/CommandAgentShutd
 import type { CommandAgentShutdownNowData } from "@/types/rpc/CommandAgentShutdownNowData";
 import type { CommandAgentShutdownPreviewData } from "@/types/rpc/CommandAgentShutdownPreviewData";
 import type { CommandAgentStartData } from "@/types/rpc/CommandAgentStartData";
+import type { CommandAgentStopApiData } from "@/types/rpc/CommandAgentStopApiData";
 import type { CommandAgentStopData } from "@/types/rpc/CommandAgentStopData";
 import type { CommandAgentTakeoverData } from "@/types/rpc/CommandAgentTakeoverData";
 import type { CommandAgentWithdrawData } from "@/types/rpc/CommandAgentWithdrawData";
@@ -630,6 +632,8 @@ import type { MuxBusCloudConfigResp } from "@/types/rpc/MuxBusCloudConfigResp";
 import type { MuxBusDisconnectResp } from "@/types/rpc/MuxBusDisconnectResp";
 import type { MuxBusLoginBeginResp } from "@/types/rpc/MuxBusLoginBeginResp";
 import type { MuxBusLoginCancelResp } from "@/types/rpc/MuxBusLoginCancelResp";
+import type { MuxBusLoginCodeReq } from "@/types/rpc/MuxBusLoginCodeReq";
+import type { MuxBusLoginCodeResp } from "@/types/rpc/MuxBusLoginCodeResp";
 import type { MuxBusLoginReq } from "@/types/rpc/MuxBusLoginReq";
 import type { MuxBusLoginResp } from "@/types/rpc/MuxBusLoginResp";
 import type { MuxBusStatusResp } from "@/types/rpc/MuxBusStatusResp";
@@ -896,6 +900,7 @@ export const GeneratedApi = {
       replaceGithubUser?: boolean;
       useBuiltinClient?: boolean;
       sessionId?: string;
+      loginHint?: string;
     },
     opts?: RpcOpts
   ): Promise<AccountOAuthStartResult> {
@@ -1308,6 +1313,10 @@ export const GeneratedApi = {
   // command "agent.start"
   AgentStartCommand(client: RpcClient, data: CommandAgentStartData, opts?: RpcOpts): Promise<AgentStartResult> {
     return client.rpcCall("agent.start", data, { timeout: 300000, ...opts });
+  },
+  // command "agent.stop"
+  AgentStopApiCommand(client: RpcClient, data: CommandAgentStopApiData, opts?: RpcOpts): Promise<AgentStopResult> {
+    return client.rpcCall("agent.stop", data, opts);
   },
   // command "agent.tracked-blocks"
   AgentTrackedBlocksCommand(
@@ -2403,6 +2412,9 @@ export const GeneratedApi = {
       counts_only?: boolean;
       needs_tasks?: boolean;
       index_only?: boolean;
+      steps?: boolean;
+      finished_since?: number;
+      epics_only?: boolean;
     },
     opts?: RpcOpts
   ): Promise<import("@/app/view/kanban/kanban-types").KanbanBoard> {
@@ -2555,7 +2567,12 @@ export const GeneratedApi = {
     client: RpcClient,
     data: { board: string },
     opts?: RpcOpts
-  ): Promise<{ plan: Record<string, unknown>; board: { id: string; slug: string; name: string }; rev: number }> {
+  ): Promise<{
+    plan: Record<string, unknown>;
+    live?: Record<string, unknown>[];
+    board: { id: string; slug: string; name: string };
+    rev: number;
+  }> {
     return client.rpcCall("factory.export", data, opts);
   },
   // command "kanban.stage-counts"
@@ -2847,6 +2864,10 @@ export const GeneratedApi = {
   // command "muxbus.login.cancel"
   MuxBusLoginCancelCommand(client: RpcClient, opts?: RpcOpts): Promise<MuxBusLoginCancelResp> {
     return client.rpcCall("muxbus.login.cancel", {}, opts);
+  },
+  // command "muxbus.login.code"
+  MuxBusLoginCodeCommand(client: RpcClient, data: MuxBusLoginCodeReq, opts?: RpcOpts): Promise<MuxBusLoginCodeResp> {
+    return client.rpcCall("muxbus.login.code", data, opts);
   },
   // command "muxbus.login.begin"
   MuxBusLoginBeginCommand(client: RpcClient, data: MuxBusLoginReq, opts?: RpcOpts): Promise<MuxBusLoginBeginResp> {

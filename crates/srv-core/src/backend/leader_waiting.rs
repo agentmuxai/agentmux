@@ -115,14 +115,15 @@ fn collide(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, now: i64) {
     let Ok(Some(row)) = store.jekt_waiting_get(new.target, new.msg_id) else {
         return super::jekt_wait_panel::name_unrecorded(store, new.block_id, new.msg_id);
     };
-    if row.sender == new.sender.to_lowercase() && row.digest == new.digest {
-        // The repeat's failed checks count too. A row that does not say stays so.
-        let both = row.failed.map(|failed| failed.and(new.failed));
-        if let Some(both) = both.filter(|both| Some(*both) != row.failed) {
-            if let Err(e) = store.jekt_waiting_failed(new.target, new.msg_id, both) {
-                tracing::warn!(error = %e, "leader confirm: could not keep the failed checks of a repeated message");
-            }
+    // The failed checks of what came now count too, a repeat or another message. A row that does not say stays so.
+    let both = row.failed.map(|failed| failed.and(new.failed)).filter(|both| Some(*both) != row.failed);
+    if let Some(both) = both {
+        if let Err(e) = store.jekt_waiting_failed(new.target, new.msg_id, both) {
+            tracing::warn!(error = %e, "leader confirm: could not keep the failed checks of a second message under one id");
         }
+        super::jekt_wait_panel::announce(store, &row.block_id);
+    }
+    if row.sender == new.sender.to_lowercase() && row.digest == new.digest {
         return;
     }
     match store.jekt_waiting_collided(new.target, new.msg_id, now) {
@@ -455,6 +456,7 @@ fn decide_with_note(store: &Store, env: &dyn Env, row: &WaitingRow, lead: &Lead,
 
 /// Raise the messages their lead has not answered in [`WAIT_SECS`] to the person, and tell their agents. How many.
 pub fn raise_overdue(store: &Store, env: &dyn Env, now: i64) -> usize {
+    // TRUST-41: A message its lead leaves unanswered for 30 minutes goes to the person.
     let Ok(overdue) = store.jekt_waiting_overdue(now, WAIT_SECS) else { return 0 };
     let raised: Vec<_> = overdue
         .iter()

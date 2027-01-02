@@ -12,15 +12,17 @@ import { t } from "@/app/i18n/i18n";
 import { CardGrid, openMenuAt } from "@/app/element/ui";
 import { AccountCard } from "@/app/view/accounts/account-card";
 import { AddAccountSection } from "@/app/view/accounts/AddAccountSection";
-import { AgentMuxConnectBody, type MuxBusController } from "@/app/view/accounts/AgentMuxConnectPanel";
+import type { MuxBusController } from "@/app/view/accounts/AgentMuxConnectPanel";
 import { requestReconnect } from "@/app/view/accounts/oauth-account-state";
 import { failoverToggle } from "@/app/view/identity/account-failover";
 import { buildAccountRowMenu } from "@/app/view/identity/bind-to-agent-menu";
 import { DeleteAccountPanel, SelectedAccountDetails } from "@/app/view/identity/identity-accounts-tab";
 import type { Account, IdentityViewModel } from "@/app/view/identity/identity-model";
+import { AgentMuxDetails } from "./agentmux-details";
 import type { ConnectorEntry } from "./connector-entries";
 import { GoogleDetails } from "./google-details";
 import type { GoogleRow } from "./google-tile";
+import type { OpenRow } from "./tile-parts";
 
 interface ConnectorDetailsProps {
     /** The connector, read live: its accounts change while its details are open (an account added, deleted or updated). */
@@ -32,10 +34,16 @@ interface ConnectorDetailsProps {
     /** The Connect section, to add another account, is open. */
     adding: Accessor<boolean>;
     setAdding: (open: boolean) => void;
-    /** The rows open inside the tile (Google's services). */
-    openRows: Accessor<ReadonlySet<GoogleRow>>;
+    /** What is open inside the tile: Google's services, or AgentMux's rows and Details. */
+    openRows: Accessor<ReadonlySet<OpenRow>>;
     openRow: (row: GoogleRow) => void;
-    toggleRow: (row: GoogleRow) => void;
+    toggleRow: (row: OpenRow) => void;
+    /** Show another connector's tile (the AgentMux tile's GitHub row). */
+    openTile: (key: string) => void;
+    /** Show Connectors' Assistants section. */
+    openAssistants: () => void;
+    /** Connectors' Accounts section is the one showing. */
+    onScreen: Accessor<boolean>;
 }
 
 /** The connector's accounts, or one group of them: a card each, with the details under the selected one. */
@@ -107,7 +115,21 @@ export function ConnectorDetails(props: ConnectorDetailsProps): JSX.Element {
     return (
         <Show
             when={props.entry().tile.id !== "agentmux"}
-            fallback={<AgentMuxConnectBody muxbus={props.muxbus} />}
+            fallback={
+                // The other tiles' panel: the same space inside its border, and the same width.
+                <div class="connector-details">
+                    <AgentMuxDetails
+                        entry={props.entry}
+                        muxbus={props.muxbus}
+                        accounts={props.model.accountsAtom}
+                        openGithub={() => props.openTile("github")}
+                        openAssistants={props.openAssistants}
+                        onScreen={props.onScreen}
+                        openRows={props.openRows}
+                        toggleRow={props.toggleRow}
+                    />
+                </div>
+            }
         >
             <div class="connector-details">
                 {/* Above the accounts: under a long list it opened out of sight, and the press on Connect looked dead. */}

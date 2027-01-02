@@ -99,15 +99,43 @@ impl HeldJekt {
         self.hold_reason == crate::backend::cold_hold::REASON_QUOTA
     }
 
+    /// When the sweep would drop it: the sender's expiry, else its time in the hold, a whole TTL more for one it waits
+    /// longer with.
+    pub fn deadline_ms(&self) -> i64 {
+        let patient = self.is_idle() || self.is_digest() || self.is_quota();
+        let held = if patient { self.expires_at_ms.saturating_add(HELD_TTL_MS) } else { self.expires_at_ms };
+        self.sender_expires_at_ms.map_or(held, |at| at.min(held))
+    }
+
+    /// Given once more, because the turn it reached did nothing with it (`Store::jekt_held_mark_again`).
+    pub fn is_again(&self) -> bool {
+        serde_json::from_str::<serde_json::Value>(&self.wan_json).is_ok_and(|kept| kept["again"] == true)
+    }
+
     /// The receipt this machine owes the sender of the message, when its envelope asked for one (kept in `wan_json`).
     pub fn owed(&self) -> Option<crate::backend::jekt_receipts::Owed> {
         owed_in(&self.wan_json)
+    }
+
+    /// [`Self::owed`], and what is owed to the senders of copies held as this one row.
+    pub fn all_owed(&self) -> Vec<crate::backend::jekt_receipts::Owed> {
+        all_owed_in(&self.wan_json)
     }
 }
 
 /// The receipt owed that a `wan_json` carries (`{"owed":{...}}`).
 fn owed_in(wan_json: &str) -> Option<crate::backend::jekt_receipts::Owed> {
     serde_json::from_value(serde_json::from_str::<serde_json::Value>(wan_json).ok()?.get("owed")?.clone()).ok()
+}
+
+fn all_owed_in(wan_json: &str) -> Vec<crate::backend::jekt_receipts::Owed> {
+    let copies = serde_json::from_str::<serde_json::Value>(wan_json).ok().and_then(|kept| kept.get("also_owed")?.as_array().cloned());
+    owed_in(wan_json).into_iter().chain(copies.into_iter().flatten().filter_map(|owed| serde_json::from_value(owed).ok())).collect()
+}
+
+/// Whether a row was kept for a sender that is not the person's own (`jekt_start` notes it in `wan_json`).
+fn is_unowned(wan_json: &str) -> bool {
+    wan_json.contains(r#""unowned":true"#)
 }
 
 /// What decides which of a target's held rows go now (`Store::jekt_held_ready_for`).
@@ -167,6 +195,15 @@ fn resend_claim(resend: &str) -> String {
 
 fn drop_replaced(conn: &rusqlite::Connection, resend: &str) -> Result<usize, StoreError> {
     Ok(conn.execute("DELETE FROM db_jekt_held WHERE claimed_by = ?1", params![resend_claim(resend)])?)
+}
+
+fn claim_queued_locked(conn: &rusqlite::Connection, request_id: &str, target_uid: &str, now_ms: i64) -> Result<bool, StoreError> {
+    let changed = conn.execute(
+        "UPDATE db_jekt_held SET claimed_at_ms = ?3, claimed_by = 'queued'
+          WHERE request_id = ?1 AND target_uid = ?2 AND read_at_ms = 0",
+        params![request_id, target_uid, now_ms],
+    )?;
+    Ok(changed > 0)
 }
 
 fn row_to_held(row: &Row) -> rusqlite::Result<HeldJekt> {
@@ -275,7 +312,7 @@ fn insert_locked(conn: &rusqlite::Connection, held: &HeldJekt) -> Result<HoldOut
 
 /// The request id of a message held for `held.target_uid` that says the same thing from the same sender and has not expired
 /// at `now_ms`, on its own expiry or its sender's: an expired row the sweep has not reached yet is no copy to keep the new
-/// message out for.
+/// message out for. Nor is a less proven one: unproven or a stranger's words never stand in for a proven sender's.
 fn find_same_locked(conn: &rusqlite::Connection, held: &HeldJekt, now_ms: i64) -> Result<Option<String>, StoreError> {
     Ok(conn
         .query_row(
@@ -284,14 +321,54 @@ fn find_same_locked(conn: &rusqlite::Connection, held: &HeldJekt, now_ms: i64) -
                 AND message = ?4 AND files_json = ?5 AND request_id != ?6
                 AND attempts = 0 AND hold_reason = '' AND read_at_ms = 0
                 AND expires_at_ms > ?7 AND (sender_expires_at_ms IS NULL OR sender_expires_at_ms > ?7)
+                AND (unproven = 0 OR ?8) AND (?9 OR wan_json NOT LIKE '%\"unowned\":true%')
               ORDER BY sent_at_ms LIMIT 1",
-            params![held.target_uid, held.source_agent, held.audit_source_uid, held.message, held.files_json, held.request_id, now_ms],
+            params![held.target_uid, held.source_agent, held.audit_source_uid, held.message, held.files_json, held.request_id, now_ms, held.unproven, is_unowned(&held.wan_json)],
             |r| r.get(0),
         )
         .optional()?)
 }
 
+/// Most copies' receipts one row carries.
+const ALSO_OWED_MAX: usize = 16;
+
+/// `copy` is not held beside the row `first`, which says the same: that row now owes the copy's sender the receipt too. A
+/// relayed copy also lengthens it, unless less proven: its sender was told it is kept. A local one is told the row's deadline.
+fn merge_copy_locked(conn: &rusqlite::Connection, first: &str, copy: &HeldJekt) -> Result<(), StoreError> {
+    let (wan_json, unproven): (String, bool) =
+        conn.query_row("SELECT wan_json, unproven FROM db_jekt_held WHERE request_id = ?1", params![first], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    if let Some(owed) = copy.owed() {
+        let mut kept = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&wan_json).unwrap_or_default();
+        let list = kept.entry("also_owed").or_insert_with(|| serde_json::json!([]));
+        if let Some(list) = list.as_array_mut().filter(|list| list.len() < ALSO_OWED_MAX) {
+            list.push(serde_json::json!(owed));
+            let kept = serde_json::Value::Object(kept).to_string();
+            conn.execute("UPDATE db_jekt_held SET wan_json = ?2 WHERE request_id = ?1", params![first, kept])?;
+        }
+    }
+    let less_proven = (copy.unproven && !unproven) || (is_unowned(&copy.wan_json) && !is_unowned(&wan_json));
+    if !less_proven && copy.delivery_tier == "wan" {
+        conn.execute(
+            "UPDATE db_jekt_held SET expires_at_ms = MAX(expires_at_ms, ?2),
+                    sender_expires_at_ms = CASE WHEN sender_expires_at_ms IS NULL OR ?3 IS NULL THEN NULL ELSE MAX(sender_expires_at_ms, ?3) END
+              WHERE request_id = ?1",
+            params![first, copy.expires_at_ms, copy.sender_expires_at_ms],
+        )?;
+    }
+    Ok(())
+}
+
 impl Store {
+    /// Unread, unexpired rows noted `unowned` (kept from the cloud for a sender that is not the person's own): for
+    /// `target_uid`, and in all.
+    pub fn jekt_held_count_unowned(&self, target_uid: &str, now_ms: i64) -> Result<(i64, i64), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let sql = r#"SELECT COALESCE(SUM(target_uid = ?1), 0), COUNT(*) FROM db_jekt_held
+                      WHERE read_at_ms = 0 AND expires_at_ms > ?2 AND (sender_expires_at_ms IS NULL OR sender_expires_at_ms > ?2)
+                        AND wan_json LIKE '%"unowned":true%'"#;
+        Ok(conn.query_row(sql, params![target_uid, now_ms], |r| Ok((r.get(0)?, r.get(1)?)))?)
+    }
+
     /// Hold `held`, unless its `request_id` is already held or a cap is
     /// reached — decided under the one connection lock, so two concurrent
     /// holds cannot both slip under a cap.
@@ -311,7 +388,10 @@ impl Store {
     pub fn jekt_held_insert_once(&self, held: &HeldJekt, now_ms: i64) -> Result<(HoldOutcome, Option<String>), StoreError> {
         let conn = self.conn().lock().unwrap();
         let (outcome, first) = match find_same_locked(&conn, held, now_ms)? {
-            Some(first) => (HoldOutcome::AlreadyHeld, Some(first)),
+            Some(first) => {
+                merge_copy_locked(&conn, &first, held)?;
+                (HoldOutcome::AlreadyHeld, Some(first))
+            }
             None => (insert_locked(&conn, held)?, None),
         };
         if outcome != HoldOutcome::Full {
@@ -335,6 +415,9 @@ impl Store {
     /// whose SENDER'S expiry has passed (issue #3894) is dropped whatever its
     /// hold reason: the sender said delivering it past that point is worth less
     /// than dropping it. A message with no sender expiry (NULL) is unaffected.
+    ///
+    /// A row an agent's queue holds is left: its sender is not told `expired` while the words may still run. The queue
+    /// gives it up at its time (`reactive::queued_copy`), and it is dropped then.
     pub fn jekt_held_delete_expired(&self, now_ms: i64) -> Result<usize, StoreError> {
         Ok(self.jekt_held_delete_expired_owed(now_ms)?.0)
     }
@@ -347,22 +430,33 @@ impl Store {
     /// watches its agent.
     pub fn jekt_held_delete_expired_owed(&self, now_ms: i64) -> Result<(usize, Vec<crate::backend::jekt_receipts::Owed>, Vec<(String, String, bool)>), StoreError> {
         let conn = self.conn().lock().unwrap();
+        let fresh = now_ms.saturating_sub(CLAIM_TTL_MS);
         let owed = {
-            let mut stmt = conn.prepare("SELECT wan_json FROM db_jekt_held WHERE sender_expires_at_ms <= ?1 AND read_at_ms = 0 AND wan_json != ''")?;
-            let rows = stmt.query_map(params![now_ms], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-            rows.iter().filter_map(|json| owed_in(json)).collect()
+            let mut stmt = conn.prepare("SELECT wan_json FROM db_jekt_held WHERE sender_expires_at_ms <= ?1 AND read_at_ms = 0 AND wan_json != '' AND NOT (claimed_by = 'queued' AND claimed_at_ms >= ?2)")?;
+            let rows = stmt.query_map(params![now_ms, fresh], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            rows.iter().flat_map(|json| all_owed_in(json)).collect()
         };
+        // A message held for another computer's agent is owed its ending: noted before the row goes, by the same conditions.
+        conn.execute_batch(super::jekt_peer_ends::SCHEMA)?;
+        conn.execute(
+            "INSERT OR IGNORE INTO db_jekt_peer_ends (request_id, from_agent, to_agent, state, at_ms)
+             SELECT request_id, lower(source_agent), target_agent, 'expired', ?1 FROM db_jekt_held
+              WHERE target_uid LIKE 'peer:%' AND target_uid NOT LIKE 'peer:person|%' AND source_agent <> '' AND (expires_at_ms <= ?1 OR sender_expires_at_ms <= ?1)
+                AND (hold_reason NOT IN (?2, ?4, ?5) OR expires_at_ms + ?3 <= ?1 OR sender_expires_at_ms <= ?1)",
+            params![now_ms, crate::backend::cold_hold::REASON_IDLE, HELD_TTL_MS, crate::backend::cold_hold::REASON_QUOTA, crate::backend::message_digest::REASON_DIGEST],
+        )?;
         let mut stmt = conn.prepare(
             "DELETE FROM db_jekt_held
-              WHERE (read_at_ms > 0 AND expires_at_ms <= ?1)
+              WHERE NOT (claimed_by = 'queued' AND claimed_at_ms >= ?6 AND read_at_ms = 0)
+                AND ((read_at_ms > 0 AND expires_at_ms <= ?1)
                  OR (hold_reason NOT IN (?2, ?4, ?5) AND expires_at_ms <= ?1)
                  OR expires_at_ms + ?3 <= ?1
-                 OR sender_expires_at_ms <= ?1
+                 OR sender_expires_at_ms <= ?1)
               RETURNING request_id, target_uid, read_at_ms, hold_reason",
         )?;
         let gone = stmt
             .query_map(
-                params![now_ms, crate::backend::cold_hold::REASON_IDLE, HELD_TTL_MS, crate::backend::cold_hold::REASON_QUOTA, crate::backend::message_digest::REASON_DIGEST],
+                params![now_ms, crate::backend::cold_hold::REASON_IDLE, HELD_TTL_MS, crate::backend::cold_hold::REASON_QUOTA, crate::backend::message_digest::REASON_DIGEST, fresh],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?)),
             )?
             .collect::<Result<Vec<_>, _>>()?;
@@ -373,6 +467,26 @@ impl Store {
             .map(|(id, uid, _, reason)| (id, uid, reason == crate::backend::message_digest::REASON_DIGEST))
             .collect();
         Ok((dropped, owed, unread))
+    }
+
+    /// The unread messages for agents here that are past a time limit at `now_ms`, for telling who sent them. Which of them
+    /// the expiry drops, it says itself.
+    pub fn jekt_held_expiring(&self, now_ms: i64) -> Result<Vec<HeldJekt>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT * FROM db_jekt_held
+              WHERE read_at_ms = 0 AND target_uid NOT LIKE 'peer:%' AND (expires_at_ms <= ?1 OR sender_expires_at_ms <= ?1)
+                AND NOT (claimed_by = 'queued' AND claimed_at_ms >= ?2)",
+        )?;
+        let rows = stmt.query_map(params![now_ms, now_ms.saturating_sub(CLAIM_TTL_MS)], row_to_held)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Free what the replay or an agent's queue had claimed. For a start of AgentMux only: one server uses a store, so
+    /// whoever held these claims has ended.
+    pub fn jekt_held_release_earlier_run(&self) -> Result<usize, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.execute("UPDATE db_jekt_held SET claimed_at_ms = 0, claimed_by = '' WHERE claimed_by IN ('replay', 'queued')", [])?)
     }
 
     /// How many of `target_uid`'s unread messages wait in a digest, and when the oldest of them was sent.
@@ -467,6 +581,9 @@ impl Store {
     ///
     /// Never a row `Message inbox` marked read (it is kept for its expiry, not replayed), and never one
     /// a replay pass has claimed (it is being delivered now).
+    ///
+    /// Nor one past its keeping time, which the next sweep drops: the hour, quota and digest holds keep theirs a whole
+    /// TTL longer (`jekt_held_delete_expired_owed`).
     pub fn jekt_held_ready_for(&self, target_uid: &str, limit: usize, gate: &ReplayGate) -> Result<Vec<HeldJekt>, StoreError> {
         use crate::backend::cold_hold::{REASON_IDLE, REASON_QUOTA};
         use crate::backend::message_digest::REASON_DIGEST;
@@ -477,6 +594,8 @@ impl Store {
               WHERE target_uid = ?1
                 AND read_at_ms = 0
                 AND (claimed_at_ms = 0 OR claimed_at_ms < ?9)
+                AND expires_at_ms + ?12 > ?4
+                AND (hold_reason IN (?5, ?6, ?10) OR expires_at_ms > ?4)
                 AND (hold_reason NOT IN (?5, ?6, ?10)
                      OR (hold_reason = ?5 AND (?3 OR expires_at_ms <= ?4))
                      OR (hold_reason = ?6 AND (?7 OR sent_at_ms <= ?8 OR expires_at_ms <= ?4))
@@ -488,7 +607,7 @@ impl Store {
               ORDER BY sent_at_ms ASC, request_id ASC LIMIT ?2",
         )?;
         let rows = stmt.query_map(
-            params![target_uid, limit as i64, gate.warm, gate.now_ms, REASON_IDLE, REASON_QUOTA, gate.quota_open, gate.active_at_ms, stale_claim, REASON_DIGEST, gate.digest_open],
+            params![target_uid, limit as i64, gate.warm, gate.now_ms, REASON_IDLE, REASON_QUOTA, gate.quota_open, gate.active_at_ms, stale_claim, REASON_DIGEST, gate.digest_open, HELD_TTL_MS],
             row_to_held,
         )?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -588,6 +707,33 @@ impl Store {
         Ok(changed > 0)
     }
 
+    /// Claim the row of a message that waits in its agent's queue, and again while it waits. `false`: there is none.
+    pub fn jekt_held_claim_queued(&self, request_id: &str, target_uid: &str, now_ms: i64) -> Result<bool, StoreError> {
+        claim_queued_locked(&self.conn().lock().unwrap(), request_id, target_uid, now_ms)
+    }
+
+    /// [`Self::jekt_held_insert`] for such a message, claimed in the same step so no replay takes it. `false`: not kept.
+    pub fn jekt_held_insert_queued(&self, held: &HeldJekt, now_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        insert_locked(&conn, held)?;
+        claim_queued_locked(&conn, &held.request_id, &held.target_uid, now_ms)
+    }
+
+    /// From now the message says that it is the same one as before. Noted beside what else is kept with the row; why it
+    /// was held, which decides how long it is kept, stays. What can't be read is left as it is.
+    pub fn jekt_held_mark_again(&self, request_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut found = conn.prepare("SELECT wan_json FROM db_jekt_held WHERE request_id = ?1")?;
+        let Some(kept) = found.query_map(params![request_id], |row| row.get::<_, String>(0))?.next().transpose()? else {
+            return Ok(());
+        };
+        let kept = if kept.is_empty() { "{}" } else { kept.as_str() };
+        let Ok(serde_json::Value::Object(mut kept)) = serde_json::from_str(kept) else { return Ok(()) };
+        kept.insert("again".to_string(), true.into());
+        conn.execute("UPDATE db_jekt_held SET wan_json = ?2 WHERE request_id = ?1", params![request_id, serde_json::Value::Object(kept).to_string()])?;
+        Ok(())
+    }
+
     /// Give a claim back (the delivery did not happen), so the row can be replayed or read again.
     pub fn jekt_held_release_claim(&self, request_id: &str) -> Result<(), StoreError> {
         let conn = self.conn().lock().unwrap();
@@ -634,7 +780,7 @@ impl Store {
         for (id, _, _) in &copies {
             conn.execute("UPDATE db_jekt_held SET claimed_at_ms = ?2, claimed_by = ?3 WHERE request_id = ?1", params![id, now_ms, resend_claim(resend)])?;
         }
-        let owed = copies.iter().filter(|(_, _, unread)| *unread).filter_map(|(_, json, _)| owed_in(json)).collect();
+        let owed = copies.iter().filter(|(_, _, unread)| *unread).flat_map(|(_, json, _)| all_owed_in(json)).collect();
         Ok((copies.len(), owed))
     }
 
@@ -716,6 +862,16 @@ impl Store {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// A message given again is marked, and kept as long as what it was held for says.
+    #[test]
+    fn a_message_given_again_keeps_why_it_was_held() {
+        let s = Store::open_in_memory().unwrap();
+        s.jekt_held_insert(&HeldJekt { hold_reason: "idle".into(), ..held("r-again", "uid-y", 100) }).unwrap();
+        s.jekt_held_mark_again("r-again").unwrap();
+        let row = s.jekt_held_unread_get("uid-y", "r-again").unwrap().expect("kept");
+        assert!(row.is_again() && row.is_idle(), "{} {}", row.hold_reason, row.wan_json);
+    }
 
     #[test]
     fn an_outside_assistants_row_owes_no_receipt() {
@@ -828,6 +984,36 @@ pub(crate) mod tests {
         s.jekt_held_insert(&HeldJekt { sender_expires_at_ms: Some(600), ..held("old2", "uid-y", 100) }).unwrap();
         assert_eq!(s.jekt_held_find_same(&held("new2", "uid-y", 900), 1_000).unwrap(), None, "nor past the sender's expiry");
         assert_eq!(s.jekt_held_find_same(&held("new2", "uid-y", 900), 500).unwrap().as_deref(), Some("old2"));
+    }
+
+    #[test]
+    fn a_proven_sender_is_not_dropped_for_a_strangers_copy_of_the_words() {
+        let s = Store::open_in_memory().unwrap();
+        let stranger = |id: &str| HeldJekt { wan_json: r#"{"unowned":true}"#.into(), ..held(id, "uid-y", 100) };
+        s.jekt_held_insert_once(&stranger("theirs"), 1_000).unwrap();
+        let (outcome, first) = s.jekt_held_insert_once(&held("own", "uid-y", 200), 1_000).unwrap();
+        assert_eq!((outcome, first), (HoldOutcome::Held, None), "the person's own is kept");
+        let (outcome, first) = s.jekt_held_insert_once(&stranger("again"), 1_000).unwrap();
+        assert_eq!(outcome, HoldOutcome::AlreadyHeld, "the other way round is a copy: {first:?}");
+    }
+
+    #[test]
+    fn a_copy_leaves_its_receipt_and_its_longer_expiry_with_the_row_that_stands() {
+        let s = Store::open_in_memory().unwrap();
+        let copy = |id: &str, msg: &str, expires: i64| HeldJekt {
+            wan_json: format!(r#"{{"owed":{{"msg":"{msg}","env":"e","from":"a","to":"b"}}}}"#),
+            sender_expires_at_ms: Some(expires),
+            delivery_tier: "wan".into(),
+            ..held(id, "uid-y", 100)
+        };
+        s.jekt_held_insert_once(&copy("first", "m1", 2_000), 1_000).unwrap();
+        assert_eq!(s.jekt_held_insert_once(&copy("second", "m2", 5_000), 1_000).unwrap().0, HoldOutcome::AlreadyHeld);
+        let kept = s.jekt_held_for_target("uid-y", 20).unwrap();
+        assert_eq!(kept[0].all_owed().iter().map(|o| o.msg.as_str()).collect::<Vec<_>>(), ["m1", "m2"]);
+        assert_eq!(kept[0].sender_expires_at_ms, Some(5_000));
+        let local = HeldJekt { delivery_tier: "host".into(), ..copy("third", "m3", 9_000) };
+        assert_eq!(s.jekt_held_insert_once(&local, 1_000).unwrap().0, HoldOutcome::AlreadyHeld);
+        assert_eq!(s.jekt_held_for_target("uid-y", 20).unwrap()[0].sender_expires_at_ms, Some(5_000), "a local copy lengthens nothing");
     }
 
     #[test]

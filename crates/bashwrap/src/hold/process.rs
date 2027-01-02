@@ -17,10 +17,10 @@ use std::ptr::{null, null_mut};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+use agentmux_common::call_job;
 use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT};
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation,
-    QueryInformationJobObject, SetInformationJobObject, JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    AssignProcessToJobObject, JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Pipes::CreatePipe;
@@ -131,16 +131,9 @@ struct Job {
 }
 
 impl Job {
-    /// A job whose processes end when its only handle closes.
+    /// A job whose processes end when its handle here closes. AgentMux finds it by this process, and reads what is in it.
     fn new() -> io::Result<Self> {
-        // SAFETY: a new handle, owned here and nowhere else.
-        let handle = unsafe {
-            let job = CreateJobObjectW(null(), null());
-            if job.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            OwnedHandle::from_raw_handle(job)
-        };
+        let handle = call_job::create(std::process::id())?;
         ends_with_this_process(&handle, true)?;
         Ok(Self { handle, ending: Mutex::new(false) })
     }
@@ -207,33 +200,11 @@ pub(super) fn end_what_runs() {
     }
 }
 
-/// The processes in the job, by id.
-fn members(job: &OwnedHandle) -> Vec<u32> {
-    let mut room = 256usize;
-    loop {
-        // The list's two counts come first, and take the space of one entry.
-        let mut list = vec![0usize; room + 1];
-        let size = (list.len() * size_of::<usize>()) as u32;
-        // SAFETY: the buffer has `size` bytes and the alignment of the list's entries.
-        let read = unsafe {
-            QueryInformationJobObject(job.as_raw_handle(), JobObjectBasicProcessIdList, list.as_mut_ptr().cast(), size, null_mut())
-        };
-        // SAFETY: the buffer starts with the list's header, which the call filled in or left at zero.
-        let head = unsafe { &*list.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() };
-        let (assigned, listed) = (head.NumberOfAssignedProcesses as usize, head.NumberOfProcessIdsInList as usize);
-        if (read == 0 || listed < assigned) && assigned > room {
-            room = assigned * 2;
-            continue;
-        }
-        return list[1..].iter().take(listed).map(|pid| *pid as u32).collect();
-    }
-}
-
 /// The processes started from this one that are still running, but for the hosts of their consoles.
 fn left() -> Vec<OwnedHandle> {
     let Some(job) = JOB.get() else { return Vec::new() };
     let own = std::process::id();
-    members(&job.handle).into_iter().filter(|pid| *pid != own).filter_map(open).filter(|process| !is_console_host(process)).collect()
+    call_job::members(&job.handle).into_iter().filter(|pid| *pid != own).filter_map(open).filter(|process| !is_console_host(process)).collect()
 }
 
 fn open(pid: u32) -> Option<OwnedHandle> {
@@ -283,6 +254,7 @@ pub(super) fn wait_until_nothing_is_left() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::System::JobObjects::QueryInformationJobObject;
 
     fn ends_with_its_owner(job: &Job) -> bool {
         // SAFETY: an open handle, and a structure of the size given.

@@ -191,6 +191,34 @@ async fn a_failure_of_the_whole_agent_does_not_empty_the_queue() {
     assert_eq!(left, ["second", "third"]);
 }
 
+/// A queued message whose start fails is one counted try, not a copy dropped unread that the replay would take at once.
+#[tokio::test]
+async fn a_queued_message_that_cannot_start_is_a_failed_try() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let ctrl = controller("turn-failed-try");
+    let (copy, ticket) = QueuedCopy::new();
+    copy.queued();
+    let mut origin = MessageOrigin::from_sender("some-agent");
+    origin.copy = copy;
+    let first = SubprocessSpawnConfig { record: Some(RecordOrigin::new(origin)), ..config(std::path::Path::new("unused"), "first") };
+    ctrl.start_queued(Some(first), |_| Err("no such program".to_string()), |_| {});
+    assert_eq!(ticket.end(), Some(QueuedEnd::TryFailed));
+}
+
+/// The wait after a failed try ends when words are written, not when a turn that may yet fail begins.
+#[test]
+fn a_wait_after_a_failed_try_ends_when_words_are_written() {
+    use crate::backend::reactive::start_wait;
+    let (agent, block) = ("uid-words-written", "turn-words-written");
+    let ctrl = controller(block);
+    start_wait::begin(agent, block);
+    let sink = ctrl.user_record_sink(false, None);
+    assert!(start_wait::waiting(agent, block), "a turn began: it may fail");
+    sink.write("hello");
+    assert!(!start_wait::holds_back(agent, block));
+}
+
 /// A queued message that can't start is reported, and the one behind it still runs.
 #[tokio::test]
 async fn a_queued_message_that_cannot_start_does_not_strand_the_ones_behind_it() {

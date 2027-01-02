@@ -632,7 +632,8 @@ impl super::store::Store {
         // A locked keyring is not a lost key: every later read asks again, so nothing is recorded against them.
         if key.is_none() && sealed > 0 && !crate::identity::linux_keyring::is_locked() {
             note_unavailable(&format!(
-                "this machine's signing keys are sealed, and the Vault key that opens them can't be read here: {RESTORE}"
+                "this machine's signing keys are sealed, and the Vault key that opens them can't be read here: {RESTORE}{}",
+                crate::backend::vault::key_holder::where_it_is()
             ));
         }
         let mut sealed_now = 0usize;
@@ -919,6 +920,7 @@ mod tests {
     /// it is unlocked, with no restart.
     #[test]
     fn a_locked_keyring_at_start_does_not_leave_the_signing_keys_unavailable() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         crate::identity::secret_store::stand_in::keep_to_the_keychain();
         use crate::identity::linux_keyring::fake;
         seal::use_test_key();

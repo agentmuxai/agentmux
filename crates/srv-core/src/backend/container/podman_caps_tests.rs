@@ -108,7 +108,7 @@ async fn drift_script(compat: Value, script: Vec<Libpod>, knows_where: bool) -> 
     if knows_where {
         manager = manager.at(Endpoint::Tcp { host: addr, tls: false });
     }
-    let found = manager.container_drift("agentmux-a1", DEFAULT_AGENT_IMAGE, &ContainerMountSpec::default()).await;
+    let found = manager.container_drift("agentmux-a1", DEFAULT_AGENT_IMAGE, &ContainerMountSpec::default(), true).await;
     server.abort();
     let paths = asked.lock().unwrap().clone();
     (found, paths)
