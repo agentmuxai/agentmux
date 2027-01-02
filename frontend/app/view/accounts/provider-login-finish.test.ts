@@ -23,6 +23,7 @@ describe("applyOutcome", () => {
         const failed: ProviderLoginOutcome[] = [
             "inapp-timeout",
             "inapp-ended",
+            "inapp-replaced",
             "inapp-no-keychain",
             "inapp-unfinished",
             "terminal-timeout",

@@ -273,16 +273,22 @@ describe("useAgentControllerStatus — in-app login session (SPEC_INAPP_CLAUDE_O
             opts.onAccountRegistered?.("acct-inapp", "/tmp/acct-inapp");
             return "inapp-success";
         });
+        const onRefusalAnswered = vi.fn();
 
         await createRoot(async (dispose) => {
             const status = useAgentControllerStatus({
                 blockId: "block-1",
                 provider: () => claude,
                 log: () => {},
+                onRefusalAnswered,
             });
             await status.relogin({ retryAfterLogin: false });
 
             expect(RpcApi.ControllerResyncCommand).toHaveBeenCalled();
+            // The old refusal goes before the restart, not after it: the pane would show it again meanwhile.
+            expect(onRefusalAnswered.mock.invocationCallOrder[0]).toBeLessThan(
+                vi.mocked(RpcApi.ControllerResyncCommand).mock.invocationCallOrder.at(-1)!,
+            );
             expect(status.authNotice()).toBeNull();
             // codex P2 on PR #2413: AuthUrlBox must not stay mounted (still
             // offering paste/cancel/"use terminal instead") after a login

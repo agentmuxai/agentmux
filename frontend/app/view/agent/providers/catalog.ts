@@ -111,6 +111,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // the CLI fully interactive (isTTY + a controlling terminal), so it
         // stays alive for the paste. See docs / run_cli_login_pty.
         requiresLoginTty: true,
+        loginOpensBrowser: true,
         // A container agent signs in on its own, from its Shell drawer: the container never takes this computer's login.
         containerShellSignIn: "claude auth login",
         // `headlessLoginUrlUnsupported` was dropped here on 2026-08-03
