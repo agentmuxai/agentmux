@@ -1,6 +1,6 @@
 # SPEC: A friendlier start: the empty tab and the first start in one style
 
-**Status:** active. Approved 2026-12-31: the box, with "Pick up again". Built: the column of §5 (PR #11971) and the empty tab without "Pick up again" (§8). Remains: "Pick up again". **Author:** Sable.
+**Status:** active. Approved 2026-12-31: the box, with "Pick up again". Built: the column of §5 (PR #11971) and the empty tab with "Pick up again" (§8). Remains: folder rows. **Author:** Sable.
 **Amends:** `SPEC_FIRST_START_PROVIDER_THEN_FOREMAN_2026_12_28.md` ("the first start spec"). That spec's screens, order and failure lines stay; this gives them one look and adds what an empty tab shows.
 
 ## 1. Today
@@ -90,5 +90,7 @@ In a test copy: a new install from screen 1 to the greeting, then a new tab. Box
 - **Signed out:** the pane holds the words and sends them after sign-in. Closing it drops them.
 - **"Use another AI"** takes the person to the foreman's pane, where the ways to change it are.
 - **Open a folder** asks for a folder and opens the Files pane there.
+- **Pick up again** lists agents only. Folder rows wait for two things that do not exist: a folder field in New agent,
+  and a record of folders used. Spawned workers and agents moved to another computer get no row.
 - **The switch** is `window:emptytabstart` (Settings > Appearance).
 - **AgentMux Web** shows the box when there is a foreman, and no "Choose your AI" when there is none (first start spec §9).
