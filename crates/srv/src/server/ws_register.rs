@@ -368,9 +368,11 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // `dispatch_blockinput` (closed 2026-09-16, previously `agent_lock`'s
     // documented "Known gap" — see its module doc history). See also
     // ANALYSIS_CROSS_PANE_INPUT_DELAY_REGRESSION_2026_09_15.
+    let stops = state.clone();
     engine.register_typed(
         COMMAND_CONTROLLER_INPUT,
         move |cmd: CommandBlockInputData, ctx| {
+            let s = stops.clone();
             async move {
                 refuse_agent_input(&ctx)?;
                 if blockcontroller::agent_lock::is_locked(&cmd.blockid) {
@@ -378,6 +380,9 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
                     return Ok(());
                 }
                 let input = parse_block_input(&cmd)?;
+                if matches!(input.sig_name.as_deref(), Some("SIGINT" | "SIGTERM")) {
+                    super::job_actions::person_stopped(&s, &cmd.blockid);
+                }
                 blockcontroller::send_input(&cmd.blockid, input, cmd.seq)?;
                 Ok(())
             }

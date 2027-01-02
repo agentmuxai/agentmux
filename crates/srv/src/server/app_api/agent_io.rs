@@ -302,7 +302,7 @@ pub(crate) async fn agent_bulk_stop(
     let mut result = if at_once.is_empty() {
         FleetActionResult::default()
     } else {
-        super::fleet::fleet_bulk_stop_impl(state, at_once, signal, staged.clone()).await
+        super::fleet::fleet_bulk_stop_impl(state, at_once, signal, staged.clone(), false).await
     };
     if let Some(by) = by {
         let (now, pending) = super::fleet::fleet_stop_keep_pane_with_override(state, &by, waits, signal, staged).await;
@@ -737,6 +737,9 @@ fn register_agent_stop(engine: &Arc<WshRpcEngine>, state: &AppState) {
             // override window, like `Agents stop`; the window's own connection stops at once.
             if let Some(pending) = override_window_for(&state, &ctx.agent_id, &cmd).await {
                 return Ok(pending);
+            }
+            if ctx.agent_id.trim().is_empty() {
+                crate::server::job_actions::person_stopped(&state, &cmd.block_id);
             }
             stop_one_agent_block(&state, &cmd.block_id, cmd.signal.as_deref(), cmd.stop_background).await
         }

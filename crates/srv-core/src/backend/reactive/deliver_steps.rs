@@ -388,6 +388,10 @@ impl Handler {
             let joins_turn = crate::backend::reactive::turn_audit::turn_in_flight(&d.block_id);
             let (copy, ticket) = crate::backend::reactive::queued_copy::QueuedCopy::new();
             let mut origin = crate::backend::reactive::sanitize::jekt_origin(d.req, d.effective_tier, d.delivery_tier, &d.request_id, d.now as i64);
+            let from_here = d.req.source_agent.as_deref() == Some(crate::backend::reactive::types::DRONE_SENDER) && !matches!(d.delivery_tier, "lan" | "wan");
+            if let Some(run) = d.req.drone_run.as_ref().filter(|run| from_here && !run.job_run_id.is_empty()) {
+                copy.set_job_run(&run.job_run_id);
+            }
             origin.copy = copy;
             match deliver(&d.block_id, final_msg, d.req.files_delivery.as_ref().map_or(&[][..], |f| &f.inline), &origin, d.req.expires_at_ms) {
                 Ok(outcome @ (SenderDelivery::Delivered | SenderDelivery::Deferred)) => {

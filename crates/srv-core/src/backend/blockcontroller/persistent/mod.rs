@@ -1425,6 +1425,7 @@ impl Controller for PersistentSubprocessController {
     }
 
     fn interrupt_turn(&self) -> Result<(), String> { stdout_reader::loop_stop::interrupt_for_cap(self) }
+    fn end_waiting_jobs(&self, tell: &dyn Fn(&[String])) { self.stop_job_messages(tell) }
 
     fn interrupt_stuck_turn(&self) -> Result<(), String> { stdout_reader::loop_stop::interrupt_for_supervisor(self) }
 
@@ -1445,8 +1446,7 @@ impl Controller for PersistentSubprocessController {
                 "persistent controller: unsupported signal {sig} (only SIGINT/SIGTERM)"
             ));
         }
-        // Raw keystrokes are genuinely unsupported — user messages go through
-        // send_message(), not the PTY input channel.
+        // Raw keystrokes are unsupported: user messages go through send_message().
         if input.input_data.is_some() {
             return Err(
                 "persistent controller does not accept raw input; use send_message()".to_string(),

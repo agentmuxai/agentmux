@@ -3154,7 +3154,7 @@ mod fleet_tests {
     }
 
     async fn stop_result(state: &AppState, targets: Vec<String>, staged: Option<StagePlanInput>) -> FleetActionResult {
-        fleet_bulk_stop_impl(state, targets, None, staged).await
+        fleet_bulk_stop_impl(state, targets, None, staged, false).await
     }
 
     #[tokio::test]
@@ -3583,7 +3583,7 @@ mod fleet_tests {
         write_raw_shared_entry(&shared_dir, "peer-agent-e2e", &peer_url, &block_id, "peer-secret-key");
         let state = test_state();
 
-        let result = fleet_bulk_stop_impl(&state, vec![block_id.clone()], None, None).await;
+        let result = fleet_bulk_stop_impl(&state, vec![block_id.clone()], None, None, false).await;
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
 
         assert_eq!(result.succeeded, vec![block_id], "a target absent from THIS instance's own registry, but present cross-channel, must succeed via the forward — not fail with NOT_RUNNING");

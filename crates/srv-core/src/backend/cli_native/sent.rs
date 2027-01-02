@@ -260,6 +260,22 @@ impl SentPrompts {
         g.turn_over();
     }
 
+    /// The job runs whose message this holds, in the turn or behind it.
+    pub fn job_runs(&self) -> Vec<String> {
+        self.sent().owed.iter().filter_map(|o| o.copy.job_run()).collect()
+    }
+
+    /// A person stopped the agent: a job's message waiting behind the turn ends as stopped.
+    pub fn stop_waiting_jobs(&self) {
+        self.sent().owed.retain(|o| {
+            let ends = !o.begun && o.copy.job_run().is_some();
+            if ends {
+                o.copy.undelivered(Undelivered::Stopped);
+            }
+            !ends
+        });
+    }
+
     /// The process is being ended because somebody, or AgentMux, asked: that is no failed try of what it has.
     pub fn end_asked(&self) {
         self.sent().asked = true;
@@ -549,6 +565,33 @@ mod tests {
         let (_, next) = written(&sent, true);
         sent.turn_ended(false);
         assert!(next.call_back(), "the turn ahead ended: the next is its own");
+    }
+
+    /// The signal alone (a job's time limit sends it too) leaves a waiting message; a person's stop ends a job's, no other.
+    #[test]
+    fn only_a_persons_stop_ends_a_jobs_waiting_message() {
+        use crate::backend::reactive::queued_copy::{QueuedEnd, Undelivered};
+        let sent = SentPrompts::default();
+        sent.wrote();
+        sent.started("the turn at work");
+        let [job, other] = [true, false].map(|of_a_job| {
+            let (copy, ticket) = QueuedCopy::new();
+            if of_a_job {
+                copy.set_job_run("run-1");
+            }
+            let mut origin = MessageOrigin::from_sender("a-sender");
+            origin.copy = copy;
+            let line = json!({ "type": "user", "message": { "role": "user", "content": "x" } }).to_string();
+            let record = RecordOrigin::new(origin);
+            sent.keep(&line, &record, None, 0);
+            (ticket, record)
+        });
+        sent.stopped();
+        assert_eq!((job.0.end(), other.0.end()), (None, None));
+        assert_eq!(sent.job_runs(), ["run-1"]);
+        sent.stop_waiting_jobs();
+        assert_eq!(job.0.end(), Some(QueuedEnd::Undelivered(Undelivered::Stopped)));
+        assert_eq!(other.0.end(), None);
     }
 
     /// A written turn keeps its message's copy until the model acts on it, or the turn ends; refused, or cut off with the

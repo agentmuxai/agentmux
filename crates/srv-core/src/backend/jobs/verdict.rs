@@ -11,11 +11,24 @@ use crate::backend::storage::job_runs::{reason, state, JobRun};
 /// Infrastructure statuses that fail a run (§3.4).
 const FAILED_INFRA: &[&str] = &["error", "timeout", "over_budget", "interrupted"];
 
+/// A run a person stopped, or the job's next run replaced (`cancel_other`), says nothing about the job unless its agent
+/// reported: no incident, whose note would start a stopped agent again.
+fn ended_on_purpose(run: &JobRun) -> bool {
+    let why = run.reason.as_str();
+    // A message can end as stopped without a person (an agent's stop, a job's interrupt during the start): that is a miss.
+    let missed_by_person = run.state == state::MISSED && why == reason::STOPPED && run.links.get("by_person").is_some();
+    (run.infra == "interrupted" && (why == reason::STOPPED || why == reason::OVERLAP)) || missed_by_person
+}
+
 /// Whether `run` failed (§3.4): its infrastructure status is `error`,
 /// `timeout`, `over_budget` or `interrupted`, it was `missed` or `lost`, or
 /// it concluded `failed`. A pending fire that expired was never delivered:
-/// a miss. `findings` is no failure, and neither is a skip.
+/// a miss. `findings` is no failure, and neither is a skip. A run ended on
+/// purpose fails only by its own verdict.
 pub fn run_failed(run: &JobRun) -> bool {
+    if ended_on_purpose(run) {
+        return run.outcome == "failed";
+    }
     FAILED_INFRA.contains(&run.infra.as_str())
         || run.state == state::MISSED
         || run.state == "lost"
@@ -28,7 +41,8 @@ pub fn run_failed(run: &JobRun) -> bool {
 /// The store's `job_run_last_decisive` picks the newest such run in SQL.
 #[cfg(test)]
 fn decisive(run: &JobRun) -> bool {
-    (run.state == state::FINISHED || run_failed(run)) && run.links.get("retried_by").is_none()
+    let silent = ended_on_purpose(run) && !matches!(run.outcome.as_str(), "ok" | "findings" | "failed");
+    !silent && (run.state == state::FINISHED || run_failed(run)) && run.links.get("retried_by").is_none()
 }
 
 /// Whether a job is failing, from its newest decisive run
@@ -92,6 +106,11 @@ mod tests {
         }
     }
 
+    fn by_person(mut run: JobRun) -> JobRun {
+        run.links = serde_json::json!({ "by_person": true });
+        run
+    }
+
     #[test]
     fn a_run_fails_on_its_infrastructure_a_miss_or_its_own_verdict() {
         for failed in [
@@ -103,6 +122,7 @@ mod tests {
             run("lost", "", "unknown", ""),
             run("pending", "", "unknown", "expired"),
             run("finished", "ok", "failed", ""),
+            run("missed", "", "unknown", "stopped"),
         ] {
             assert!(run_failed(&failed), "{failed:?}");
         }
@@ -115,6 +135,9 @@ mod tests {
             run("pending", "", "unknown", "superseded"),
             run("pending", "", "unknown", "target_stopped"),
             run("running", "", "unknown", ""),
+            by_person(run("missed", "", "unknown", "stopped")),
+            run("finished", "interrupted", "unknown", "stopped"),
+            run("finished", "interrupted", "unknown", "overlap"),
         ] {
             assert!(!run_failed(&fine), "{fine:?}");
         }
@@ -140,6 +163,13 @@ mod tests {
             run("running", "", "unknown", ""),
             run("running", "interrupted", "unknown", ""),
             run("running", "", "failed", ""),
+            run("missed", "", "unknown", "stopped"),
+            by_person(run("missed", "", "unknown", "stopped")),
+            run("finished", "interrupted", "unknown", "stopped"),
+            run("finished", "interrupted", "unknown", "overlap"),
+            run("finished", "interrupted", "ok", "overlap"),
+            run("finished", "interrupted", "failed", "stopped"),
+            run("finished", "timeout", "unknown", "timeout"),
         ];
         for (i, shape) in shapes.iter().enumerate() {
             let mut r = shape.clone();
@@ -147,7 +177,9 @@ mod tests {
             r.job_id = format!("j{i}");
             r.job_source = "cron".into();
             r.trigger = "schedule".into();
-            r.links = serde_json::json!({});
+            if r.links.is_null() {
+                r.links = serde_json::json!({});
+            }
             store.job_run_insert(&r).unwrap();
             let picked = store.job_run_last_decisive(&r.job_id).unwrap().is_some();
             assert_eq!(picked, decisive(&r), "{r:?}");

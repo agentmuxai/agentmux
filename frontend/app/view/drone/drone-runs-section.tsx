@@ -60,6 +60,20 @@ const RESULT_TONES: Record<string, PillTone> = {
     passed_on: "neutral",
 };
 
+/** Stopped by a person or replaced by the job's next run, and no failure: srv files it as missed, done or failed. */
+function endedOnPurpose(row: RunRow): "stopped" | "replaced" | null {
+    if (row.failing || (row.outcome && row.outcome !== "unknown")) return null;
+    if (row.reason === "stopped") return "stopped";
+    return row.reason === "overlap" && row.infra === "interrupted" ? "replaced" : null;
+}
+
+/** The result as it is said: its word, colour and glyph. */
+function shownResult(row: RunRow): { label: string; tone: PillTone; glyph: string } {
+    const cut = endedOnPurpose(row);
+    if (cut) return { label: t(cut === "stopped" ? "drone.runs.resultStopped" : "drone.runs.resultReplaced"), tone: "neutral", glyph: "cancelled" };
+    return { label: RESULT_LABELS[row.result]?.() ?? row.result, tone: RESULT_TONES[row.result] ?? "neutral", glyph: row.result };
+}
+
 /** A step's status as a run result, for its pill's tone; any other status reads as running. */
 const STEP_RESULTS: Record<string, string> = { done: "done", error: "failed", skipped: "skipped", waiting: "waiting" };
 
@@ -154,9 +168,9 @@ function RunHistoryRow(props: { row: RunRow; nowMs: number; selected: boolean; s
             </span>
             <span class="drone-runs-cell drone-runs-took">{fmtTook(row(), props.nowMs)}</span>
             <span class="drone-runs-cell">
-                <Pill tone={RESULT_TONES[row().result] ?? "neutral"}>
-                    <OutcomeGlyph result={row().result} animateKey={`run:${row().id}:${row().result}`} />
-                    {RESULT_LABELS[row().result]?.() ?? row().result}
+                <Pill tone={shownResult(row()).tone}>
+                    <OutcomeGlyph result={shownResult(row()).glyph} animateKey={`run:${row().id}:${row().result}`} />
+                    {shownResult(row()).label}
                 </Pill>
             </span>
             <span class="drone-runs-cell drone-runs-cost">{costText(row().cost_usd, row().cost_known)}</span>
@@ -283,7 +297,7 @@ function RunFields(props: { row: RunRow }): JSX.Element {
                 {field(t("drone.runs.started"), fmtDateTime(startedAt(row())))}
                 {row().scheduled_for_ms != null ? field(t("drone.runs.scheduled"), fmtDateTime(row().scheduled_for_ms)) : null}
                 {field(t("drone.runs.colTook"), tookText(row()))}
-                {row().reason ? field(t("drone.runs.reason"), reasonText(row().reason)) : null}
+                {row().reason ? field(t("drone.runs.reason"), endedOnPurpose(row()) === "replaced" ? t("jobsFormat.run.replacedByNext") : reasonText(row().reason)) : null}
                 {field(t("drone.runs.colCost"), costText(row().cost_usd, row().cost_known))}
                 {row().account_id ? field(t("drone.runs.account"), row().account_id) : null}
                 {!waitsForAnswer(row()) && !waitsForAgent(row()) && (row().summary || row().outcome) ? field(t("drone.runs.summary"), row().summary || row().outcome) : null}
@@ -306,7 +320,7 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
         <section class="drone-runs-detail" aria-label={t("drone.section.runs")}>
             <div class="drone-runs-detail-head">
                 <strong>
-                    {row().drone_name || t("drone.runs.droneGone")} · {RESULT_LABELS[row().result]?.() ?? row().result}
+                    {row().drone_name || t("drone.runs.droneGone")} · {shownResult(row()).label}
                 </strong>
                 <Show when={row().drone_id && row().source !== "cloud"}>
                     <Button density="compact" onClick={() => props.openDrone(row())}>

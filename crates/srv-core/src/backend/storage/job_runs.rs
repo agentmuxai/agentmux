@@ -338,7 +338,10 @@ const DECISIVE: &str = "((state IN ('finished','missed','lost')
                              OR (state = 'pending' AND reason = 'expired')
                              OR infra IN ('error','timeout','over_budget','interrupted')
                              OR outcome = 'failed')
-                            AND NOT (json_valid(links) AND json_extract(links, '$.retried_by') IS NOT NULL))";
+                            AND NOT (json_valid(links) AND json_extract(links, '$.retried_by') IS NOT NULL)
+                            AND NOT (((infra = 'interrupted' AND reason IN ('stopped','overlap'))
+                                      OR (state = 'missed' AND reason = 'stopped' AND json_valid(links) AND json_extract(links, '$.by_person') IS NOT NULL))
+                                     AND outcome NOT IN ('ok','findings','failed')))";
 
 /// Insert one run row, ignoring a duplicate id or slot. Returns the number of rows inserted (0 or 1).
 pub(super) fn insert_run_row(conn: &rusqlite::Connection, run: &JobRun) -> Result<usize, StoreError> {
@@ -644,7 +647,7 @@ impl Store {
         let n = conn.execute(
             &format!(
                 "UPDATE db_job_runs
-                    SET state = ?2, reason = '', block_id = ?3,
+                    SET state = ?2, reason = CASE WHEN json_valid(links) AND json_extract(links, '$.by_person') IS NOT NULL THEN 'stopped' ELSE '' END, block_id = ?3,
                         account_id = CASE WHEN ?4 <> '' THEN ?4 ELSE account_id END, provider = ?5,
                         target_agent_uid = CASE WHEN ?6 <> '' THEN ?6 ELSE target_agent_uid END,
                         links = CASE WHEN state = 'pending' AND json_valid(links)
@@ -804,6 +807,28 @@ impl Store {
             params![id, from, now_ms],
         )?;
         Ok(n > 0)
+    }
+
+    /// A person stopped the agent in `block_id`, which holds the messages of the `held` runs: each of those, and each
+    /// running on the pane, says a person stopped it. A run still waiting keeps its reason until it ends.
+    pub fn job_runs_note_stopped(&self, block_id: &str, held: &[String]) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mark = |which: &str, key: &str| {
+            conn.execute(
+                &format!(
+                    "UPDATE db_job_runs
+                        SET links = json_set(CASE WHEN json_valid(links) THEN links ELSE '{{}}' END, '$.by_person', json('true')),
+                            reason = CASE WHEN state = 'running' THEN ?2 ELSE reason END
+                      WHERE {which} = ?1 AND ?1 <> '' AND {OPEN_NOT_ENDED}"
+                ),
+                params![key, reason::STOPPED],
+            )
+        };
+        mark("block_id", block_id)?;
+        for id in held {
+            mark("id", id)?;
+        }
+        Ok(())
     }
 
     /// Close a still-open run that something stopped (the timeout, a

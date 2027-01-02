@@ -565,6 +565,14 @@ impl RunLedger {
         self.changed(&job.id);
     }
 
+    /// A person pressed Stop on the agent in `block_id`, which holds the messages of the `held` runs. Said before the
+    /// process is touched, so the turn end finds it.
+    pub fn person_stopped(&self, block_id: &str, held: &[String]) {
+        if let Err(e) = self.store.job_runs_note_stopped(block_id, held) {
+            tracing::warn!(block_id, error = %e, "jobs: couldn't record a person's stop on its runs");
+        }
+    }
+
     /// The followed turn was refused for `why`: said on the run before it is closed.
     pub fn turn_refused(&self, run_id: &str, why: &str) {
         if let Err(e) = self.store.job_run_note_refused(run_id, why, &format!("{}{why}", policy::NOT_FINISHED)) {
