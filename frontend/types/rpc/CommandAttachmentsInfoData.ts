@@ -4,7 +4,7 @@
  * `attachments.info` — look up processed attachments by id (transcript
  * replay, lightbox details).
  */
-export type CommandAttachmentsInfoData = { ids: Array<string>,
+export type CommandAttachmentsInfoData = { ids: Array<string>, 
 /**
  * Wait while a missing file may still be carried over from an older version, just after an update. Only the
  * message box asks for it: a wait makes the whole answer late.
