@@ -392,13 +392,10 @@ async fn route_command(
             let jpeg = crate::browser_api::routes::capture_window_viewport(state, label, quality).await?;
             Ok(serde_json::json!({ "jpeg_base64": jpeg }))
         }
+        "want_pane_spare" => Ok(commands::pane_pool::want_pane_spare(state).into()),
         "open_floating_pane_window" => {
-            // Floating-pane tear-off — a chromeless window showing just the
-            // torn-off pane. Windows: unowned WS_POPUP+WS_EX_TOOLWINDOW HWND
-            // with explicit cascade hook. macOS/Linux (Phase A): a frameless
-            // CEF Views window with ?floatingPaneId= in the URL.
-            // Specs: SPEC_FLOATING_PANE_TEAROFF_2026_05_11.md +
-            // SPEC_MACOS_FLOATING_PANE_TEAROFF_2026_05_29.md.
+            // Floating-pane tear-off (SPEC_FLOATING_PANE_TEAROFF_2026_05_11.md, and
+            // SPEC_MACOS_FLOATING_PANE_TEAROFF_2026_05_29.md for macOS and Linux).
             //
             // spawn_blocking: with a tear-off snapshot, the Windows pool
             // promote waits up to 80 ms for the floater's "snapshot-shown"

@@ -1,32 +1,23 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Keep a cold floating pane off the screen until its page has painted.
+//! Show a cold floating pane's frame at once, and its page once it has painted.
 //!
-//! A floating pane opened without a warm pool window creates its popup and
-//! shows it at once, then embeds the browser. For the 35–90 ms before that
-//! browser composites its first frame the visible window is white
-//! (docs/reports/REPORT_FLOATING_PANE_OPEN_FLASH_RCA_2026_10_14.md §5). The
-//! popup is now shown CLOAKED: Win32 and Chromium see an ordinary visible
-//! window, so the page loads and paints exactly as before, but DWM doesn't
-//! put it on the screen. The frontend's `report_first_paint` (a double rAF in
-//! `bootstrap.ts`, sent with the window's own label) uncloaks it, by then
-//! showing the static splash. A backstop uncloaks it anyway if that signal
-//! never comes.
-//!
-//! Cloaking rather than hiding: a hidden window's page may never present a
-//! frame, which would leave nothing to wait for.
+//! A browser is white until its first frame, so the popup is shown with its dark background and the page's child window
+//! is created just outside it: it loads and paints there. The frontend's `report_first_paint` (a double rAF in
+//! `bootstrap.ts`) moves it into place; a backstop does so if that signal never comes. Not hidden: a hidden page may
+//! never present a frame, which would leave nothing to wait for.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Instant;
 
-/// How long a cold floater stays cloaked when its page never reports a
+/// How long a cold floater's page is held back when it never reports a
 /// painted frame. The report lands ~250 ms after the open on a loaded
 /// machine; this is a backstop for a stalled renderer, not a target.
 const REVEAL_BACKSTOP_MS: i64 = 2000;
 
-/// Cloaked floaters waiting for their first paint: label → (HWND, cloaked at).
+/// Floaters waiting for their first paint: label → (frame HWND, held since).
 static PENDING: Mutex<Option<HashMap<String, (isize, Instant)>>> = Mutex::new(None);
 
 /// Cloak or uncloak a top-level window. Shared with the main window's
@@ -45,20 +36,10 @@ pub(crate) fn set_cloak(hwnd: isize, on: bool) -> bool {
     hr == 0
 }
 
-/// What a cold floater needs before it is first shown: cloaked until its page paints and, when an agent opened it, a
-/// watch that gives the foreground back if creating the browser takes it.
+/// What a cold floater needs before it is first shown: its page held outside the frame until it paints and, when an
+/// agent opened it, a watch that gives the foreground back if creating the browser takes it. UI thread only.
 pub(crate) fn before_first_show(label: &str, hwnd: isize) {
     crate::ui_tasks::floater_focus::keep_foreground(label, hwnd as usize as u32);
-    cloak_until_painted(label, hwnd);
-}
-
-/// Cloak `hwnd` until `label`'s page paints. Call on the UI thread, before
-/// the window is first shown.
-pub(crate) fn cloak_until_painted(label: &str, hwnd: isize) {
-    if !set_cloak(hwnd, true) {
-        tracing::warn!(label = %label, "[floating-pane] DWMWA_CLOAK failed; the window shows before its first paint");
-        return;
-    }
     PENDING
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -77,7 +58,7 @@ pub(crate) fn on_first_paint(label: &str) {
     cef::post_task(cef::ThreadId::UI, Some(&mut task));
 }
 
-/// Uncloak `label` if it is still waiting. Whichever of the paint signal and
+/// Move `label`'s page into its frame if it is still waiting. Whichever of the paint signal and
 /// the backstop comes first wins; the other finds nothing to do.
 fn reveal(label: &str, reason: &str) {
     let entry = PENDING
@@ -85,17 +66,23 @@ fn reveal(label: &str, reason: &str) {
         .unwrap_or_else(|e| e.into_inner())
         .as_mut()
         .and_then(|m| m.remove(label));
-    let Some((hwnd, cloaked_at)) = entry else { return };
-    // Fails harmlessly if the window was closed meanwhile.
-    set_cloak(hwnd, false);
+    let Some((hwnd, held_at)) = entry else { return };
+    // Finds no child, and does nothing, if the window was closed meanwhile.
+    // SAFETY: plain window calls, on the UI thread that owns the frame.
+    unsafe { super::size_frontend_browser(hwnd as *mut std::ffi::c_void) };
     keyboard_to_page(hwnd);
     tracing::info!(
         target: "startup-paint",
         label = %label,
         reason,
-        cloaked_ms = cloaked_at.elapsed().as_millis() as u64,
+        held_ms = held_at.elapsed().as_millis() as u64,
         "[floating-pane] cold floater revealed",
     );
+}
+
+/// Whether the page of the floater framed by `hwnd` is still held outside it: a resize then must not move it in.
+pub(super) fn is_held(hwnd: isize) -> bool {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.values().any(|(held, _)| *held == hwnd))
 }
 
 /// The floater's own page: the bottom-most direct child of its frame. A browser pane adds its web content as a second

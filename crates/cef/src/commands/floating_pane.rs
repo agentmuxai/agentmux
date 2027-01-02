@@ -165,14 +165,13 @@ pub fn open_floating_pane_window(
     args: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     let parsed = accepted_args(state, args)?;
+    // Also the sign for Ctrl+click and an agent's pane, which give none before they open.
+    crate::commands::pane_pool::note_pane_wanted(state);
 
     let window_label = format!("floating-{}", uuid::Uuid::new_v4().simple());
 
-    // Scale incoming CSS / DIP size to PHYSICAL pixels using the
-    // DESTINATION monitor's DPI. The frontend can't do this — it only
-    // knows its own (source) monitor's DPR. The destination monitor is
-    // wherever (x, y) lands. Mirrors the Windows `promote_pool_window`'s
-    // `dpi_scale` in `commands/window_pool.rs`.
+    // CSS / DIP size to physical pixels at the DPI of the monitor (x, y) lands on: the frontend knows only its own.
+    // As `promote_pool_window` does (`commands/window_pool.rs`).
     #[cfg(target_os = "windows")]
     let parsed = {
         use windows_sys::Win32::Foundation::POINT;

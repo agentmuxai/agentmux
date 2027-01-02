@@ -508,6 +508,8 @@ declare global {
         recycleCancel(windowLabel: string): Promise<void>;
         /** While booting: the cover picture of the recycle that reloaded this window, if one did. */
         takeReloadSnapshot(windowLabel: string): Promise<{ jpeg_base64: string | null }>;
+        /** A floating pane may be wanted soon: make the host's spare window for it. */
+        wantPaneSpare(): Promise<void>;
         /** Tear a pane off into its own floating window (payload: pane_id, workspace_id, x, y, …). */
         openFloatingPane(args: Record<string, unknown>): Promise<{ window_label: string }>;
         /** Whether the window is maximized (a floater's own maximize on Windows, the OS's elsewhere);
