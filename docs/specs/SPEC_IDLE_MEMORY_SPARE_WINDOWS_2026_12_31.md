@@ -1,7 +1,7 @@
 # Spec: less memory when AgentMux is doing nothing
 
 **Date:** 2026-12-31
-**Status:** active (approved; being built one fix at a time)
+**Status:** proposed — approved; nothing shipped yet, built one fix at a time
 **Continues:** [PLAN_MEMORY_BUDGET_CLOSE_THE_GAP_2026_10_18](PLAN_MEMORY_BUDGET_CLOSE_THE_GAP_2026_10_18.md). This is its next step, not a second plan; §6 says where that plan stands.
 
 ## 1. Goal
