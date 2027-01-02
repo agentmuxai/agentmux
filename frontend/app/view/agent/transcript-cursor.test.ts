@@ -714,6 +714,24 @@ describe("catching up after a reconnect", () => {
         expect(h.delivered).toEqual(["b", "fragment", "reply"]);
     });
 
+    it("is done only when the events that waited are shown too: Move here sends its message then", async () => {
+        const h = harness({ lines: ["a", "b", "end of the turn"] });
+        h.cursor.settle({ stream: G, gen: "g1", next: 1 });
+        let answer: (c: { count: number; stream: string; gen: string }) => void = () => {};
+        const done = h.cursor.catchUp(() => new Promise((resolve) => (answer = resolve))).then(() => [...h.delivered]);
+        h.cursor.push(append(["end of the turn"], [[G, 2]]));
+        answer({ count: 3, stream: G, gen: "g1" });
+        expect(await done).toEqual(["b", "end of the turn"]);
+
+        // Also when the pane goes away while they wait.
+        const gone = harness({ lines: ["a", "b", "c", "d"] });
+        gone.cursor.settle({ stream: G, gen: "g1", next: 1 });
+        const waiting = gone.cursor.catchUp(async () => ({ count: 2, stream: G, gen: "g1" }));
+        gone.cursor.push(append(["d"], [[G, 3]]));
+        gone.cursor.dispose();
+        await waiting;
+    });
+
     it("is not held back by a queued event whose lines the cursor already has", async () => {
         const h = harness({ lines: ["a", "b", "c"] });
         h.cursor.settle({ stream: G, gen: "g1", next: 1 });
