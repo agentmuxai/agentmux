@@ -496,6 +496,14 @@ impl Store {
         Ok(conn.execute(&sql, params![id])? > 0)
     }
 
+    /// When the person last signed in to this account (ms). Merging two logins of one account goes by it.
+    pub fn identity_set_signed_in_at(&self, id: &str, at: i64) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let object = "CASE WHEN json_valid(context) AND json_type(context) = 'object' THEN context ELSE '{}' END";
+        let sql = format!("UPDATE db_accounts SET context = json_set({object}, '$.signed_in_at', ?2) WHERE id = ?1");
+        Ok(conn.execute(&sql, params![id, at])? > 0)
+    }
+
     /// Set one account's `status`, and nothing else: no row is created, and
     /// a context or `secret_ref` written meanwhile stands. For an OAuth
     /// refresh that finds the grant gone (`needs_reauth`) or working again.
@@ -522,7 +530,7 @@ impl Store {
             // says nothing about them (registering an existing login, a rebuilt context). A new sign-in
             // drops the address first (`identity_forget_address`).
             if let Some(ctx) = context.as_object_mut() {
-                for key in [NEVER_FAILOVER, "email"] {
+                for key in [NEVER_FAILOVER, "email", "signed_in_at"] {
                     if let Some(kept) = stored.get(key) {
                         ctx.entry(key).or_insert_with(|| kept.clone());
                     }

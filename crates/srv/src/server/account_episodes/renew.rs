@@ -5,7 +5,6 @@
 //! here removes the newest working sign-in: it is moved, or its login stays.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use crate::backend::storage::store::{IdentityAccount, SecretRef};
@@ -20,23 +19,23 @@ const STALE_LOCK: Duration = Duration::from_secs(60);
 const LOCK_TRIES: u32 = 35;
 const LOCK_WAIT: Duration = Duration::from_millis(200);
 
-/// Sign-ins still to be moved, as (from, to). Recorded as soon as it is decided: a token refresh on `to` makes its
-/// older sign-in the later file, and must not pass for a newer one.
-static PENDING: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-
-fn pending() -> std::sync::MutexGuard<'static, Vec<(String, String)>> {
-    PENDING.lock().unwrap_or_else(|e| e.into_inner())
+/// When the person last signed in to this login. Stored, and not read from the file: a token refresh rewrites the
+/// file and must not pass for a newer sign-in.
+fn signed_in_at(a: &IdentityAccount) -> i64 {
+    a.context.get("signed_in_at").and_then(|v| v.as_i64()).unwrap_or(0).max(a.created_at)
 }
 
-/// The person signed in to `login` itself: an older sign-in still waiting must not be written over that.
-pub(super) fn signed_in_to(login: &str) {
-    pending().retain(|(_, to)| to != login);
+fn set_signed_in_at(state: &AppState, id: &str, at: i64) {
+    for store in [&state.id_store, &state.identity_store] {
+        if let Err(e) = store.identity_set_signed_in_at(id, at) {
+            tracing::warn!(target: "identity", error = %e, "identity.merge: could not save when a login was signed in");
+        }
+    }
 }
 
-fn owe(from: &str, to: &str) {
-    let mut owed = pending();
-    owed.retain(|(f, _)| f != from);
-    owed.push((from.to_string(), to.to_string()));
+/// The person just signed in to `id`.
+pub(super) fn record_sign_in(state: &AppState, id: &str) {
+    set_signed_in_at(state, id, agentmux_common::time::now_ms());
 }
 
 /// What the merge of one account does.
@@ -74,13 +73,13 @@ pub(super) fn in_place(state: &AppState, all: &mut [IdentityAccount], planned: M
     let Some(home) = logins.iter().copied().max_by_key(|a| (held(state, a), signed_in(&a.status), a.created_at, a.id.clone())) else {
         return Plan::Keep(planned, None);
     };
-    // The newest working sign-in: one still waiting to move here, else the one written last (a tie stays put).
+    // The newest working sign-in: the one the person made last (a tie stays put).
     let newest = logins
         .iter()
         .copied()
         .filter(|a| signed_in(&a.status))
         .filter_map(|a| dir_of(a).and_then(|d| written(&provider, d).map(|at| (a, d, at))))
-        .max_by_key(|(a, _, at)| (pending().iter().any(|(from, to)| *from == a.id && *to == home.id), *at, a.id == home.id, a.created_at));
+        .max_by_key(|(a, _, _)| (signed_in_at(a), a.id == home.id));
     let (Some((source, from, from_at)), Some(home_dir)) = (newest, dir_of(home)) else { return Plan::Keep(planned, None) };
     let others = |keep: &str| {
         let mut others: Vec<String> = ids.iter().filter(|id| id.as_str() != keep).cloned().collect();
@@ -96,9 +95,6 @@ pub(super) fn in_place(state: &AppState, all: &mut [IdentityAccount], planned: M
         return keeping(home, None);
     }
     if super::merge::pane_runs_on(state, &source.id) {
-        if signed_in(&home.status) {
-            owe(&source.id, &home.id);
-        }
         // In use, so its file stays. Agents of a signed-in login change over to it after their turn and it is removed
         // only once the file has moved; a signed-out login changes over to this one instead.
         return match signed_in(&home.status) {
@@ -112,22 +108,19 @@ pub(super) fn in_place(state: &AppState, all: &mut [IdentityAccount], planned: M
         let account = super::merge::key_of(home);
         account.is_some() && account == super::merge::key_of(source) && written(&provider, from) == Some(from_at) && written(&provider, home_dir) == to_at
     };
-    // Before the locks are waited for: a sign-in to `home` meanwhile clears it.
-    owe(&source.id, &home.id);
     // Marked before the move: a stop in between leaves the file where the next pass still finds it.
     set_status(state, &home.id, oauth_status::VALID);
     if let Err(e) = move_sign_in(&provider, Path::new(from), Path::new(home_dir), &unchanged) {
         set_status(state, &home.id, &home.status);
         tracing::warn!(target: "identity", provider = %provider, error = %e, "identity.merge: the new sign-in could not be moved to the login kept");
-        // Another account in one of the folders now: nothing is owed, and nothing is linked on what was read before.
+        // A pane is sent to `home` only while it holds the same account and a sign-in that works.
         let account = super::merge::key_of(home);
-        if account.is_none() || account != super::merge::key_of(source) {
-            signed_in_to(&home.id);
-            return Plan::Wait { kept: home.id.clone(), logins: Vec::new() };
-        }
-        return Plan::Wait { kept: home.id.clone(), logins: others(&home.id) };
+        let usable = signed_in(&home.status) && account.is_some() && account == super::merge::key_of(source);
+        return Plan::Wait { kept: home.id.clone(), logins: if usable { others(&home.id) } else { Vec::new() } };
     }
-    pending().retain(|(from, _)| *from != source.id);
+    // `home` holds that sign-in now, and so its time: an older one left over never replaces it.
+    let at = signed_in_at(source);
+    set_signed_in_at(state, &home.id, at);
     // Its tokens are kept out of transcripts, and its agents stop showing signed out.
     let _ = probe_oauth_status(&provider, home_dir, agentmux_common::time::now_ms());
     super::after_sign_in(&home.id);
@@ -137,6 +130,10 @@ pub(super) fn in_place(state: &AppState, all: &mut [IdentityAccount], planned: M
     // The pass goes on with what is on disk now.
     if let Some(login) = all.iter_mut().find(|a| a.id == renewed) {
         login.status = oauth_status::VALID.to_string();
+        if !login.context.is_object() {
+            login.context = serde_json::json!({});
+        }
+        login.context["signed_in_at"] = at.into();
     }
     plan
 }

@@ -235,6 +235,35 @@ async fn a_newer_sign_in_a_pane_is_on_is_not_deleted_and_moves_once_the_pane_is_
     cleanup(&[&block]);
 }
 
+/// A later sign-in replaces one still waiting to move, and the older one is not moved over it afterwards.
+#[cfg(not(target_os = "macos"))]
+#[tokio::test]
+async fn a_later_sign_in_replaces_one_still_waiting_to_move() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    wrote(&state, "old", "before", 100);
+    wrote(&state, "new", "second", 20);
+    busier(&state, "old");
+    agent_def(&state, "a3");
+    state.identity_store.agent_identity_link("a3", "new", "claude").unwrap();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "a3", "Agent a3", "new", None, true).await;
+    merge::run_in(&state, Some(&identities_root()));
+
+    login(&state, "third", "valid", "me@example.com", "u1", "o1", 3);
+    wrote(&state, "third", "third", 0);
+    merge::run_in(&state, Some(&identities_root()));
+    assert!(holds(&state, "old", "third"));
+
+    crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:desired", json!("stopped"))]);
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["old"]);
+    assert!(holds(&state, "old", "third"));
+    cleanup(&[&block]);
+}
+
 /// While the move waits for the CLI's lock, the login kept is signed in to another account in the same folder. The
 /// sign-in of the first account does not go into it.
 #[cfg(not(target_os = "macos"))]
