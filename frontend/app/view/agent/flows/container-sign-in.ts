@@ -18,7 +18,7 @@ import type { ProviderDefinition } from "../providers";
 import type { LoginConfirmation } from "./login-and-confirm";
 import { openOAuthBrowserPane } from "./open-oauth-pane";
 
-/** Longer than srv ever waits: a slow first start of the container, then the person's ten minutes. srv says when it is over. */
+/** Longer than srv waits at either stage: a slow first start of the container, then the person's ten minutes. srv says when it is over. */
 const SIGN_IN_LIMIT_MS = 30 * 60_000;
 /** What the person has once the link is up, as srv counts it. */
 const PERSON_LIMIT_MS = 10 * 60_000;
@@ -62,7 +62,7 @@ export async function signInToContainer(p: ContainerSignInParams): Promise<Login
         requiresTty: false,
         containerBlockId: p.blockId,
     });
-    const deadlineMs = Date.now() + SIGN_IN_LIMIT_MS;
+    let deadlineMs = Date.now() + SIGN_IN_LIMIT_MS;
     let link: string | undefined;
     // The link and the code box go with the sign-in they belong to, unless the pane has started another since.
     const ended = (result: LoginConfirmation): LoginConfirmation => {
@@ -77,6 +77,8 @@ export async function signInToContainer(p: ContainerSignInParams): Promise<Login
             if (s.status === "failed") return ended({ kind: "error", message: s.error.startsWith("auth session timed out") ? t("containerSignIn.timedOut") : s.error });
             if (s.status === "url-available" && link === undefined && !p.isCancelled()) {
                 link = s.authUrl;
+                // The person's time starts now, however long the container took.
+                deadlineMs = Date.now() + SIGN_IN_LIMIT_MS;
                 sessionsByUrl.set(link, sessionId);
                 p.setAuthUrl(link);
                 p.onWaiting(Date.now() + PERSON_LIMIT_MS);

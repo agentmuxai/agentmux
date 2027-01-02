@@ -313,6 +313,7 @@ async fn sign_in(
         return Err("The login was saved, but the agent's container still says it is not signed in.".to_string());
     }
     if let Some(email) = got.email {
+        crate::server::account_episodes::after_container_address(config_dir, &email);
         mgr.note_email(session_id, email);
     }
     Ok(true)

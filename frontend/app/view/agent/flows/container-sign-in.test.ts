@@ -14,6 +14,32 @@ import { t } from "@/app/i18n/i18n";
 import type { ProviderDefinition } from "../providers";
 import { signInToContainer } from "./container-sign-in";
 
+const params = () => ({
+    provider: { id: "claude", cliCommand: "claude", authLoginCommand: [], authCheckCommand: [] } as unknown as ProviderDefinition,
+    blockId: "b1",
+    setAuthUrl: vi.fn(),
+    log: () => {},
+    isCancelled: () => false,
+    onWaiting: () => {},
+});
+
+describe("a container that takes long to get ready", () => {
+    it("leaves the person their whole time once the link is up", async () => {
+        vi.useFakeTimers();
+        const start = Date.now();
+        poll.mockImplementation(async () => {
+            const minutes = (Date.now() - start) / 60_000;
+            if (minutes < 25) return { status: "pending" };
+            if (minutes < 33) return { status: "url-available", authUrl: "https://example.com/sign-in" };
+            return { status: "success", email: "me@example.com" };
+        });
+        const result = signInToContainer(params());
+        await vi.advanceTimersByTimeAsync(34 * 60_000);
+        expect(await result).toEqual({ kind: "signed-in", email: "me@example.com" });
+        vi.useRealTimers();
+    });
+});
+
 describe("a container sign-in left alone until it runs out", () => {
     it("says so in words for the person, not in srv's", async () => {
         poll.mockResolvedValue({ status: "failed", error: "auth session timed out after 600s" });

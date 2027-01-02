@@ -804,6 +804,33 @@ pub(crate) fn after_container_sign_in(block_id: &str) {
     }
 }
 
+/// A container's sign-in reported the address of the account whose folder is `config_dir`.
+pub(crate) fn after_container_address(config_dir: &str, email: &str) {
+    let Some(rt) = RUNTIME.get() else { return };
+    let (config_dir, email) = (config_dir.to_string(), email.to_string());
+    let run = move || keep_address(&rt.state, &config_dir, &email);
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => drop(handle.spawn_blocking(run)),
+        Err(_) => run(),
+    }
+}
+
+/// An account never signed in on this computer has no address but the container's, and the pane's footer names it by
+/// that. One that has an address keeps it. BLOCKING.
+fn keep_address(state: &AppState, config_dir: &str, email: &str) {
+    use crate::backend::storage::store::{IdentityAccount, SecretRef};
+    let of_folder = |a: &IdentityAccount| matches!(&a.secret_ref, SecretRef::OAuthConfigDir { dir } if dir == config_dir);
+    let reported = |a: &IdentityAccount| a.context.get("email").and_then(|e| e.as_str()).is_some_and(|e| e.contains('@'));
+    for account in state.id_store.identity_list(None).unwrap_or_default().iter().filter(|a| of_folder(a) && !reported(a)) {
+        for store in [&state.id_store, &state.identity_store] {
+            if let Err(e) = store.identity_set_context_email(&account.id, email) {
+                tracing::warn!(target: "identity", error = %e, "container sign-in: could not save the account's address");
+            }
+        }
+        state.broker.publish_event::<crate::backend::mps_events::IdentityAccountsChanged>(&(), vec![], 0);
+    }
+}
+
 /// The container panes of the account that `block_id` signed in, that one too, stop saying they are signed out, so they
 /// take messages again. A kept message is sent by its own watch, and no turn is started here. This computer's own panes
 /// have their own sign-in, which this says nothing of. Returns how many were cleared. BLOCKING.
