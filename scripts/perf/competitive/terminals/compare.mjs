@@ -14,7 +14,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, loadavg, tmpdir, totalmem } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { median, summarize } from "../core/stats.mjs";
 import { settleSteady } from "../core/memory.mjs";
 import { baselineOf, members } from "../core/tree.mjs";
@@ -30,6 +30,8 @@ const SHELLS = /^(powershell|pwsh|bash|zsh|fish|sh|nu)(\.exe)?$/i;
 const opts = { warm: "10", print: "5", memory: "3", "idle-seconds": "300", size: "1400x860", host: "host" };
 for (let i = 3; i < process.argv.length; i += 2) opts[process.argv[i].replace(/^--/, "")] = process.argv[i + 1];
 if (!opts.out) throw new Error("--out is required");
+// Typed into other shells and matched against process paths: whole, and with no separator at the end.
+for (const k of ["out", "agentmux", "wave", "warp"]) if (opts[k]) opts[k] = resolve(opts[k]);
 const RUNS = join(opts.out, "runs");
 const PICS = join(opts.out, "pictures");
 for (const d of [RUNS, PICS]) mkdirSync(d, { recursive: true });
@@ -198,6 +200,7 @@ function textFile() {
     const file = OS === "windows" ? "C:\\bench\\f.txt" : "/tmp/bench-f.txt";
     const line = (i) => `${String(i).padStart(6, "0")} the quick brown fox jumps over the lazy dog while the five boxing wizards jump quickly 0123456789 `.padEnd(99, ".").slice(0, 99);
     const nl = OS === "windows" ? "\r\n" : "\n";
+    mkdirSync(dirname(file), { recursive: true });
     if (!existsSync(file)) writeFileSync(file, Array.from({ length: 10000 }, (_, i) => line(i)).join(nl) + nl + `\x1b[107m${" ".repeat(110)}\x1b[0m${nl}`.repeat(90));
     return file;
 }
@@ -222,7 +225,7 @@ async function print(run, id) {
         await w.ask("front", "front");
         await w.ask("combo ctrl+c", "combo"); // drops what stands in the line, the letters typed before first
         await sleep(700);
-        await command(w, OS === "windows" ? `"$($Host.UI.RawUI.WindowSize)" > ${sizeFile}` : `stty size > ${sizeFile}`);
+        await command(w, OS === "windows" ? `"$($Host.UI.RawUI.WindowSize)" > "${sizeFile}"` : `stty size > "${sizeFile}"`);
         for (let k = 0; k < 10 && !answered(); k++) await sleep(300);
     }
     if (!answered()) { picture(id, "no-answer", w.last); return { error: "the shell answered no command" }; }
@@ -332,11 +335,10 @@ async function memoryRun(p, state, seq, idle) {
     save(id, { id, kind: "memory", state, product: p.id, seq, load, result });
 }
 
-/** Lays out `n` terminals (0: as it opens by default) in every product, once, and says what a new start then shows. */
+/** Lays out `n` terminals (0: as it opens by default) in every product and says what a new start then shows. Every time: a command run again must not measure the layout the last one left. */
 async function scene(n, name = n === 0 ? "default" : n === 1 ? "one" : "five") {
     for (const p of products) {
         const id = `scene-${name}-${p.id}`;
-        if (has(id)) continue;
         const [w, h] = opts.size.split("x").map(Number);
         const { run, blocks } = await p.scene(n, (o) => start(p, o), async (r) => shellsIn(await r.tree()));
         const sized = await run.watch.ask(`size ${w} ${h}`, "sized");
