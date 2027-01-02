@@ -285,6 +285,7 @@ function freshFns() {
         loginWaiting: () => launchState.waiting,
         startLaunchFlow: spy("launch.startLaunchFlow"),
         relogin: spy("launch.relogin"),
+        flowRunning: () => false,
         bindExistingAccount: vi.fn(),
         setAuthUrl: vi.fn(),
         canRetry: vi.fn(),
