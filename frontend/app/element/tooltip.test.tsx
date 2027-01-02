@@ -127,8 +127,9 @@ describe("Tooltip", () => {
     });
 
     it("keeps a forced tooltip open when a layout mutation occurs", async () => {
+        const [forced, setForced] = createSignal(true);
         render(() => (
-            <Tooltip content={<span>tip content</span>} forceOpen>
+            <Tooltip content={<span>tip content</span>} forceOpen={forced()} immediate>
                 <span>anchor</span>
             </Tooltip>
         ));
@@ -138,6 +139,10 @@ describe("Tooltip", () => {
         blockHoverPanels();
         await tick();
         expect(screen.getByText("tip content")).toBeInTheDocument();
+
+        setForced(false);
+        await tick();
+        expect(screen.queryByText("tip content")).toBeNull();
     });
 });
 

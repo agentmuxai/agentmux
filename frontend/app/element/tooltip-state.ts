@@ -224,9 +224,8 @@ export function createTooltip(props: TooltipProps) {
     const open = createOpenState(props, hover.isHovering, hover.isPressed);
     onCleanup(
         onHoverPanelsBlocked(() => {
-            if (isForced(props)) return;
             hover.setIsHovering(false);
-            open.close();
+            if (!isForced(props)) open.close();
         }),
     );
     return {
