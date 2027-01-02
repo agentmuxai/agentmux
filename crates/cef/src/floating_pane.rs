@@ -694,8 +694,9 @@ wrap_task! {
             );
 
             // CEF embed — the browser is a WS_CHILD of the outer HWND.
+            // Outside the frame until it has painted: see `reveal`.
             let rect = Rect {
-                x: 0,
+                x: self.width,
                 y: 0,
                 width: self.width,
                 height: self.height,
@@ -1291,7 +1292,7 @@ fn create_popup(
     y: i32,
     width: i32,
     height: i32,
-    cloak_until_painted: bool,
+    hold_page_until_painted: bool,
 ) -> Result<*mut std::ffi::c_void, String> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
@@ -1402,13 +1403,14 @@ fn create_popup(
     // The outer frame carries no chrome and has square corners: see `style_outer_frame`.
     style_outer_frame(hwnd);
 
-    // A cold floater is shown cloaked until its page paints (no white frame
-    // before the browser's first one); see `reveal`.
-    if cloak_until_painted {
+    // A cold floater shows its frame at once; its page follows. See `reveal`.
+    if hold_page_until_painted {
         reveal::before_first_show(window_label, hwnd as isize);
     }
     unsafe {
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        // Paint the dark background now: creating the browser keeps this thread busy.
+        windows_sys::Win32::Graphics::Gdi::UpdateWindow(hwnd);
     }
 
     Ok(hwnd as *mut std::ffi::c_void)
