@@ -7,7 +7,7 @@
 //   node rerun.mjs --out <new folder> [--last <folder of the last time>] --host <name> --agentmux P [--wave P] [--warp P]
 //
 // Give each app as a copy of its own, never the one somebody works in.
-// Only the apps given are run; each takes about 25 minutes. A run already in <out>/runs is kept, so a stopped command can be
+// Only the apps given are run; each takes about 25 minutes. A run already in <out>/runs is kept unless it failed, so a stopped command can be
 // started again. The options of compare.mjs can be added and win over the defaults here.
 
 import { execFileSync } from "node:child_process";
@@ -41,10 +41,10 @@ function since(now, last, digits) {
     if (!last.n) return "no earlier figure";
     const was = `was ${last.median.toFixed(digits)} (n=${last.n})`;
     if (!last.median) return was;
-    const percent = Math.round(((now.median - last.median) / last.median) * 100);
+    const percent = ((now.median - last.median) / last.median) * 100;
     const enough = now.n >= 3 && last.n >= 3;
     const clear = enough && (now.min > last.max || now.max < last.min) && Math.abs(percent) >= 10;
-    return `${was}, ${percent > 0 ? "+" : ""}${percent}%${clear ? "" : enough ? " (no clear change)" : " (too few runs to call)"}`;
+    return `${was}, ${percent > 0 ? "+" : ""}${Math.round(percent)}%${clear ? "" : enough ? " (no clear change)" : " (too few runs to call)"}`;
 }
 
 /** One line per row, for the apps that have a run now. */

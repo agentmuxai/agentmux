@@ -9,7 +9,7 @@
 //   node compare.mjs all   (same options) [--warm 10] [--print 5] [--memory 3] [--idle-seconds 300] [--size 1400x860] [--rows like]
 //   node compare.mjs tables --out <folder>
 //
-// P is the installed folder (Windows), the .app (macOS) or the AppImage (Linux). A run that is already in <folder>/runs is not made again.
+// P is the installed folder (Windows), the .app (macOS) or the AppImage (Linux). A run that is already in <folder>/runs is not made again, unless it failed.
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -112,6 +112,11 @@ async function start(p, { port = null, picture = true } = {}) {
     const old = OS === "linux" ? [] : await runningFrom(p.folder);
     if (old.length) { log(`${p.id}: ${old.length} process(es) left from before were ended`); await driver.terminate(old.map((m) => m.pid)); await sleep(3000); }
     const watch = picture ? new Watch(OS) : null;
+    // A helper left watching would take processor time from the runs that follow.
+    try { return await launch(p, port, watch); } catch (e) { watch?.stop(); throw e; }
+}
+
+async function launch(p, port, watch) {
     if (watch) {
         await watch.ready();
         watch.send(`app ${p.folder}`);
@@ -149,7 +154,8 @@ async function stop(run, waitMs = 6000) {
 }
 
 const save = (id, r) => (writeFileSync(join(RUNS, `${id}.json`), JSON.stringify(r, null, 1)), log(`${id}: ${JSON.stringify(r.result)}`));
-const has = (id) => existsSync(join(RUNS, `${id}.json`));
+/** Whether a run is done: a failed one is made again. */
+const has = (id) => existsSync(join(RUNS, `${id}.json`)) && !JSON.parse(readFileSync(join(RUNS, `${id}.json`), "utf8")).result.error;
 const picture = (id, name, f) => f?.px && writeFileSync(join(PICS, `${id}-${name}.png`), png(f));
 
 /** Waits for the first window of a watched start; resolves with its first frame, or null. */
@@ -205,9 +211,18 @@ function textFile() {
     return file;
 }
 
+/** Keys go to whatever window is in front: none is sent unless it is ours. */
+async function front(w) {
+    for (let i = 0; i < 5; i++) {
+        if ((await w.ask("front", "front", 2000))?.ok) return;
+        await sleep(500);
+    }
+    throw new Error("the app's window could not be brought to the front");
+}
+
 /** One command typed into the terminal and entered; resolves with the time of the Enter key. */
 async function command(w, text, pause = 500) {
-    await w.ask("front", "front");
+    await front(w);
     await w.ask(`key ${text}`, "typed", 15000);
     await sleep(pause);
     return (await w.ask("enter", "entered"))?.t;
@@ -222,7 +237,7 @@ async function print(run, id) {
     rmSync(sizeFile, { force: true });
     // Warp takes letters before its shell runs, and drops the Enter: the shell is ready once it has answered one command.
     for (let i = 0; i < 15 && !answered(); i++) {
-        await w.ask("front", "front");
+        await front(w);
         await w.ask("combo ctrl+c", "combo"); // drops what stands in the line, the letters typed before first
         await sleep(700);
         await command(w, OS === "windows" ? `"$($Host.UI.RawUI.WindowSize)" > "${sizeFile}"` : `stty size > "${sizeFile}"`);
@@ -347,6 +362,8 @@ async function scene(n, name = n === 0 ? "default" : n === 1 ? "one" : "five") {
         const shells = shellsIn(await run.tree());
         const ended = await stop(run, 8000);
         save(id, { id, kind: "scene", product: p.id, result: { blocks, shells, size: sized?.size ?? null, ended } });
+        // The runs after it would be saved under a terminal count they did not have.
+        if (n && shells !== n) throw new Error(`${p.name} shows ${shells} terminals, not ${n}: run the command again`);
     }
 }
 
@@ -390,7 +407,7 @@ function tables() {
     const runs = readdirSync(RUNS).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(join(RUNS, f), "utf8")));
     const ids = ["agentmux", "wave", "warp"].filter((id) => runs.some((r) => r.product === id));
     const show = (s, d, unit) => (s.n ? `${(s.median / d).toFixed(d === 1000 ? 2 : d === 1 ? 2 : 0)} ${unit} (${(s.min / d).toFixed(d === 1000 ? 2 : d === 1 ? 2 : 0)} to ${(s.max / d).toFixed(d === 1000 ? 2 : d === 1 ? 2 : 0)}, n=${s.n})` : "not measured");
-    const row = (name, pick, d, unit, get) => `| ${name} | ${ids.map((id) => show(summarize(runs.filter((r) => r.product === id && pick(r)).map((r) => get(r.result)).filter((v) => v != null)), d, unit)).join(" | ")} |`;
+    const row = (name, pick, d, unit, get) => `| ${name} | ${ids.map((id) => show(summarize(runs.filter((r) => r.product === id && pick(r) && !r.result.error).map((r) => get(r.result)).filter((v) => v != null)), d, unit)).join(" | ")} |`;
     const warm = (r) => r.kind === "warm" && r.seq > 0;
     const mem = (s) => (r) => r.kind === "memory" && r.state === s;
     const MB = 1024 * 1024;

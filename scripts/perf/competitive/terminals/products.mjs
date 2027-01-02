@@ -120,13 +120,13 @@ export function productsOn(os, where, work, env = process.env) {
             async scene(n, start, shells) {
                 const run = await start({});
                 await sleep(12000);
-                if (n === 5) for (let i = 0; i < 4 && (await shells(run)) < 5; i++) {
-                    await run.watch.ask("front", "front");
+                if (n === 5) for (let i = 0; i < 8 && (await shells(run)) < 5; i++) {
+                    if (!(await run.watch.ask("front", "front"))?.ok) continue;
                     await run.watch.ask(`combo ${os === "macos" ? "cmd+d" : "ctrl+shift+d"}`, "combo");
                     await sleep(2500);
                 }
-                if (n === 1) for (let i = 0; i < 4 && (await shells(run)) > 1; i++) {
-                    await run.watch.ask("front", "front");
+                if (n === 1) for (let i = 0; i < 8 && (await shells(run)) > 1; i++) {
+                    if (!(await run.watch.ask("front", "front"))?.ok) continue;
                     await run.watch.ask("key exit", "typed");
                     await run.watch.ask("enter", "entered");
                     await sleep(2500);
