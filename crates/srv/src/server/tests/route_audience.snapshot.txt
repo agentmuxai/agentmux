@@ -168,6 +168,7 @@
 /api/v1/agent/memory/list	everyone	open
 /api/v1/agent/memory/read	everyone	open
 /api/v1/agent/memory/revert	everyone	open
+/api/v1/agent/memory/score	everyone	open
 /api/v1/agent/memory/session-start/ack	everyone	open
 /api/v1/agent/memory/session-start/part	everyone	open
 /api/v1/agent/memory/write	everyone	open

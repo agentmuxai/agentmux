@@ -26,7 +26,8 @@ pub struct Lost {
     pub replaced: u64,
     /// A passage an older note of the same memory already has.
     pub repeated: u64,
-    /// Beyond what one file of a delivery carries.
+    /// Beyond the size at which AgentMux asks for a note to be split (`fit.rs`). A delivery lists a note by one line
+    /// whatever its size, so this is what a long note costs to use, not text that is cut off.
     pub too_long: u64,
     /// Half of what is left of a note the index doesn't name.
     pub unlisted: u64,

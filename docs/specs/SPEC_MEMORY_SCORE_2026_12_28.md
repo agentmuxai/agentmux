@@ -22,7 +22,7 @@ Words. A **note** is one file of an agent's memory. The **index** is `MEMORY.md`
 
 The two fragmentation counts can stay at zero while a memory is nearly useless. They see none of these:
 
-1. **A note too long to be given whole.** `fit.rs` gives a note of up to 8,000 characters. Of a longer one the agent sees only its line in the list until it opens the file. A running log that nobody cuts is the usual case, and it can be most of a memory.
+1. **A note too long to take in.** Past 8,000 characters AgentMux already asks the agent to split a note (`fit.rs`). An agent is given one line for each note and opens what it needs, so a long one costs that much more to use; nothing of it is cut off. A running log that nobody cuts is the usual case, and it can be most of a memory.
 2. **A note the index doesn't name.** The agent has to guess that it exists.
 3. **A passage repeated inside otherwise different notes.** Neither note is a twin of the other.
 4. **Text that sits with the wrong agent.** The earlier spec planned a count for this; it isn't built.
