@@ -17,8 +17,9 @@ use std::time::UNIX_EPOCH;
 use super::dream_triggers::local_time;
 use super::AppState;
 use crate::backend::memory::dream_metrics::{count_all, Note, DEFAULT_STALE_DAYS};
+use crate::backend::memory::dream_score::{self, Lost, Tally};
 use crate::backend::memory::native_files::list_all_memory_targets;
-use crate::backend::storage::dream_snapshots::{PassStats, Snapshot, KEEP_DAYS};
+use crate::backend::storage::dream_snapshots::{OfferStats, PassStats, Snapshot, KEEP_DAYS};
 
 const MS_PER_DAY: i64 = 86_400_000;
 /// How old the last snapshot may be before the loop, or opening the view, takes them again.
@@ -72,7 +73,54 @@ fn snapshot_of(agent_id: &str, day: i64, c: &crate::backend::memory::dream_metri
         input_tokens: p.input_tokens,
         output_tokens: p.output_tokens,
         taken_at_ms: now_ms,
+        ..Snapshot::default()
     }
+}
+
+/// `snapshot` with the day's score, held-twice characters and offers.
+fn with_score(snapshot: Snapshot, t: &Tally, held_twice: u64, o: &OfferStats) -> Snapshot {
+    Snapshot {
+        score_chars: t.chars as i64,
+        lost_replaced: t.lost.replaced as i64,
+        lost_repeated: t.lost.repeated as i64,
+        lost_too_long: t.lost.too_long as i64,
+        lost_unlisted: t.lost.unlisted as i64,
+        held_twice: held_twice as i64,
+        offers_made: o.made,
+        offers_accepted: o.accepted,
+        offers_merged: o.merged,
+        offers_declined: o.declined,
+        offers_expired: o.expired,
+        ..snapshot
+    }
+}
+
+/// The characters a snapshot recorded.
+fn tally_of(s: &Snapshot) -> Tally {
+    let n = |v: i64| v.max(0) as u64;
+    let lost = Lost { replaced: n(s.lost_replaced), repeated: n(s.lost_repeated), too_long: n(s.lost_too_long), unlisted: n(s.lost_unlisted) };
+    Tally { chars: n(s.score_chars), lost }
+}
+
+/// The snapshots as the view reads them, each with its score, and one fleet line per day: the score of all the text of
+/// that day's memories together. A day with no characters has a `null` score.
+fn scored(snapshots: &[Snapshot]) -> Result<(Vec<Value>, Vec<Value>), String> {
+    let mut rows = Vec::with_capacity(snapshots.len());
+    let mut days: std::collections::BTreeMap<i64, (Tally, i64)> = std::collections::BTreeMap::new();
+    for s in snapshots {
+        let t = tally_of(s);
+        let mut row = serde_json::to_value(s).map_err(|e| format!("dream metrics: {e}"))?;
+        row["score"] = json!(dream_score::points(&t));
+        rows.push(row);
+        let day = days.entry(s.day).or_default();
+        day.0.add(&t);
+        day.1 += s.held_twice;
+    }
+    let fleet = days
+        .into_iter()
+        .map(|(day, (t, held_twice))| json!({ "day": day, "chars": t.chars, "lost": t.lost, "held_twice": held_twice, "score": dream_score::points(&t) }))
+        .collect();
+    Ok((rows, fleet))
 }
 
 /// Take today's snapshot of every agent whose memory folder is known, and drop the ones older than 90 days. Returns how many
@@ -83,10 +131,15 @@ pub(crate) fn take_snapshots(state: &AppState, now_ms: i64) -> Result<usize, Str
     let memories: Vec<Vec<Note>> = targets.iter().map(|(_, dir)| read_notes(dir)).collect();
     let counts = count_all(&memories, now_ms, DEFAULT_STALE_DAYS);
     let passes = state.id_store.dream_pass_stats(local_day_start_ms(now_ms), now_ms + 1).map_err(|e| format!("dream metrics: {e}"))?;
+    let offers = state.id_store.offer_stats(local_day_start_ms(now_ms), now_ms + 1).map_err(|e| format!("dream metrics: {e}"))?;
+    let held = dream_score::held_twice(&memories);
     let none = PassStats::default();
-    for ((agent_id, _), c) in targets.iter().zip(&counts) {
+    for (i, ((agent_id, _), c)) in targets.iter().zip(&counts).enumerate() {
         let p = passes.iter().find(|(id, _)| id == agent_id).map_or(&none, |(_, p)| p);
-        state.id_store.snapshot_put(&snapshot_of(agent_id, day, c, p, now_ms)).map_err(|e| format!("dream metrics: {e}"))?;
+        let o = offers.iter().find(|(id, _)| id == agent_id).map(|(_, o)| *o).unwrap_or_default();
+        let t = dream_score::tally(&dream_score::score_notes(&memories[i]));
+        let snapshot = with_score(snapshot_of(agent_id, day, c, p, now_ms), &t, held[i], &o);
+        state.id_store.snapshot_put(&snapshot).map_err(|e| format!("dream metrics: {e}"))?;
     }
     state.id_store.snapshots_prune_before(day - KEEP_DAYS + 1).map_err(|e| format!("dream metrics: {e}"))?;
     Ok(targets.len())
@@ -132,7 +185,10 @@ pub(crate) fn metrics(state: &AppState, days: Option<u32>, refresh: bool, now_ms
         .iter()
         .map(|id| json!({ "id": id, "name": defs.iter().find(|d| d.id == *id).map_or(*id, |d| d.name.as_str()) }))
         .collect();
+    let (snapshots, fleet) = scored(&snapshots)?;
     Ok(json!({
+        "pollination_on": super::dream_run::settings(state).pollination,
+        "fleet": fleet,
         "today": today,
         "days": days,
         "taken_at_ms": state.id_store.snapshot_last_taken_ms().map_err(|e| format!("dream metrics: {e}"))?,

@@ -301,6 +301,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_RULES_IN_DOCS_ONE_LINE_IN_CODE_2026_12_30`](SPEC_RULES_IN_DOCS_ONE_LINE_IN_CODE_2026_12_30.md) | SPEC: A rule lives in a doc with its test, and the code has one line for it | active | 2026-12-30 |  |
 | [`SPEC_FACTORY_TEMPLATE_TRY_AFTER_MERGE_2026_12_29`](SPEC_FACTORY_TEMPLATE_TRY_AFTER_MERGE_2026_12_29.md) | SPEC: a factory template that tries each change after it merges | living | 2026-12-29 |  |
 | [`SPEC_FIRST_START_PROVIDER_THEN_FOREMAN_2026_12_28`](SPEC_FIRST_START_PROVIDER_THEN_FOREMAN_2026_12_28.md) | SPEC: First start: choose your AI, then the foreman is there and explains | active | 2026-12-28 |  |
+| [`SPEC_MEMORY_SCORE_2026_12_28`](SPEC_MEMORY_SCORE_2026_12_28.md) | A memory score: how much of what agents wrote down can still be found and used, and whether dreaming and pollination make it better | active | 2026-12-28 |  |
 | [`SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27`](SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27.md) | Spec: Fleet rows, one wrapping line for the icon, name and every tag | implemented | 2026-12-27 |  |
 | [`SPEC_DEMO_MOCK_REPLIES_2026_12_26`](SPEC_DEMO_MOCK_REPLIES_2026_12_26.md) | Spec: the web demo answers you | living | 2026-12-26 |  |
 | [`SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26`](SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26.md) | Spec: One LAN pairing that carries a list of what the other computer may do | active | 2026-12-26 |  |

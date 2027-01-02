@@ -13,6 +13,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "MemoryHistory" => run_memory_history(arguments, cx).await,
         "MemoryHistorySearch" => run_memory_history_search(arguments, cx).await,
         "MemoryDreamAll" => run_memory_dream_all(cx).await,
+        "MemoryScore" => run_memory_score(cx).await,
         "MemoryDiff" => run_memory_diff(arguments, cx).await,
         "MemoryRevert" => run_memory_revert(arguments, cx).await,
         _ => Err(not_in_family()),
@@ -124,6 +125,15 @@ async fn run_memory_history_search(arguments: &Value, cx: &ToolCtx<'_>) -> Resul
         params.push(("limit", l.as_str()));
     }
     let result = cx.get_json("/api/v1/agent/memory/history/search", &params, "memory/history/search").await?;
+    Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
+}
+
+/// The caller's own memory score and what takes from it.
+async fn run_memory_score(cx: &ToolCtx<'_>) -> Result<String> {
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
+    require_agent_env(local_url, auth_key, block_id)?;
+    let agent_id = agent_slug()?;
+    let result = cx.get_json("/api/v1/agent/memory/score", &[("agent_id", agent_id.as_str())], "memory/score").await?;
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 
