@@ -192,6 +192,7 @@ function desktopOnlyApi() {
                 "recycleCancel",
                 "takeReloadSnapshot",
                 "openFloatingPane",
+                "wantPaneSpare",
                 "isMaximized",
                 "toggleFloatingMaximize",
                 "setFloatingAlwaysOnTop",

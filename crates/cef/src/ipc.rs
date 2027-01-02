@@ -392,6 +392,10 @@ async fn route_command(
             let jpeg = crate::browser_api::routes::capture_window_viewport(state, label, quality).await?;
             Ok(serde_json::json!({ "jpeg_base64": jpeg }))
         }
+        "want_pane_spare" => {
+            commands::pane_pool::want_pane_spare(state);
+            Ok(serde_json::Value::Null)
+        }
         "open_floating_pane_window" => {
             // Floating-pane tear-off — a chromeless window showing just the
             // torn-off pane. Windows: unowned WS_POPUP+WS_EX_TOOLWINDOW HWND

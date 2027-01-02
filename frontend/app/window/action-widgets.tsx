@@ -64,6 +64,7 @@ import { useWidgetDragReorder } from "./use-widget-drag-reorder";
 import { KanbanNeedsBadge, opensKanban } from "@/app/view/kanban/kanban-needs-badge";
 import "./action-widgets.scss";
 import { t } from "@/app/i18n/i18n";
+import { wantPaneSpare } from "@/util/pane-spare";
 
 // ── ActionWidget ──────────────────────────────────────────────────────────────
 
@@ -515,6 +516,7 @@ function handlePinnedContextMenu(s: BarState, drag: Drag, e: MouseEvent, key: st
     e.stopPropagation();
     drag.handlePointerCancel();
     armContextMenuDismiss(s, key);
+    wantPaneSpare(); // the menu offers "Open in Floating Pane"
     const shortName = pinIdOf(key);
     const isParent = (s.wmap()[key]?.children?.length ?? 0) > 0;
     // A parent's right-click is scoped to group-level actions (§3.5) —

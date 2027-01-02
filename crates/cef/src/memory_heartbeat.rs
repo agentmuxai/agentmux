@@ -266,8 +266,8 @@ pub fn start(state: std::sync::Arc<crate::state::AppState>) {
                 // each tick until both pools are full (see PoolRefillGate).
                 let pools_full = state.pool_queue_size()
                     >= crate::commands::window_pool::POOL_TARGET_SIZE
-                    && state.pane_pool_queue_size()
-                        >= crate::commands::pane_pool::PANE_POOL_TARGET_SIZE;
+                    && (state.pane_pool_queue_size() >= crate::commands::pane_pool::PANE_POOL_TARGET_SIZE
+                        || !crate::commands::pane_pool::spare_wanted());
                 if pool_refill.tick(level_now, std::time::Instant::now(), pools_full) {
                     tracing::debug!(target: "mem_pressure", "refilling warm pools after pressure settled");
                     crate::commands::window_pool::spawn_pane_pool_window(&state);

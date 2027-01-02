@@ -241,6 +241,9 @@ export const cefWindows: WindowHostApi = {
     },
     takeReloadSnapshot: (windowLabel) =>
         invokeCommand<{ jpeg_base64: string | null }>("take_reload_snapshot", { label: windowLabel }),
+    wantPaneSpare: async () => {
+        await invokeCommand("want_pane_spare", {});
+    },
     openFloatingPane: (args) => invokeCommand<{ window_label: string }>("open_floating_pane_window", args),
     isMaximized: async (windowLabel) =>
         (await invokeCommand<{ maximized: boolean | null }>("is_window_maximized", { label: windowLabel })).maximized ??

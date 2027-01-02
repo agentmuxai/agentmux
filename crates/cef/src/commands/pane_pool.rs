@@ -17,6 +17,7 @@
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use crate::state::{AppState, WindowKind};
 // `Task`/`WrapTask`/`ImplTask` are what `cef::wrap_task!` expands into — needed
@@ -156,7 +157,7 @@ pub fn evict_idle_pane_pool_window(state: &Arc<AppState>) -> bool {
     tracing::info!(
         target: "pool:pane",
         label = %label,
-        "[pane-pool] evicted idle pool window under memory pressure"
+        "[pane-pool] evicted idle pool window"
     );
     true
 }
@@ -272,6 +273,38 @@ fn pending_refills() -> &'static Mutex<std::collections::HashSet<String>> {
     REFILL_AFTER_REVEAL.get_or_init(Default::default)
 }
 
+/// On Windows the floating-pane spare is made only after a sign that one is wanted, and closed when none has come for
+/// this long. Elsewhere a spare window can't be closed again, so one is kept as before.
+const SPARE_IDLE_CLOSE: Duration = Duration::from_secs(600);
+
+static LAST_WANTED: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn wanted_within(last: Option<Instant>, now: Instant) -> bool {
+    last.is_some_and(|then| now.saturating_duration_since(then) < SPARE_IDLE_CLOSE)
+}
+
+/// Whether a floating-pane spare should exist now.
+pub(crate) fn spare_wanted() -> bool {
+    !cfg!(windows) || wanted_within(*LAST_WANTED.lock().unwrap_or_else(|e| e.into_inner()), Instant::now())
+}
+
+/// A sign that a floating pane may be wanted (a pane drag, the menu that offers one): make the spare.
+pub fn want_pane_spare(state: &Arc<AppState>) {
+    *LAST_WANTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    spawn_pane_pool_window(state);
+    #[cfg(target_os = "windows")]
+    {
+        let state = state.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(SPARE_IDLE_CLOSE);
+            // A later sign has its own timer.
+            if !spare_wanted() {
+                while evict_idle_pane_pool_window(&state) {}
+            }
+        });
+    }
+}
+
 /// Also used after a COLD floating open (`open_floating_pane_window`): with
 /// the pool empty, that open is exactly the moment to make the next one warm
 /// — before this, an empty pane pool refilled only after a pressure episode,
@@ -311,6 +344,10 @@ pub fn spawn_pane_pool_window(state: &Arc<AppState>) {
     // was not removed in that PR; removing it here enables the pool on Windows.
     // Also while the app page can't be loaded: a pool window would load the same dead address.
     if state.is_quitting() || crate::client::page_unreachable::pool_spawn_blocked(state) {
+        return;
+    }
+    // Every refill comes through here, so none happens without a recent sign.
+    if !spare_wanted() {
         return;
     }
     // Commit-pressure guard — see the matching comment in spawn_pool_window.
@@ -857,5 +894,19 @@ mod tests {
         let promote = &src[src.find("pub fn promote_pane_pool_window").expect("promote fn")..];
         assert_eq!(promote.matches("show_floater_in_front(outer_hwnd").count(), 2, "with and without a snapshot");
         assert!(!promote.contains("ShowWindow("), "a plain ShowWindow leaves the floater behind the source window");
+    }
+}
+
+#[cfg(test)]
+mod spare_wanted_tests {
+    use super::{wanted_within, SPARE_IDLE_CLOSE};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_spare_is_wanted_only_for_a_while_after_a_sign() {
+        let then = Instant::now();
+        assert!(!wanted_within(None, then), "no sign yet: none at startup");
+        assert!(wanted_within(Some(then), then + SPARE_IDLE_CLOSE - Duration::from_secs(1)));
+        assert!(!wanted_within(Some(then), then + SPARE_IDLE_CLOSE));
     }
 }

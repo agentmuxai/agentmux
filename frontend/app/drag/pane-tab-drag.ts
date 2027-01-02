@@ -17,6 +17,7 @@ import { pillPlacingIn } from "@/layout/lib/pillDragState";
 import { effectiveStack } from "@/layout/lib/stackMembers";
 import { captureTabShell } from "@/layout/lib/tabLanding";
 import { holdContainerFor, releaseContainersAfterDrop } from "@/layout/lib/tile-drag";
+import { wantPaneSpare } from "@/util/pane-spare";
 import {
     beginTabTearOff,
     endTabTearOff,
@@ -104,6 +105,7 @@ function tabHome(base: HomeLayout, model: LayoutModel): HomeLayout {
 /** `paneKey` is the pane the pill belongs to; `tabId` its window tab. `blockIds` is the
  *  whole selection when several tabs are dragged together (the grabbed one included). */
 export function startPaneTabDrag(blockId: string, paneKey?: string, tabId?: string, blockIds?: readonly string[]): void {
+    wantPaneSpare();
     const several = !!blockIds && blockIds.length > 1;
     beginDrag("pane-tab", { blockId, nodeId: paneKey, tabId, ...(several ? { blockIds } : {}) });
     // The layout's container is measured once for the drag, as for a pane's drag: every pointer sample of the

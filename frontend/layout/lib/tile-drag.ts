@@ -12,6 +12,7 @@ import { beginDrag, endDrag, markReleased, onSessionEnded, session, type DragEnd
 import { watchEscapeDuringDrag } from "@/app/drag/escape-watch";
 import { paneTearOffOf } from "@/app/drag/pane-tearoff";
 import { watchDragWindowExit } from "@/app/drag/window-exit-watch";
+import { wantPaneSpare } from "@/util/pane-spare";
 import { clearCrossTabDrop } from "./crossTabDrag";
 import { layoutDragEnded } from "./layoutIntents";
 import type { LayoutModel } from "./layoutModel";
@@ -51,6 +52,7 @@ let offeredAtRelease = false;
 export const tearOffOfferedAtRelease = (): boolean => offeredAtRelease;
 
 export function startTileDrag(node: LayoutNode, model: LayoutModel): void {
+    wantPaneSpare();
     offeredAtRelease = false;
     stopWindowWatch?.();
     stopWindowWatch = watchWindowExit(model, node.id);

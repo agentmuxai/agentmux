@@ -80,6 +80,11 @@ fn reveal(label: &str, reason: &str) {
     );
 }
 
+/// Whether the page of the floater framed by `hwnd` is still held outside it: a resize then must not move it in.
+pub(super) fn is_held(hwnd: isize) -> bool {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.values().any(|(held, _)| *held == hwnd))
+}
+
 /// The floater's own page: the bottom-most direct child of its frame. A browser pane adds its web content as a second
 /// child, above it. Null when the browser is not embedded yet.
 pub(super) unsafe fn frontend_child(frame: *mut std::ffi::c_void) -> *mut std::ffi::c_void {

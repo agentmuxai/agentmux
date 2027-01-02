@@ -1184,7 +1184,8 @@ unsafe fn size_frontend_browser(hwnd: *mut std::ffi::c_void) {
             SetWindowPos(
                 frontend,
                 std::ptr::null_mut(),
-                0,
+                // Still unpainted: stay just outside the frame, whatever its size is now.
+                if reveal::is_held(hwnd as isize) { rc.right - rc.left } else { 0 },
                 0,
                 rc.right - rc.left,
                 rc.bottom - rc.top,
