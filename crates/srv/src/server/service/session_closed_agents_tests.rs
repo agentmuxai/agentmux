@@ -84,7 +84,7 @@ async fn a_closed_window_is_listed_with_its_parked_agents_counted() {
     let panes = block_ids(state, &t.other.workspaceid).len();
     assert!(panes > 0);
     let mut named = state.mstore.get::<Block>(&t.agent).unwrap().unwrap();
-    named.meta.insert("agentName".to_string(), json!("Kira"));
+    named.meta.insert("frame:title".to_string(), json!("Kira"));
     state.mstore.update(&mut named).unwrap();
 
     close(state, &t.other.oid).await;
