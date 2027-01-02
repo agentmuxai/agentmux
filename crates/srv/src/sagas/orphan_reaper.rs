@@ -178,8 +178,8 @@ impl Unplaced {
     }
 }
 
-/// The built-in management views (the widget bar's one-per-tab panes). They show the app's own state, so a block of one
-/// that is in no pane holds no work: it is put back in a pane, or closed when it is a copy. Any other view (a terminal,
+/// The app's own management views. They show the app's own state, so a block of one
+/// that is in no pane holds no work: it is put back in a pane, or closed when its tab shows one (Tower too). Any other view (a terminal,
 /// an editor with unsaved text, a browser) is only reported, never moved or closed.
 const MANAGEMENT_VIEWS: &[&str] = &["atlas", "audit", "connectors", "drone", "help", "kanban", "memory", "settings", "swarm", "toolchain", "tower", "vault"];
 
