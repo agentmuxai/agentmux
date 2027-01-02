@@ -30,7 +30,7 @@ import {
     runtimeOf,
     signInForeman,
 } from "./empty-tab";
-import { EMPTY_TAB_SETTING } from "@/app/store/empty-tab-setting";
+import { EMPTY_TAB_SETTING, emptyTabStartOn } from "@/app/store/empty-tab-setting";
 import { CHOICES } from "./first-start";
 import { PickUp } from "./PickUp";
 import { StartColumn } from "./StartColumn";
@@ -54,6 +54,18 @@ function sayNotSent(words: string): void {
         timestamp: new Date().toISOString(),
         type: "error",
         expiration: Date.now() + 30_000,
+    });
+}
+
+/** `off`: the screen was switched off. Else a pane took the tab. */
+function sayKept(words: string, off: boolean): void {
+    pushNotification({
+        icon: "fa-keyboard",
+        title: t(off ? "emptyTab.keptOff" : "emptyTab.kept"),
+        message: words,
+        timestamp: new Date().toISOString(),
+        type: "info",
+        expiration: Date.now() + 8000,
     });
 }
 
@@ -91,6 +103,7 @@ function AiState(props: {
 function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
     const words = () => draftOf(props.tabId);
     const [busy, setBusy] = createSignal(false);
+    let sending: string | undefined;
     const [failed, setFailed] = createSignal(false);
     const row = () => runtimeOf(props.who.agent_id);
     const provider = () => CHOICES.find((c) => c.id === row()?.provider)?.name ?? row()?.provider ?? "";
@@ -104,27 +117,23 @@ function ForemanBox(props: { tabId: string; who: Foreman }): JSX.Element {
         if (atoms.activeTabId() !== props.tabId) return;
         focusWhenRendered(() => (atoms.activeTabId() === props.tabId ? box : undefined));
     });
-    // A pane that takes this tab hides the box: say the words are kept.
+    // A pane that takes this tab, or the screen switched off, hides the box: say the words are kept. Not those on their way.
     onCleanup(() => {
         gone = true;
         const tab = MOS.getObjectValue<Tab>(MOS.makeORef("tab", props.tabId));
         const left = draftOf(props.tabId);
-        if (!left || busy() || !tab?.blockids?.length) return;
-        pushNotification({
-            icon: "fa-keyboard",
-            title: t("emptyTab.kept"),
-            message: left,
-            timestamp: new Date().toISOString(),
-            type: "info",
-            expiration: Date.now() + 8000,
-        });
+        const off = !emptyTabStartOn();
+        if (!left.trim() || left.trim() === sending || (!off && !tab?.blockids?.length)) return;
+        sayKept(left, off);
     });
     // The tab is no longer empty once the foreman opens in it, so this box may be gone when the answer comes.
     const hand = async (text: string): Promise<boolean> => {
         if (!text || busy() || limited()) return false;
         setBusy(true);
         setFailed(false);
+        sending = text;
         const ok = await askForeman(props.who, text, signedOut()).finally(() => setBusy(false));
+        sending = undefined;
         setFailed(!ok);
         // The foreman opening here takes the box away, and the line under it with it.
         if (!ok && gone) sayNotSent(text);

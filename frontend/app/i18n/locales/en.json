@@ -10792,6 +10792,7 @@
     "emptyTab.signedOut": "You're not signed in to {{provider}}.",
     "emptyTab.signIn": "Sign in",
     "emptyTab.kept": "What you typed is kept for when this tab is empty again",
+    "emptyTab.keptOff": "What you typed is kept until the start screen is back on",
     "emptyTab.held": "Sent once you're signed in:",
     "emptyTab.useAnother": "Use another AI",
     "emptyTab.limit": "Your {{provider}} limit is used up.",

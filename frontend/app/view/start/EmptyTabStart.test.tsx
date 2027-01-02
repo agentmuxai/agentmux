@@ -13,6 +13,8 @@ const hub = vi.hoisted(() => ({
     ask: vi.fn<(who: unknown, words: string) => Promise<boolean>>(),
     notify: vi.fn(),
     noForeman: false,
+    panes: [] as string[],
+    screenOn: true,
 }));
 
 vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: async () => "b" }));
@@ -21,8 +23,9 @@ vi.mock("@/app/store/flash-notifications", () => ({ pushNotification: hub.notify
 vi.mock("@/app/store/global", () => ({
     atoms: { activeTabId: () => "tab" },
     getApi: () => ({}),
-    MOS: { getObjectValue: () => undefined, makeORef: () => "" },
+    MOS: { getObjectValue: () => ({ blockids: hub.panes }), makeORef: () => "" },
 }));
+vi.mock("@/app/store/empty-tab-setting", () => ({ EMPTY_TAB_SETTING: "window:emptytabstart", emptyTabStartOn: () => hub.screenOn }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("./empty-tab", () => ({
@@ -50,6 +53,8 @@ afterEach(() => {
     vi.clearAllMocks();
     setDraft("tab", "");
     hub.noForeman = false;
+    hub.panes = [];
+    hub.screenOn = true;
 });
 
 describe("the start screen", () => {
@@ -93,5 +98,32 @@ describe("the start screen", () => {
         unmount();
         taken(false);
         await waitFor(() => expect(hub.notify).toHaveBeenCalledWith(expect.objectContaining({ message: "make a list" })));
+    });
+
+    it("says the typed words are kept when an offer pressed beside them opens the foreman here", () => {
+        hub.ask.mockReturnValue(new Promise(() => {}));
+        const { unmount } = mount();
+        fireEvent.input(box(), { target: { value: "half a plan" } });
+        fireEvent.click(screen.getByRole("button", { name: "What did I miss?" }));
+        hub.panes = ["foreman-pane"];
+        unmount();
+        expect(hub.notify).toHaveBeenCalledWith(expect.objectContaining({ message: "half a plan" }));
+    });
+
+    it("says so too when the screen is switched off, and not for words that are on their way", () => {
+        hub.ask.mockReturnValue(new Promise(() => {}));
+        const first = mount();
+        fireEvent.input(box(), { target: { value: "half a plan" } });
+        hub.screenOn = false;
+        first.unmount();
+        expect(hub.notify).toHaveBeenCalledWith(expect.objectContaining({ message: "half a plan" }));
+
+        hub.notify.mockClear();
+        hub.screenOn = true;
+        const second = mount();
+        send();
+        hub.panes = ["foreman-pane"];
+        second.unmount();
+        expect(hub.notify).not.toHaveBeenCalled();
     });
 });
