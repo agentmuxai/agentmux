@@ -308,7 +308,7 @@ async function main() {
       failed++;
       console.log(`FAIL ${label}`);
       for (const p of problems) console.log(`     ${p}`);
-      console.log(`     exit ${run.code}; API requests: ${JSON.stringify(run.requests)}`);
+      console.log(`     exit ${run.code}; API requests: ${JSON.stringify(run.requests.map(({ body, ...request }) => request))}`);
       if (run.stderr.trim()) console.log(`     stderr: ${run.stderr.trim().slice(0, 800)}`);
       if (process.env.CONTRACT_DEBUG) console.log(JSON.stringify(run.events, null, 1).slice(0, 6000));
     }
