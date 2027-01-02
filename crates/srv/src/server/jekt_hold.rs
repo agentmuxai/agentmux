@@ -140,11 +140,10 @@ pub(super) async fn hold_for_stopped_here(
     hold_for_absent_target(state, auth_via, req, resp, HoldReason::NotRunning, replay).await
 }
 
-/// A scheduled prompt ([`is_one_step_message`]) for an agent defined here that no tier of this computer or the LAN took. It is
-/// never given to the relay: a copy there can come back here beside the run's own, or be dropped after the run was told it
-/// went. It is kept and starts its agent ([`holds_here`]), or is answered "agent not found", which its job records as
-/// `target_stopped`. With `unclear`, another AgentMux was sent it and may have taken it, so it is not kept, and the answer
-/// says so. `None` for any other message, and for a name defined nowhere here.
+/// A scheduled prompt ([`is_one_step_message`]) for an agent defined here that no tier of this computer or the LAN took. It
+/// stays off the relay, where a copy can come back beside the run's own or be dropped: it is kept and starts its agent
+/// ([`holds_here`]), or answers "agent not found". With `unclear`, another AgentMux may have taken it, and the answer says so.
+/// `None` for any other message, a name defined nowhere here, and an agent another computer runs (the relay takes that one).
 pub(super) async fn scheduled_for_absent(
     state: &AppState,
     auth_via: super::ReactiveAuthVia,
@@ -156,10 +155,14 @@ pub(super) async fn scheduled_for_absent(
     if !is_one_step_message(state, req) {
         return None;
     }
-    meant_here(&state.mstore, pane_uid(state, &req.target_agent).as_deref(), &req.target_agent)?;
+    let (_, slug) = meant_here(&state.mstore, pane_uid(state, &req.target_agent).as_deref(), &req.target_agent)?;
     if unclear {
         let why = format!("another AgentMux was sent the message for {} and gave no clear answer; it may have it, so it is not sent again", req.target_agent);
         return Some(json!({ "success": false, "request_id": resp.request_id, "error": why }));
+    }
+    let away = crate::muxbus::wan_lease::held_elsewhere(&slug).is_some_and(|by| !crate::muxbus::wan_lease::holder_on_this_computer(&by));
+    if away {
+        return None;
     }
     let held = hold_for_absent_target(state, auth_via, req, resp, HoldReason::NotRunning, replay).await;
     Some(held.unwrap_or_else(|| serde_json::to_value(resp).unwrap_or_default()))

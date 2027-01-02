@@ -67,6 +67,12 @@ pub(crate) fn record_start_at(sender_key: &str, at_ms: u64) {
     table.entry(sender_key.to_string()).or_default().push_back(at_ms);
 }
 
+/// Test only: drop what `sender_key` has started, so that a test's own start is the oldest of its minute.
+#[cfg(test)]
+pub(crate) fn forget_starts(sender_key: &str) {
+    table().lock().unwrap_or_else(|e| e.into_inner()).remove(sender_key);
+}
+
 fn allow_at(sender_key: &str, limit: usize, now_ms: u64) -> Result<(), Refused> {
     if limit == 0 {
         return Ok(());

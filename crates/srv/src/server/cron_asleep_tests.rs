@@ -161,10 +161,10 @@ fn offered_to_the_relay(target: &str) -> bool {
     crate::server::reactive::OFFERED.lock().unwrap().iter().any(|t| t == target)
 }
 
-/// An agent defined here: its schedule's message never goes to the relay, whoever or whatever ended the agent, also when the
-/// relay says that it runs on another computer. A name defined nowhere here still goes there.
+/// An agent defined here: its schedule's message stays off the relay, unless the relay says that another computer runs it.
+/// A name defined nowhere here still goes there.
 #[tokio::test]
-async fn a_schedules_message_for_an_agent_defined_here_is_never_given_to_the_relay() {
+async fn a_schedules_message_goes_to_the_relay_only_for_an_agent_another_computer_runs() {
     let missed = (run_state::MISSED, reason::TARGET_STOPPED);
 
     let asleep = parked_agent().await;
@@ -179,11 +179,11 @@ async fn a_schedules_message_for_an_agent_defined_here_is_never_given_to_the_rel
     assert!(!offered_to_the_relay(&ended.uid), "not running, and nobody stopped it");
 
     let moved = another(&asleep).await;
-    set_desired(&moved.state, &moved.block, DESIRED_STOPPED);
+    set_stopped_by_agentmux(&moved.state, &moved.block, "idle with no view");
     crate::muxbus::wan_lease::note_not_holder(&moved.uid, &json!({ "held_by": { "host": "elsewhere-test", "channel": "stable" } }));
-    let (_, run) = fire(&moved, &moved.uid, "skip").await;
-    assert_eq!(stands(&run), missed, "{run:?}");
-    assert!(!offered_to_the_relay(&moved.uid), "stopped here, and the relay says it runs elsewhere");
+    fire(&moved, &moved.uid, "skip").await;
+    assert!(offered_to_the_relay(&moved.uid), "another computer runs it");
+    assert_eq!(kept(&moved), 0);
 
     fire(&moved, "nobody-by-that-name", "skip").await;
     assert!(offered_to_the_relay("nobody-by-that-name"), "it may be an agent of another computer");
@@ -243,4 +243,32 @@ async fn a_waiting_message_starts_no_agent_agentmux_did_not_stop() {
     }
     assert!(crate::backend::blockcontroller::get_controller(&agent.block).is_none(), "started again");
     assert_eq!((heard(&agent), kept(&agent)), (0, 1));
+}
+
+/// The start waits for its place among the starts of the last minute; a person stops the agent meanwhile. It stays stopped,
+/// nothing is kept for it, and the run is missed.
+#[tokio::test]
+async fn a_start_that_waited_leaves_an_agent_stopped_meanwhile_alone() {
+    let agent = parked_agent().await;
+    let limit = |starts: u64| {
+        let settings = json!({ "agents:start_per_minute": starts, "agents:always_available": true });
+        agent.state.config_watcher.update_settings(serde_json::from_value(settings).unwrap());
+    };
+    limit(1);
+    set_stopped_by_agentmux(&agent.state, &agent.block, "idle with no view");
+    // Every schedule starts under one name. Its one place of this minute is taken, and frees in a few seconds.
+    crate::server::start_rate::forget_starts("drone");
+    crate::server::start_rate::record_start_at("drone", agentmux_common::time::now_ms_u64().saturating_sub(57_000));
+
+    let (_, run) = fire(&agent, &agent.uid, "skip").await;
+    assert_eq!(stands(&run), (run_state::PENDING, reason::HELD), "{run:?}");
+    assert_eq!(desired(&agent).as_deref(), Some(DESIRED_STOPPED), "the start waits");
+    set_desired(&agent.state, &agent.block, DESIRED_STOPPED);
+    // Whatever else started meanwhile, the place is free when this start looks again.
+    limit(0);
+
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    passes(&agent).await;
+    assert_eq!((desired(&agent).as_deref(), heard(&agent), kept(&agent)), (Some(DESIRED_STOPPED), 0, 0));
+    assert_eq!(stands(&run_of(&agent, &run.id)), (run_state::MISSED, reason::TARGET_STOPPED));
 }

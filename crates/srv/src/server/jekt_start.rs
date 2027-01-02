@@ -509,8 +509,8 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
     if state.reactive_handler.has_uid_registration(target_uid) {
         return HeldStart::Starting;
     }
-    let (state, uid) = (state.clone(), target_uid.to_string());
-    let sender = sender_key(req);
+    let (state, uid, req) = (state.clone(), target_uid.to_string(), req.clone());
+    let sender = sender_key(&req);
     // The sender's budget is spent here, before the answer, so the answer says what will happen: a refused
     // start used to be found only in the background, after the sender had been told it was starting.
     let wait = match super::start_rate::allow_timed(&state, &sender) {
@@ -527,12 +527,24 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
                 return;
             }
         }
+        // The wait can be a minute: a person may have stopped the agent meanwhile.
+        if wanted_stopped(&state, &uid) && !urgent_from_lead(&state.mstore, &req, &uid) {
+            tell_leader_it_waits(&state, &uid);
+            return miss_waiting_runs(&state, &uid);
+        }
         match launch(&state, &uid).await {
             Ok(()) => tracing::info!(target_uid = %uid, "message for a stopped agent: started it, the held message follows"),
             Err(e) => tracing::warn!(target_uid = %uid, "message for a stopped agent: could not start it; what is held for it waits for the next start: {e}"),
         }
     });
     wait.map_or(HeldStart::Starting, HeldStart::Later)
+}
+
+/// The jobs' messages held for an agent stopped before its start: each run is missed, as a fire to a stopped agent is.
+fn miss_waiting_runs(state: &AppState, uid: &str) {
+    let Some(runs) = state.cron_scheduler.runs() else { return };
+    let rows = state.mstore.jekt_held_for_target(uid, crate::backend::storage::jekt_held::HELD_PER_TARGET as usize).unwrap_or_default();
+    rows.iter().filter(|row| super::job_actions::is_a_jobs(row)).for_each(|row| runs.held_target_stopped(&row.request_id));
 }
 
 /// How long until an agent that a scheduled prompt waits for, and that is not there, is started again.
