@@ -311,9 +311,11 @@ pub(super) fn named_by_other_user_workspaces(store: &Store) -> HashSet<String> {
         .collect()
 }
 
-/// `Some` when `ws_id` is listed as a closed window: how many agents it parked.
-pub(super) fn listed_parked(store: &Store, ws_id: &str) -> Option<usize> {
-    entries(store).iter().find(|e| workspace_of(e) == Some(ws_id)).map(|e| parked_of(e).len())
+/// `Some` when `ws_id` is listed as a closed window: how many agents it parked, and whether its window's place is known.
+pub(super) fn listed_as(store: &Store, ws_id: &str) -> Option<(usize, bool)> {
+    let entries = entries(store);
+    let entry = entries.iter().find(|e| workspace_of(e) == Some(ws_id))?;
+    Some((parked_of(entry).len(), entry["window"].get("x").is_some()))
 }
 
 /// List as closed windows the workspaces that hold something of the user's but that no window shows and

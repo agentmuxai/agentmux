@@ -10,6 +10,7 @@ use crate::backend::obj::{Tab, Window, Workspace};
 use crate::backend::service::WebCallType;
 use crate::server::service::session_closed::{closed_entries, list_orphaned};
 use crate::server::service::window_create::handle_create_window;
+use crate::server::pane_openers::record_floating;
 use crate::server::tests::test_state;
 use crate::server::AppState;
 
@@ -61,6 +62,9 @@ async fn an_old_leftover_goes_only_when_nothing_in_it_is_the_persons() {
     let state = test_state();
     let (ws, tab) = main_window(&state, "main").await;
     let (browser, page_ws) = floated(&state, &ws, &tab, json!({ "view": "browser", "pane:openedbyagent": "a" })).await;
+    record_floating(&browser, "a", false, None);
+    // Taken over: the key stays on the block, the record that the agent holds it does not.
+    let (taken, _) = floated(&state, &ws, &tab, json!({ "view": "browser", "pane:openedbyagent": "a" })).await;
     let (agent, agent_ws) = floated(&state, &ws, &tab, json!({ "view": "agent", "agentId": "uid-1" })).await;
     let (editor, editor_ws) = floated(&state, &ws, &tab, json!({ "view": "editor" })).await;
     list_orphaned(&state.mstore, &ws);
@@ -69,9 +73,45 @@ async fn an_old_leftover_goes_only_when_nothing_in_it_is_the_persons() {
     settle(&state, &ws).await;
 
     assert!(!in_tab(&state, &tab, &browser), "an agent's old page goes");
+    assert!(in_tab(&state, &tab, &taken), "a page the person took over stays");
     assert!(in_tab(&state, &tab, &agent), "an agent stays reachable");
     assert!(in_tab(&state, &tab, &editor), "what may hold unsaved text stays");
     assert!(!listed(&state, &page_ws) && !listed(&state, &agent_ws) && !listed(&state, &editor_ws));
+}
+
+#[tokio::test]
+async fn a_background_session_is_never_brought_onto_the_screen() {
+    let state = test_state();
+    let (ws, tab) = main_window(&state, "main").await;
+    let (page, _) = floated(&state, &ws, &tab, json!({ "view": "browser", "pane:openedbyagent": "a" })).await;
+    record_floating(&page, "a", true, None);
+
+    settle(&state, &ws).await;
+
+    assert!(!in_tab(&state, &tab, &page));
+}
+
+#[tokio::test]
+async fn a_closed_window_of_docked_agent_panes_stays_listed() {
+    let state = test_state();
+    let (ws, _) = main_window(&state, "main").await;
+    let (other, other_tab) = main_window(&state, "window-2").await;
+    let mut emptied = state.mstore.get::<Tab>(&other_tab).unwrap().unwrap();
+    emptied.blockids.clear();
+    state.mstore.update(&mut emptied).unwrap();
+    for _ in 0..2 {
+        let meta = json!({ "view": "browser", "pane:openedbyagent": "a" });
+        crate::server::service::create_block_in_tab(&state, &other_tab, meta, "test").await.unwrap();
+    }
+    assert_eq!(state.mstore.get::<Tab>(&other_tab).unwrap().unwrap().blockids.len(), 2);
+    let mut client = state.mstore.get_all::<crate::backend::obj::Client>().unwrap().remove(0);
+    client.windowids.retain(|id| state.mstore.get::<Window>(id).unwrap().is_some_and(|w| w.workspaceid != other));
+    state.mstore.update(&mut client).unwrap();
+    list_orphaned(&state.mstore, &ws);
+
+    settle(&state, &ws).await;
+
+    assert!(listed(&state, &other));
 }
 
 #[tokio::test]
