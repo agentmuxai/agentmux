@@ -5,6 +5,9 @@
 
 import { createSignal } from "solid-js";
 
+import { registerRecycleBlocker } from "./recycle-blockers";
+import { workspace } from "./window-identity";
+
 const [drafts, setDrafts] = createSignal<ReadonlyMap<string, string>>(new Map());
 
 /** Words not yet delivered, by tab: kept while the window is open, gone with a restart. */
@@ -13,6 +16,13 @@ export const draftOf = (tabId: string): string => drafts().get(tabId) ?? "";
 export function setDraft(tabId: string, words: string): void {
     setDrafts((prev) => new Map(prev).set(tabId, words));
 }
+
+/** A reload would drop them: they live only in this page. Those of a closed tab went with it. */
+registerRecycleBlocker(() => {
+    const ws = workspace();
+    const open = new Set([...(ws?.pinnedtabids ?? []), ...(ws?.tabids ?? [])]);
+    return [...drafts()].some(([tabId, words]) => words.trim() && open.has(tabId)) ? "words are typed on an empty tab and not sent" : null;
+});
 
 /** A switch that never lands must not keep swallowing keys. */
 const GIVE_UP_MS = 3000;
