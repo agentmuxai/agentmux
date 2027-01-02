@@ -629,16 +629,17 @@ pub(crate) fn handle_list_closed_windows(state: &AppState, _call: &WebCallType) 
                 "panes": panes + parked.len() as u32,
                 "agents": agents,
                 "running": parked.len() + if e["orphaned"] == true { agents_in(store, ws_id).len() } else { 0 },
-                "first": first_pane(store, ws_id),
+                "first": first_pane(store, ws_id, &parked),
             }))
         })
         .collect();
     WebReturnType::success(Value::Array(list))
 }
 
-/// The `{view, title}` of the first pane of `ws_id`.
-fn first_pane(store: &Store, ws_id: &str) -> Option<Value> {
-    let id = super::window_close::store_block_ids(store, ws_id).into_iter().next()?;
+/// The `{view, title}` of the pane that names `ws_id`: a parked agent, which is in none of its tabs, else the first.
+fn first_pane(store: &Store, ws_id: &str, parked: &[(String, String)]) -> Option<Value> {
+    let parked = parked.first().map(|(id, _)| id.clone());
+    let id = parked.or_else(|| super::window_close::store_block_ids(store, ws_id).into_iter().next())?;
     let meta = store.get::<Block>(&id).ok().flatten()?.meta;
     let text = |key: &str| crate::backend::obj::meta_get_string(&meta, key, "");
     let title = Some(text("frame:title")).filter(|t| !t.is_empty()).unwrap_or_else(|| text("agentName"));
