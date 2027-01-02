@@ -1701,3 +1701,23 @@ async fn linking_the_last_account_again_lifts_what_having_none_left() {
     assert!(stored_failure(&state, &own).is_some(), "the account refused this run itself");
     cleanup(&[&refused, &stopped, &own]);
 }
+
+/// A container's sign-in is the only place some accounts' address is ever reported.
+#[tokio::test]
+async fn a_container_sign_in_gives_an_account_with_no_address_the_one_it_reported() {
+    let state = test_state();
+    let bare = account("bare", "claude", "valid");
+    let mut named = account("named", "claude", "valid");
+    named.context = json!({ "email": "kept@example.com" });
+    for a in [&bare, &named] {
+        state.id_store.identity_upsert(a).unwrap();
+    }
+
+    for id in ["bare", "named"] {
+        keep_address(&state, &dir_of(&state, id), "me@example.com");
+    }
+
+    let email = |id: &str| state.id_store.identity_get(id).unwrap().unwrap().context["email"].clone();
+    assert_eq!(email("bare"), json!("me@example.com"), "the footer has an address to show");
+    assert_eq!(email("named"), json!("kept@example.com"));
+}

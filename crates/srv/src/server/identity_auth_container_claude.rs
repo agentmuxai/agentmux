@@ -17,6 +17,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use crate::backend::container::acp_channel::{self, AcpExecSpec, ContainerAcpProcess, DockerExec, ExecApi, ExecRequest, AGENT_USER};
 use crate::backend::container::own_login::CONTAINER_LOGIN_DIR;
 use crate::backend::container::{acp_start, CONTAINER_WORKSPACE_DIR};
+use crate::backend::storage::store::{IdentityAccount, SecretRef};
 use crate::identity::account_email::{email_from_oauth_dir, organization_id_from_oauth_dir, organization_name_from_oauth_dir};
 use crate::identity::auth_session::{AuthSessionManager, StartSessionResult};
 
@@ -99,6 +100,20 @@ pub(crate) fn other_account(expected: &Who, got: &Who) -> Option<String> {
             named(expected)
         )
     })
+}
+
+/// Who the account whose folder is `config_dir` is for: what this computer's login there says, else the address saved on
+/// the account, which an earlier container sign-in may be the only one to have reported.
+fn expected_for(accounts: &[IdentityAccount], config_dir: &str) -> Who {
+    let saved = || {
+        let account = accounts.iter().find(|a| matches!(&a.secret_ref, SecretRef::OAuthConfigDir { dir } if dir == config_dir))?;
+        account.context.get("email")?.as_str().filter(|e| e.contains('@')).map(str::to_string)
+    };
+    Who {
+        email: email_from_oauth_dir("claude", config_dir).or_else(saved),
+        organization_id: organization_id_from_oauth_dir("claude", config_dir),
+        organization: organization_name_from_oauth_dir("claude", config_dir),
+    }
 }
 
 /// The CLI's own last words, without the prompt it wrote them after.
@@ -289,11 +304,7 @@ async fn sign_in(
 
     let status = api.run_short(request(claude(&["auth", "status"]), env)).await.map_err(|e| e.user_message())?;
     let got = signed_in_as(&status.output).ok_or("The sign-in ended, but Claude doesn't say it is signed in.")?;
-    let expected = Who {
-        email: email_from_oauth_dir("claude", config_dir),
-        organization_id: organization_id_from_oauth_dir("claude", config_dir),
-        organization: organization_name_from_oauth_dir("claude", config_dir),
-    };
+    let expected = expected_for(&deps.id_store.identity_list(None).unwrap_or_default(), config_dir);
     if let Some(why) = other_account(&expected, &got) {
         return Err(why);
     }
@@ -313,6 +324,7 @@ async fn sign_in(
         return Err("The login was saved, but the agent's container still says it is not signed in.".to_string());
     }
     if let Some(email) = got.email {
+        crate::server::account_episodes::after_container_address(config_dir, &email);
         mgr.note_email(session_id, email);
     }
     Ok(true)
