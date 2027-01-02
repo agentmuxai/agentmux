@@ -12,8 +12,9 @@ import { blockedMsBetween, longestTaskStartedBetween, startBlockedTracking } fro
 import { paneTotals } from "@/app/diag/pane-stats";
 import { heapMb, windowLabel } from "@/app/diag/renderer-sample";
 import { paneCount } from "@/app/platform/pane-rect-registry";
+import { forAnAgent } from "@/app/store/agent-command";
 import { emptyTabStartOn } from "@/app/store/empty-tab-setting";
-import { fillingNewTab, forAnAgent } from "@/app/store/filling-tab";
+import { fillingNewTab } from "@/app/store/filling-tab";
 import { catchTyping } from "@/app/store/tab-draft";
 import { keepInactiveTabsLaidOut } from "@/app/workspace/window-tab-visibility";
 import { markEnd, markStart } from "@/perf";

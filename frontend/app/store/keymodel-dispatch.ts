@@ -18,7 +18,7 @@ import { chordLeaderOf, commandForKey, DOC_TAB_HOSTS, resolveKey, type KeyContex
 import type { AgentResetRequest, AgentSetRequest } from "@/app/keybindings/agent-edit";
 import { commandRegistry } from "@/app/store/command-registry";
 import type { AgentEditResult } from "@/app/store/keybinding-agent-edit";
-import { asAgentsCommand } from "@/app/store/filling-tab";
+import { asAgentsCommand } from "@/app/store/agent-command";
 import { atoms, getApi, setControlShiftDelayAtom } from "@/app/store/global";
 import { getBlockComponentModel } from "@/app/store/block-component-registry";
 import { personActedInPage } from "@/app/store/focusManager";

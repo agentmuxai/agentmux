@@ -77,7 +77,7 @@ vi.mock("@/app/workspace/window-tab-visibility", () => ({ keepInactiveTabsLaidOu
 let startScreen = false;
 vi.mock("@/app/store/empty-tab-setting", () => ({ emptyTabStartOn: () => startScreen }));
 
-import { asAgentsCommand } from "./filling-tab";
+import { asAgentsCommand } from "./agent-command";
 import { draftOf, endTyping } from "@/app/store/tab-draft";
 
 import { createTab } from "./tab-actions";

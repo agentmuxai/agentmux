@@ -41,7 +41,7 @@ vi.mock("@/app/store/command-registry", () => ({ commandRegistry: { run: vi.fn((
 
 import { caretInBlock, escapeWouldAnswer, focusPaneForApi, installShortcutApi, keyCommands, OPERATOR_PROMPT_OPEN, PERSONS_OWN_KEYS, operatorPromptOpen } from "./keymodel-dispatch";
 import { commandRegistry } from "@/app/store/command-registry";
-import { forAnAgent } from "@/app/store/filling-tab";
+import { forAnAgent } from "@/app/store/agent-command";
 import { keepUnsavedFromAgents } from "@/app/view/editor/editor-unsaved-reveal";
 
 /** A pane element for `blockId` with a focusable input inside. */
