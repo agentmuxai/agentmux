@@ -109,5 +109,9 @@ describe("closedWindowLabel", () => {
         expect(closedWindowLabel("Wizzy", 0)).toBe("Wizzy");
         expect(closedWindowLabel("  ", 0)).toBe("Window");
         expect(closedWindowLabel("", 2)).toBe("Window · 2 agents running");
+        // No name: what is in it, so a person can tell what they delete.
+        expect(closedWindowLabel("", 0, "GitHub", 3)).toBe("GitHub +2");
+        expect(closedWindowLabel("", 1, "Kira", 1)).toBe("Kira · 1 agent running");
+        expect(closedWindowLabel("Wizzy", 0, "GitHub", 3)).toBe("Wizzy");
     });
 });

@@ -83,6 +83,9 @@ async fn a_closed_window_is_listed_with_its_parked_agents_counted() {
     let state = &t.state;
     let panes = block_ids(state, &t.other.workspaceid).len();
     assert!(panes > 0);
+    let mut named = state.mstore.get::<Block>(&t.agent).unwrap().unwrap();
+    named.meta.insert("frame:title".to_string(), json!("Kira"));
+    state.mstore.update(&mut named).unwrap();
 
     close(state, &t.other.oid).await;
 
@@ -94,6 +97,7 @@ async fn a_closed_window_is_listed_with_its_parked_agents_counted() {
     assert_eq!(listed[0]["panes"], json!(panes), "the parked agent is still one of its panes");
     assert_eq!(listed[0]["agents"], json!(["ag-only"]));
     assert_eq!(listed[0]["running"], 1, "its agent keeps running");
+    assert_eq!(listed[0]["first"]["title"], "Kira", "the parked agent names it");
 
     assert!(rpc(state, "TakeClosedWindow", vec![json!(t.other.workspaceid)]).await.success);
     assert_eq!(in_tab(state, &t.agent).await.as_deref(), Some(t.tab.as_str()));

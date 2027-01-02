@@ -99,9 +99,11 @@ export function createWindowSlots() {
     };
 }
 
-/** What a closed window's row says: its name and how many of its agents are running without it, "Wizzy · 4 agents running". */
-export function closedWindowLabel(name: string, running: number): string {
-    const shown = name.trim() || "Window";
+/** What a closed window's row says: its name and how many of its agents are running without it, "Wizzy · 4 agents
+ *  running". One with no name says what is in it: its first pane and how many more, "GitHub +2". */
+export function closedWindowLabel(name: string, running: number, first = "", panes = 0): string {
+    const inside = first && panes > 1 ? `${first} +${panes - 1}` : first;
+    const shown = name.trim() || inside || "Window";
     if (running <= 0) return shown;
     return `${shown} · ${running} ${running === 1 ? "agent" : "agents"} running`;
 }
