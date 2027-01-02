@@ -71,6 +71,12 @@ export function parsePss(text) {
     return m ? Number(m[1]) * 1024 : null;
 }
 
+/** The SwapPss line of smaps_rollup in bytes: the process's fair share of what was moved to swap; null when there is none. */
+export function parseSwap(text) {
+    const m = /^SwapPss:\s+(\d+) kB/m.exec(text ?? "");
+    return m ? Number(m[1]) * 1024 : null;
+}
+
 /** The busy share of the processor between two readings of the first line of /proc/stat; null when they cannot be compared. */
 export function busyBetween(before, after) {
     const sum = (line) => {
@@ -101,7 +107,11 @@ export function createLinuxDriver({ proc = realProc, exec = execProgram, now = (
             if (!stat) continue; // gone already
             const exe = proc.exe(pid) ?? "";
             const row = { pid, ppid: stat.ppid, name: exe ? basename(exe.replace(/ \(deleted\)$/, "")) : stat.comm, exe, startedAt: base + Math.ceil(((stat.startTicks + 1) * 1000) / CLK_TCK) };
-            if (memory) row.privateBytes = parsePss(proc.read(pid, "smaps_rollup"));
+            if (memory) {
+                const rollup = proc.read(pid, "smaps_rollup");
+                row.privateBytes = parsePss(rollup);
+                row.swapBytes = parseSwap(rollup); // beside the PSS, which leaves out what was moved to swap
+            }
             out.push(row);
         }
         return out;
