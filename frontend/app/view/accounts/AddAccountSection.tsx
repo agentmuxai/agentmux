@@ -8,6 +8,7 @@
 
 import { Button, CloseButton } from "@/app/element/ui";
 import { RpcApi } from "@/app/store/rpc-api";
+import { accountSignInOffered } from "@/app/store/server-caps";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { AccountForm } from "@/app/view/identity/identity-account-form";
 import type { AccountKind, IdentityViewModel } from "@/app/view/identity/identity-model";
@@ -87,6 +88,9 @@ export function AddAccountSection(props: {
             .catch(() => {});
     }
 
+    // A cloud workspace can't connect GitHub yet, by the App or by a token: offer neither.
+    const notHere = () => tile.id === "github" && !accountSignInOffered();
+
     let openedForm = false;
     const pick = (picked: AuthMode) => {
         if (!(tile.signIn && picked === "oauth")) {
@@ -119,14 +123,14 @@ export function AddAccountSection(props: {
             </Show>
             <Show when={tile.id === "github"}>
                 <div class="accounts-add-status">
-                    <p>{githubStatusLine(model.accountsByProvider().get("github") ?? [], ghAgentHere())}</p>
+                    <p>{notHere() ? t("signin.github.workspaceUnavailable") : githubStatusLine(model.accountsByProvider().get("github") ?? [], ghAgentHere())}</p>
                 </div>
             </Show>
-            <Show when={guide}>{(g) => <ProviderGuideInside guide={g()} />}</Show>
+            <Show when={!notHere() && guide}>{(g) => <ProviderGuideInside guide={g()} />}</Show>
             <Show when={google}>
                 <GoogleConnectChoice onClose={() => props.onClose()} onService={setService} link={props.link} />
             </Show>
-            <Show when={!google && tile.id !== "agentmux" && tile.authModes.length > 0 && mode() === null}>
+            <Show when={!google && !notHere() && tile.id !== "agentmux" && tile.authModes.length > 0 && mode() === null}>
                 <ModeChooser modes={tile.authModes} label={labelFor} onPick={pick} />
             </Show>
             <Show when={signInProvider()}>
@@ -144,7 +148,7 @@ export function AddAccountSection(props: {
             <Show when={mode() !== null && !signInProvider() && model.formOpenAtom() && !model.editingAccountAtom()}>
                 <AccountForm model={model} inline />
             </Show>
-            <Show when={guide}>{(g) => <ProviderGuideDetails guide={g()} />}</Show>
+            <Show when={!notHere() && guide}>{(g) => <ProviderGuideDetails guide={g()} />}</Show>
         </div>
     );
 }
