@@ -28,6 +28,9 @@ export const emptyTabStartOn = (): boolean => (atoms.settingsAtom() as Record<st
 // Kept for the life of the window, so a later tab draws at once with what the last one read.
 const [agents, setAgents] = createSignal<AgentDefinition[]>();
 
+/** The agents as last read; empty until then. */
+export const knownAgents = (): AgentDefinition[] => agents() ?? [];
+
 export async function loadForeman(): Promise<void> {
     try {
         setAgents((await RpcApi.ListAgentDefinitionsCommand(TabRpcClient)) ?? []);

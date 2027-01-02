@@ -91,6 +91,52 @@
     }
 }
 
+.start-pickup {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    max-width: 520px;
+
+    // The text wraps at any width: a wait must never be hidden.
+    .start-row {
+        flex-wrap: wrap;
+
+        .start-row-name {
+            min-width: 0;
+        }
+
+        .start-row-note {
+            display: block;
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+    }
+
+    .start-row--waiting {
+        border-color: var(--warning-line-strong);
+
+        i,
+        .start-row-note {
+            color: var(--warning-text-color);
+        }
+    }
+}
+
+.start-heading {
+    margin: 0;
+    align-self: flex-start;
+    font-size: var(--text-base);
+    font-weight: 600;
+}
+
+.start-row-time {
+    margin-left: auto;
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+}
+
 .start-two {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -215,5 +261,11 @@
 
     .start-two {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    // Name and time on the first line, what it is doing under them.
+    .start-pickup .start-row .start-row-note {
+        order: 1;
+        flex-basis: 100%;
     }
 }

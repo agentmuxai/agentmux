@@ -10786,6 +10786,12 @@
     "emptyTab.terminal": "Terminal",
     "emptyTab.browser": "Browser",
     "emptyTab.hide": "Don't show this on new tabs",
+    "emptyTab.pickUp": "Pick up again",
+    "emptyTab.waiting": "Waiting for you",
+    "emptyTab.waitingWhat": "Waiting for you: {{what}}",
+    "emptyTab.working": "Working",
+    "emptyTab.now": "now",
+    "emptyTab.moreWaiting": "{{count}} more waiting for you",
     "settings.appearance.emptyTab.label": "Start screen on new tabs",
     "settings.appearance.emptyTab.description": "An empty tab offers a box for the foreman and ways to start. Off, it shows the logo and the version",
     "firstStart.copyDetails": "Copy details"

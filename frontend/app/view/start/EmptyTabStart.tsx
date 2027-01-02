@@ -30,6 +30,7 @@ import {
     signInForeman,
 } from "./empty-tab";
 import { CHOICES } from "./first-start";
+import { PickUp } from "./PickUp";
 import { StartColumn } from "./StartColumn";
 
 /** Words not yet delivered, by tab: kept while the tab is open, gone with a restart. */
@@ -175,6 +176,7 @@ export function EmptyTabStart(props: { tabId: string; identity: JSX.Element }): 
                     </Button>
                 </Match>
             </Switch>
+            <PickUp />
         </StartColumn>
     );
 }
