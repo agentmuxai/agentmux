@@ -12,6 +12,8 @@ import { revealInStrip, STRIP_EDGE_FADE_PX } from "@/app/element/strip-reveal";
 import { scaledMs, shouldReduceMotion } from "@/app/motion/motion";
 import { mergeInto } from "@/app/motion/primitives";
 import { DURATION_BASE_MS, DURATION_MODERATE_MS } from "@/app/motion/tokens";
+import { holdsTypedText } from "@/app/view/editor/editor-unsaved";
+import { blockHoverPanels } from "@/app/drag/drag-session";
 import { findExpandedMergeTargets, findMinimizeMergeTarget } from "./layoutMinimizeMerge";
 import type { LayoutModel } from "./layoutModel";
 import { findNode, findNodeByBlockId } from "./layoutNode";
@@ -23,8 +25,8 @@ import { effectiveStack, moveBlocksInStack } from "./layoutStack";
  * expanded panes (`findExpandedMergeTargets`: the nearest first, one tab each in strip order, round
  * again). The tabs are appended to the end of each target's strip, inactive (the target's own tab keeps
  * showing), and the emptied pane is removed as a move (its space goes to the other panes, as for a
- * minimize). Returns false, touching nothing, when there is no target or the first move could not be
- * applied, so the caller minimizes as before.
+ * minimize). Returns false, touching nothing, when there is no target, a tab holds typed text that a move
+ * would lose, or the first move could not be applied, so the caller minimizes as before (a header chip).
  */
 export function mergeIntoNeighbour(model: LayoutModel, nodeId: string): boolean {
     const root = model.treeState.rootNode;
@@ -32,10 +34,12 @@ export function mergeIntoNeighbour(model: LayoutModel, nodeId: string): boolean 
     const targets = chip ? [chip] : findExpandedMergeTargets(root, nodeId);
     const node = root && findNode(root, nodeId);
     if (!node?.data || targets.length === 0 || targets.some((t) => !t.data)) return false;
+    if (effectiveStack(node.data).some(holdsTypedText)) return false;
     const deals = dealOut(effectiveStack(node.data), targets.map((t) => t.data!.blockId));
     const reduceMotion = shouldReduceMotion("transition");
     const from = reduceMotion ? undefined : pillRects(node.data.blockId, [...deals.values()].flat());
     // The nearest pane's deal goes last, so the focus the last move leaves is where the first tab went.
+    blockHoverPanels();
     let any = false;
     for (const [targetBlockId, ids] of [...deals].reverse()) {
         const moved = moveBlocksInStack(model, ids, targetBlockId);

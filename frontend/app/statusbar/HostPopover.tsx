@@ -164,8 +164,8 @@ const HostPopover = (): JSX.Element => {
                 aria-expanded={popoverOpen()}
                 onClick={handleClick}
             >
-                <span class="status-hostname">
-                    {getHostName()}
+                <span class="status-hostname sb" data-field="host">
+                    <span class="sb-l">{getHostName()}</span>
                 </span>
                 {/* Always one of several states (ConnectIndicators.tsx). */}
                 <LanDiamond indicator={lanIndicator()} />

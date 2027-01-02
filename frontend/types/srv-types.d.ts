@@ -881,6 +881,8 @@ declare global {
         "factory:new"?: string | null;
         /** One-shot: open the Factory pane on the always-reachable type list ("Set up a factory"), cleared once shown. */
         "factory:setup"?: string | null;
+        /** One-shot: show this factory's tasks on the Factory pane's Work tab (the status bar's "and N more"), cleared once read. */
+        "factory:workOf"?: string | null;
         /** A Kanban task to open in the drawer, set by a link from elsewhere (a Swarm row's task chip) and cleared once opened. Read by the Kanban pane. */
         "kanban:open"?: string | null;
         /** The Kanban pane shows one lane per repository. */
@@ -902,6 +904,9 @@ declare global {
         // lose; ForkProviderFallbackBanner (agent-view.tsx) reads it.
         // SPEC_AGENT_QUICK_FORK_NEW_TAB_2026_08_21.md §4.4.
         "quickfork:noHistoryFallback"?: boolean;
+        // Why a fork's pane lacks its parent's history, and the fork it is about
+        // (quick-fork.ts; ForkProviderFallbackBanner reads it).
+        "quickfork:historyNotCopied"?: { agentId: string; reason: string } | null;
         // The client's: the open workspace (a named set of windows), its name,
         // and which older copy a launch had to open, if one
         // (srv `user_workspace.rs`, SPEC_WORKSPACES_2026_10_23.md).

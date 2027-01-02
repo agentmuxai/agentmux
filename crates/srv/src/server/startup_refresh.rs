@@ -50,7 +50,7 @@ pub(crate) enum Refresh {
     Written,
     /// The file already holds exactly this text, so nothing was written.
     Current,
-    /// Not a Claude agent: the other providers' files are never overwritten once they exist.
+    /// Not a Claude agent: its file is renewed when it starts (`startup_file_at_start.rs`).
     NotClaude,
     /// No folder on the pane, or no startup file of AgentMux's in it: a user's own project is left as it is.
     NotOurs,
@@ -71,7 +71,7 @@ impl Refresh {
 /// Starts the watcher.
 pub(crate) fn start(state: AppState) {
     let told = state.clone();
-    crate::backend::reactive::held_notes::set_before_take(move |block_id| super::factory_rules_notes::before_message(&told, block_id));
+    crate::backend::reactive::held_notes::set_before_take(move |block_id| before_message(&told, block_id));
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(CHECK_EVERY);
         let mut pass = Pass::default();
@@ -92,6 +92,12 @@ pub(crate) fn start(state: AppState) {
             }
         }
     });
+}
+
+/// Holds the notes that are due only now, as a message is about to be given to the agent in `block_id`.
+pub(crate) fn before_message(state: &AppState, block_id: &str) {
+    super::factory_rules_notes::before_message(state, block_id);
+    super::left_running_note::before_message(state, block_id);
 }
 
 /// What the watcher keeps between checks.

@@ -21,6 +21,22 @@ fn turn(turn_id: i64, started: i64, ended: Option<i64>, end: Option<&str>, cost:
         cost_usd: cost,
         output_tokens: 120,
         steps: 3,
+        refused: None,
+    }
+}
+
+/// A turn the harness refused ends the run as failed, with why.
+#[test]
+fn a_refused_turn_does_not_end_its_run_as_done() {
+    let mut refused = turn(1_001, 1_001, Some(9_000), Some("completed"), 0.0);
+    refused.refused = Some("Not signed in".into());
+    let end = on_turn(&mut armed(1_000), &refused);
+    let Some(Effect::Finish { infra: status, summary, .. }) = end.last() else { panic!("{end:?}") };
+    assert_eq!((*status, summary.as_str()), (infra::ERROR, "not finished: Not signed in"));
+    // Never the whole run again: not for the sign-in, the account or the limit, nor for a why that reads as transient.
+    for why in ["Not signed in", "Not authenticated", "Account refused", "Usage limit reached", "Overloaded"] {
+        let run = JobRun { infra: (*status).to_string(), links: serde_json::json!({ "refused": why }), ..Default::default() };
+        assert!(!policy::infra_retryable(&run), "{why}");
     }
 }
 
@@ -41,7 +57,7 @@ fn a_turn_the_fire_started_is_bound_whole_and_ends_with_its_cost() {
         vec![Effect::Finish {
             infra: infra::OK,
             cost: Some(RunCost { cost_usd: 0.3, cost_known: true, output_tokens: 120, steps: 3 }),
-            summary: ""
+            summary: String::new()
         }]
     );
 }
@@ -209,8 +225,12 @@ fn rig() -> Rig {
 }
 
 fn rig_on(dir: tempfile::TempDir, store: Arc<Store>) -> Rig {
+    rig_with(dir, store, None)
+}
+
+fn rig_with(dir: tempfile::TempDir, store: Arc<Store>, mstore: Option<Arc<Store>>) -> Rig {
     let broker = Arc::new(Broker::new());
-    let ledger = RunLedger::new(store.clone(), None, broker.clone());
+    let ledger = RunLedger::new(store.clone(), mstore, broker.clone());
     ledger.install_jobs(store.clone());
     let sched = CronScheduler::new(Some(store.clone()), reqwest::Client::new(), String::new(), String::new(), broker.clone());
     sched.install_runs(ledger.clone());
@@ -526,6 +546,240 @@ async fn latest_keeps_one_pending_fire_and_delivers_it_once() {
     let r2 = rig.store.job_run_get(&second).unwrap().unwrap();
     assert_eq!(r2.state, state::RUNNING);
     assert_eq!(rig.fire_count("j-latest"), 1, "a delivered pending fire counts");
+}
+
+/// A job whose drone's message is kept at each fire, as `jekt_queued` keeps it.
+fn kept_job(id: &str) -> (Rig, crate::backend::storage::cron::CronJob) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap());
+    let rig = rig_with(dir, store, Some(Arc::new(Store::open_in_memory().unwrap())));
+    let mut job = test_job(id, "", "AgentY", "uid-y", "uid-creator");
+    job.action_kind = "drone".to_string();
+    let ledger = rig.sched.runs().unwrap().clone();
+    rig.sched.install_actions(Arc::new(move |_, run_id| {
+        ledger.message_kept(&run_id, None);
+        Box::pin(async { crate::backend::cron::ActionOutcome::MessageHeld })
+    }));
+    (rig, job)
+}
+
+fn said(rig: &Rig, run_id: &str) -> (String, String, bool) {
+    let run = rig.store.job_run_get(run_id).unwrap().unwrap();
+    (run.state, run.reason, run.ended_at_ms.is_some())
+}
+
+fn waiting() -> (String, String, bool) {
+    (state::PENDING.to_string(), reason::HELD.to_string(), false)
+}
+
+/// A run whose message is with its agent runs: no answer of the delivery ends it, which would send it twice. Given back
+/// it waits, and a run that is over sends nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_message_is_the_holds_to_decide_and_an_ended_run_sends_none() {
+    use crate::backend::cron::{FireOutcome, HeldSend, MissReason};
+    let (rig, job) = kept_job("j-kept");
+    rig.store.cron_create(&job).unwrap();
+    let id = rig.sched.run_now(&job, "operator").await.run_id.unwrap();
+    let ledger = rig.sched.runs().unwrap();
+    let running = (state::RUNNING.to_string(), String::new(), false);
+
+    for outcome in [FireOutcome::Failed { error: "refused".to_string() }, FireOutcome::Missed { reason: MissReason::TargetStopped }] {
+        ledger.record_delivery(&id, &job, &outcome, true, 0);
+        let run = rig.store.job_run_get(&id).unwrap().unwrap();
+        ledger.record_pending_delivery(&run, &outcome, 0);
+        assert_eq!(said(&rig, &id), running, "{outcome:?}");
+    }
+    rig.sched.message_returned(&id);
+    assert_eq!(said(&rig, &id), waiting());
+
+    ledger.message_stopped(&id);
+    assert_eq!(rig.sched.held_send(&id), HeldSend::Dropped);
+}
+
+/// The sweep asks about a run it listed as waiting and the replay has sent meanwhile: that ends nothing, paused or not.
+#[tokio::test(flavor = "multi_thread")]
+async fn asking_about_a_run_whose_message_is_with_its_agent_changes_nothing() {
+    use crate::backend::cron::HeldSend;
+    let (rig, job) = kept_job("j-asked");
+    rig.store.cron_create(&job).unwrap();
+    let id = rig.sched.fire(&job, Slot::Scheduled(agentmux_common::time::now_ms())).await.run_id.unwrap();
+    rig.store.cron_set_enabled("j-asked", false).unwrap();
+
+    assert_eq!(rig.sched.held_send(&id), HeldSend::Go);
+    assert_eq!(said(&rig, &id), (state::RUNNING.to_string(), String::new(), false));
+}
+
+/// Two runs of one job, both with the agent, both given back: the job keeps one waiting copy, the first.
+#[tokio::test(flavor = "multi_thread")]
+async fn of_two_overlapping_messages_given_back_one_waits() {
+    let (rig, job) = kept_job("j-both");
+    rig.store.cron_create(&job).unwrap();
+    let now = agentmux_common::time::now_ms();
+    let run = |slot| {
+        let Begin::Run(id) = rig.ledger.begin_cron(&job, TRIGGER_SCHEDULE, Some(slot), BY_SCHEDULER) else { panic!("no run") };
+        assert!(rig.ledger.message_kept(&id, None));
+        id
+    };
+    let (first, second) = (run(now - 2 * HOUR), run(now - HOUR));
+
+    rig.sched.message_returned(&first);
+    rig.sched.message_returned(&second);
+    assert_eq!(said(&rig, &first), waiting());
+    assert_eq!(said(&rig, &second).0, state::SKIPPED);
+    assert_eq!(rig.store.job_run_get(&second).unwrap().unwrap().reason, reason::OVERLAP);
+}
+
+/// A one-time job paused while its message is with the agent: given back, it is not sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_time_job_paused_meanwhile_is_not_sent_again() {
+    let (rig, mut job) = kept_job("j-once");
+    job.trigger_kind = crate::backend::jobs::definition::trigger_kind::ONCE.to_string();
+    rig.store.cron_create(&job).unwrap();
+    let id = rig.sched.fire(&job, Slot::Scheduled(agentmux_common::time::now_ms())).await.run_id.unwrap();
+
+    rig.sched.runs().unwrap().end_waiting_on_pause(&job);
+    assert_eq!(said(&rig, &id).0, state::RUNNING, "with the agent");
+    rig.sched.message_returned(&id);
+    let run = rig.store.job_run_get(&id).unwrap().unwrap();
+    assert_eq!((run.reason.as_str(), run.ended_at_ms.is_some()), (reason::PAUSED, true));
+}
+
+/// A run whose message is held waits for it: no other slot sends a copy, and the run ends with the message, missed when
+/// the hold dropped it, so the job is not left waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_with_a_held_message_blocks_later_slots_until_the_message_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap());
+    let mstore = Arc::new(Store::open_in_memory().unwrap());
+    let rig = rig_with(dir, store, Some(mstore.clone()));
+    let mut job = test_job("j-held", "", "AgentY", "uid-y", "uid-creator");
+    job.expression = "0 * * * *".to_string();
+    job.action_kind = "drone".to_string();
+    rig.store.cron_create(&job).unwrap();
+    rig.sched.install_actions(Arc::new(|_, _| Box::pin(async { crate::backend::cron::ActionOutcome::MessageHeld })));
+    let now = agentmux_common::time::now_ms();
+    let slot = now - now % HOUR;
+
+    let first = rig.sched.fire(&job, Slot::Scheduled(slot - 2 * HOUR)).await.run_id.unwrap();
+    assert!(rig.sched.fire(&job, Slot::Scheduled(slot - HOUR)).await.run_id.is_none(), "one copy waits");
+    // The hold has no such message and never delivered it.
+    rig.sched.deliver_pending().await;
+    let run = rig.store.job_run_get(&first).unwrap().unwrap();
+    assert_eq!((run.state.as_str(), run.reason.as_str()), (state::MISSED, reason::EXPIRED));
+
+    let second = rig.sched.fire(&job, Slot::Scheduled(slot)).await.run_id.expect("the job runs again");
+    let delivered = crate::backend::storage::jekt_seen::DELIVERED_HELD;
+    let secs = agentmux_common::time::now_secs();
+    mstore.jekt_seen_record(delivered, "uid-y", &second, secs + 3_600, secs).unwrap();
+    rig.sched.deliver_pending().await;
+    let run = rig.store.job_run_get(&second).unwrap().unwrap();
+    assert!(run.state != state::PENDING && run.state != state::MISSED, "it landed: {}", run.state);
+    assert_eq!(rig.fire_count("j-held"), 1, "counted when it lands, not when it was held");
+    rig.sched.held_landed(&second, "b1", 0);
+    assert_eq!(rig.fire_count("j-held"), 1, "told twice of one message, counted once");
+
+    // Run now, held and then landed, is none of the schedule's fires.
+    let manual = rig.sched.run_now(&job, "operator").await.run_id.unwrap();
+    mstore.jekt_seen_record(delivered, "uid-y", &manual, secs + 3_600, secs).unwrap();
+    rig.sched.deliver_pending().await;
+    assert_ne!(rig.store.job_run_get(&manual).unwrap().unwrap().state, state::PENDING);
+    assert_eq!(rig.fire_count("j-held"), 1);
+
+    // Paused while its message is held: taken back, neither sent nor missed.
+    let third = rig.sched.fire(&job, Slot::Scheduled(slot + HOUR)).await.run_id.unwrap();
+    rig.store.cron_set_enabled("j-held", false).unwrap();
+    assert_eq!(rig.sched.held_send(&third), crate::backend::cron::HeldSend::Dropped);
+    let run = rig.store.job_run_get(&third).unwrap().unwrap();
+    assert_eq!((run.reason.as_str(), run.ended_at_ms.is_some()), (reason::PAUSED, true));
+    let counted = rig.store.cron_get("j-held").unwrap().unwrap();
+    assert_eq!((counted.missed_count, counted.last_miss_reason.as_str()), (1, reason::EXPIRED), "only the dropped one before");
+
+    // An event job keeps one waiting copy too.
+    let mut on_event = job.clone();
+    on_event.id = "j-held-event".to_string();
+    on_event.trigger_kind = crate::backend::jobs::definition::trigger_kind::EVENT.to_string();
+    rig.store.cron_create(&on_event).unwrap();
+    let event = |id: &str| crate::backend::cron::JobEvent { id: id.to_string(), source: "app".to_string(), input: serde_json::Value::Null };
+    assert!(rig.sched.fire_event(&on_event, event("e1")).await.run_id.is_some());
+    assert!(rig.sched.fire_event(&on_event, event("e2")).await.run_id.is_none(), "one copy waits");
+
+    // Two delayed events, both taken before either was held: still one copy.
+    let mut delayed = on_event.clone();
+    delayed.id = "j-held-delayed".to_string();
+    delayed.trigger_event = serde_json::json!({ "delay": 1 });
+    rig.store.cron_create(&delayed).unwrap();
+    let mut runs = Vec::new();
+    for id in ["d1", "d2"] {
+        let run = rig.sched.fire_event(&delayed, event(id)).await.run_id.unwrap();
+        rig.store.job_run_add_links(&run, &serde_json::json!({ "due_at_ms": 0 })).unwrap();
+        runs.push(run);
+    }
+    rig.sched.run_policy_pass().await;
+    rig.sched.run_policy_pass().await;
+    let of = |id: &str| rig.store.job_run_get(id).unwrap().unwrap();
+    let got: Vec<_> = runs.iter().map(|id| (of(id).state, of(id).reason)).collect();
+    let one_waits = [(state::PENDING.to_string(), reason::HELD.to_string()), (state::SKIPPED.to_string(), reason::OVERLAP.to_string())];
+    assert_eq!(got, one_waits);
+}
+
+/// A message another computer holds went from here: the run ends saying so, is not retried, and is no miss or failure.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_passed_to_another_computer_is_not_a_miss() {
+    let rig = rig();
+    let mut job = test_job("j-passed", "", "AgentY", "uid-y", "uid-creator");
+    job.expression = "0 * * * *".to_string();
+    job.action_kind = "drone".to_string();
+    job.policy.retries = 2;
+    rig.store.cron_create(&job).unwrap();
+    rig.sched.install_actions(Arc::new(|_, _| Box::pin(async { crate::backend::cron::ActionOutcome::MessagePassedOn })));
+    let now = agentmux_common::time::now_ms();
+    let run = rig.sched.fire(&job, Slot::Scheduled(now - now % HOUR)).await.run_id.unwrap();
+    let run = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert_eq!((run.reason.as_str(), run.ended_at_ms.is_some()), (reason::PASSED_ON, true));
+    assert!(!crate::backend::jobs::verdict::run_failed(&run), "no incident for a message that may still arrive");
+    assert!(run.links["retried_by"].is_null(), "a retry would send a second copy");
+    let job = rig.store.cron_get("j-passed").unwrap().unwrap();
+    assert_eq!((job.missed_count, job.fire_count), (0, 1));
+}
+
+/// A held run runs from when its delivery started, so a turn that ended before that isn't taken for its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_landed_held_run_starts_with_its_delivery() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap());
+    let rig = rig_with(dir, store, Some(Arc::new(Store::open_in_memory().unwrap())));
+    let mut job = test_job("j-held-start", "", "AgentY", "uid-y", "uid-creator");
+    job.action_kind = "drone".to_string();
+    rig.store.cron_create(&job).unwrap();
+    rig.sched.install_actions(Arc::new(|_, _| Box::pin(async { crate::backend::cron::ActionOutcome::MessageHeld })));
+    let run = rig.sched.run_now(&job, "operator").await.run_id.unwrap();
+    let delivery_started = agentmux_common::time::now_ms() - 50;
+    rig.sched.held_landed(&run, "b1", delivery_started);
+    assert_eq!(rig.store.job_run_get(&run).unwrap().unwrap().started_at_ms, delivery_started);
+}
+
+/// A one-time job given another time takes back what it held for the old one, so the new one is sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_one_time_message_gives_way_to_the_new_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap());
+    let rig = rig_with(dir, store, Some(Arc::new(Store::open_in_memory().unwrap())));
+    let now = agentmux_common::time::now_ms();
+    let slot = now - now % HOUR;
+    let mut job = test_job("j-once-held", "", "AgentY", "uid-y", "uid-creator");
+    job.trigger_kind = crate::backend::jobs::definition::trigger_kind::ONCE.to_string();
+    job.once_at_ms = Some(slot - HOUR);
+    job.action_kind = "drone".to_string();
+    rig.store.cron_create(&job).unwrap();
+    rig.sched.install_actions(Arc::new(|_, _| Box::pin(async { crate::backend::cron::ActionOutcome::MessageHeld })));
+
+    let old = rig.sched.fire(&job, Slot::Scheduled(slot - HOUR)).await.run_id.unwrap();
+    job.once_at_ms = Some(slot);
+    let new = rig.sched.fire(&job, Slot::Scheduled(slot)).await.run_id.expect("the new time sends");
+    let old = rig.store.job_run_get(&old).unwrap().unwrap();
+    assert_eq!((old.reason.as_str(), old.ended_at_ms.is_some()), (reason::EXPIRED, true));
+    let new = rig.store.job_run_get(&new).unwrap().unwrap();
+    assert_eq!((new.state.as_str(), new.reason.as_str(), new.ended_at_ms), (state::PENDING, reason::HELD, None));
 }
 
 /// A `drone` job's pending fire goes back through the job's action, never the row's own target and prompt, and one

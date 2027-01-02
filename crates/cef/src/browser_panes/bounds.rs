@@ -750,6 +750,22 @@ impl BrowserPaneManager {
         queue(state, window_label, rects, base, order, Waiter::Channel(tx));
         let _ = tokio::time::timeout(APPLY_WAIT, applied).await;
     }
+
+    /// Hide every pane of `window_label`, for a window whose own page died. Its panes are native views above that
+    /// page and only the page moves them, so they would stay over the crash page and cover its Reload button. The
+    /// reloaded page sends their rects again.
+    pub(crate) fn hide_window_panes(&self, state: &Arc<AppState>, window_label: &str) {
+        let rects = hidden_rects(state, window_label);
+        if !rects.is_empty() {
+            queue(state, window_label, rects, None, None, Waiter::Channel(oneshot::channel().0));
+        }
+    }
+}
+
+/// What the page sends for panes it isn't showing, for each live pane of `window_label`.
+fn hidden_rects(state: &AppState, window_label: &str) -> Vec<PaneBounds> {
+    let blocks = state.live_browser_pane_blocks_in(window_label).into_iter();
+    blocks.map(|block_id| PaneBounds { block_id, x: 0, y: 0, width: 0, height: 0 }).collect()
 }
 
 wrap_task! {
@@ -786,6 +802,7 @@ fn apply(state: &Arc<AppState>, window_label: &str, rects: &[(PaneBounds, Option
         }
         if let Some(label) = state.live_browser_pane_label(&r.block_id) {
             note_layout_base(&label, *base);
+            super::unmade::note(&label, &r.rect());
             live.push((r, label));
         }
     }
@@ -1073,6 +1090,28 @@ mod tests {
     /// A waiter nobody listens to.
     fn w() -> Waiter {
         Waiter::Channel(oneshot::channel().0)
+    }
+
+    #[test]
+    fn a_dead_window_page_hides_that_window_s_panes_and_no_others() {
+        let state = AppState::default();
+        for (block, window) in [("in-main", "main"), ("elsewhere", "floating-1")] {
+            let pending = crate::state::PendingBrowserPaneCreate {
+                url: "about:blank".into(),
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 50,
+                window_label: window.into(),
+            };
+            state.host_dispatch(crate::reducer::HostCommand::TryRegisterBrowserPaneLive {
+                block_id: block.into(),
+                pending: Some(pending),
+            });
+        }
+        let hidden = PaneBounds { block_id: "in-main".into(), x: 0, y: 0, width: 0, height: 0 };
+        assert_eq!(hidden_rects(&state, "main"), vec![hidden]);
+        assert!(hidden_rects(&state, "floating-2").is_empty());
     }
 
     #[test]

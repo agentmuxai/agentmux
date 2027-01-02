@@ -159,10 +159,8 @@ pub(crate) fn create_from_template_linked(
         tracing::warn!(agent = %new_def.id, error = %e, "agentdefcreatefromtemplate: the stub instance failed; the agent appears at its first launch");
     }
 
-    // A new agent has not introduced itself: its first message from the person carries the introduction (`backend::agent_intro`).
-    // Best-effort: without the row the agent only skips its introduction.
-    if let Err(e) = mstore.agent_intro_set_pending(&new_def.id, agentmux_common::time::now_ms()) {
-        tracing::warn!(agent = %new_def.id, error = %e, "agentdefcreatefromtemplate: couldn't list the new agent for its introduction");
+    if !cmd.greeted.unwrap_or(false) {
+        list_for_introduction(mstore, &new_def.id);
     }
 
     broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
@@ -180,6 +178,14 @@ pub(crate) fn create_from_template_linked(
         "agentdefcreatefromtemplate: cloned template into user agent"
     );
     Ok(resp)
+}
+
+/// A new agent has not introduced itself: its first turn carries the introduction (`backend::agent_intro`).
+/// Best-effort: without the row the agent only skips it.
+fn list_for_introduction(mstore: &Store, agent_id: &str) {
+    if let Err(e) = mstore.agent_intro_set_pending(agent_id, agentmux_common::time::now_ms()) {
+        tracing::warn!(agent = %agent_id, error = %e, "agentdefcreatefromtemplate: couldn't list the new agent for its introduction");
+    }
 }
 
 /// The name as stored: trimmed, non-empty, at most 200 characters.

@@ -323,6 +323,75 @@ async fn a_message_waiting_for_a_process_that_outlives_the_result_is_announced_w
     wait_done(&ctrl).await;
 }
 
+/// A held message takes its turn in the queue among live ones, and says it is written only when its prompt reaches the CLI.
+#[tokio::test]
+async fn a_held_message_queued_behind_a_turn_says_written_only_when_its_own_turn_starts() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let fake = FakeDocker::start().await;
+    fake.script((0..4).map(|_| Turn::says(&[INIT, RESULT_OK], 0)).collect());
+    let ctrl = controller(&unique("blk"), None);
+    let (cm, name) = (fake.manager(), unique("c"));
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    let held = SubprocessSpawnConfig { record: Some(RecordOrigin::new(origin)), ..config("held") };
+    for turn in [config("running"), config("live one"), held, config("live two")] {
+        ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), turn).unwrap();
+    }
+    assert!(ticket.is_queued());
+    assert_eq!(ticket.end(), None, "queued, not written: its copy stays");
+    wait_for("the held message's turn", || ticket.end() == Some(QueuedEnd::Written)).await;
+    wait_for("the queue to empty", || ctrl.inner.lock().unwrap().pending_messages.is_empty()).await;
+    wait_done(&ctrl).await;
+}
+
+#[tokio::test]
+async fn a_message_whose_turn_the_person_stopped_before_its_cli_ran_is_never_run() {
+    stopped_before_its_cli_ran(|ctrl| {
+        ctrl.send_input(crate::backend::blockcontroller::BlockInputUnion::signal("SIGINT"), None).expect("the stop is accepted");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_message_whose_agent_was_stopped_before_its_cli_ran_is_never_run() {
+    stopped_before_its_cli_ran(|ctrl| {
+        ctrl.end_turn_for_stop();
+        ctrl.stop(false, crate::backend::blockcontroller::STATUS_DONE).expect("the stop is accepted");
+    })
+    .await;
+}
+
+/// `stop` ends a container turn that is still being prepared for another sender's message.
+async fn stopped_before_its_cli_ran(stop: impl Fn(&SubprocessController)) {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd, Undelivered};
+    let fake = FakeDocker::start().await;
+    fake.script((0..2).map(|_| Turn::says(&[INIT, RESULT_OK], 0)).collect());
+    let ctrl = controller(&unique("blk"), None);
+    let ran = Arc::new(AtomicUsize::new(0));
+    startup_counting(&ctrl, &ran, 30_000);
+    let (cm, name) = (fake.manager(), unique("c"));
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    let kept = SubprocessSpawnConfig { record: Some(RecordOrigin::new(origin)), ..config("from an agent") };
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), kept).unwrap();
+    wait_for("the turn to begin", || ctrl.inner.lock().unwrap().kill_tx.is_some()).await;
+
+    stop(&ctrl);
+    assert_eq!(ticket.end(), Some(QueuedEnd::Undelivered(Undelivered::Stopped)), "said before the kill");
+    wait_done(&ctrl).await;
+
+    startup_counting(&ctrl, &ran, 0);
+    ctrl.spawn_container_turn(cm, name, cli(), config("after the stop")).unwrap();
+    wait_for("the next turn", || fake.uploads().len() == 1).await;
+    wait_done(&ctrl).await;
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts, ["after the stop"]);
+}
+
 #[tokio::test]
 async fn a_failed_turn_still_hands_the_container_to_the_message_queued_behind_it() {
     let fake = FakeDocker::start().await;
@@ -2269,7 +2338,9 @@ async fn a_routed_models_turn_costs_what_the_gateway_was_charged() {
         fake.script(vec![Turn::says(&[init, &result], 0)]);
         ctrl.spawn_container_turn(fake.manager(), name.clone(), cli(), config("go")).expect("the turn is accepted");
         // The turn's process has started; its requests reach the gateway before it says what it cost.
+        let until = tokio::time::Instant::now() + Duration::from_secs(10);
         while !ctrl.health_monitor.is_active_turn() {
+            assert!(tokio::time::Instant::now() < until, "the turn was never seen to run");
             tokio::task::yield_now().await;
         }
         spend::record(&agent, &agent, "openrouter", model, &Default::default(), Some(charge), agentmux_common::time::now_ms());

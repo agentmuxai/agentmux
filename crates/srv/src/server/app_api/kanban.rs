@@ -281,12 +281,27 @@ fn list_tasks(
     Ok((rows, stamp, false, false, Some(more), None))
 }
 
-/// The board list only: what Tower's tokens and the share panel read.
+/// The board list only: what Tower's tokens, the share panel and the status bar's Factory item read. `factory` says
+/// which boards have a factory record; it is left out when the records cannot be read, as the rest needs none.
 fn boards_only_answer(work: &Store, boards: &[Board], default_board: Option<String>) -> Value {
-    json!({
-        "boards": boards.iter().map(|b| crate::server::work_boards::board_with_history(work, b)).collect::<Vec<_>>(),
-        "default_board": default_board,
-    })
+    let factories: Option<std::collections::HashSet<String>> = match work.factory_records_list() {
+        Ok(records) => Some(records.into_iter().map(|r| r.board_id).collect()),
+        Err(e) => {
+            tracing::warn!(error = %e, "kanban: factory records not read; the board list leaves `factory` out");
+            None
+        }
+    };
+    let boards: Vec<Value> = boards
+        .iter()
+        .map(|b| {
+            let mut row = crate::server::work_boards::board_with_history(work, b);
+            if let Some(factories) = &factories {
+                row["factory"] = factories.contains(&b.id).into();
+            }
+            row
+        })
+        .collect();
+    json!({ "boards": boards, "default_board": default_board })
 }
 
 /// The Needs-you counts only: regular needs by board plus the unavailable-holder groups an episode can cover, and the
@@ -453,7 +468,27 @@ fn list_agent_colors(mstore: &Store, tasks: &[BoardTask], regs: &[AgentRegistrat
     agent_colors
 }
 
+/// The Epics view's own read, so that a board that loads never hides epics that didn't.
+async fn list_epics(state: &AppState) -> Result<Value, String> {
+    let (work, mstore) = (state.work_store.clone(), state.mstore.clone());
+    tokio::task::spawn_blocking(move || {
+        let mut read = crate::server::work_epics::person_list(&work)?;
+        // An owner's colour, running or not: the board carries colours only for the agents on its tasks.
+        for epic in read["epics"].as_array_mut().into_iter().flatten() {
+            if let Some(color) = epic["owner_uid"].as_str().and_then(|uid| color_of(&mstore, uid)) {
+                epic["owner_color"] = Value::String(color);
+            }
+        }
+        Ok(read)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
+    if data.get("epics_only").and_then(Value::as_bool).unwrap_or(false) {
+        return list_epics(state).await;
+    }
     let regs = state.reactive_handler.list_agents();
     // One board's tasks: the one named, else the default board's. `all` is every board.
     let board_key = data.get("board").and_then(Value::as_str).map(str::trim).filter(|b| !b.is_empty()).map(str::to_string);
@@ -470,6 +505,9 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
     // With `counts_only`: the counted tasks too, for the status bar's open tasks panel.
     let needs_tasks = data.get("needs_tasks").and_then(Value::as_bool).unwrap_or(false);
     let index_only = data.get("index_only").and_then(Value::as_bool).unwrap_or(false);
+    // Each row with the steps it went through, for a timeline, and then finished tasks back to `finished_since`.
+    let with_steps = data.get("steps").and_then(Value::as_bool).unwrap_or(false);
+    let finished_since = data.get("finished_since").and_then(Value::as_i64).filter(|_| with_steps);
     // The board is in the work store; an agent's accounts (below) are in the identity store.
     let (work, identity) = (state.work_store.clone(), state.identity_store.clone());
     let (mstore, id_store) = (state.mstore.clone(), state.id_store.clone());
@@ -480,7 +518,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         if boards_only {
             return Ok(boards_only_answer(&work, &boards, default_board));
         }
-        let states: Vec<Option<AgentState>> = regs.iter().map(|r| agent_state::current_state(&mstore, &r.block_id)).collect();
+        let states: Vec<Option<AgentState>> = regs.iter().map(|r| agent_state::shown_state(&mstore, &r.block_id)).collect();
         if counts_only {
             let limit = LIST_LIMIT * boards.len().clamp(1, 8);
             let cutoff = now - FINISHED_WINDOW_MS;
@@ -497,7 +535,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         // The limit is for one board; every board's answer is as long as the boards need, so a busy board
         // does not push another's open tasks out of the counts.
         let limit = if scope.is_some() { LIST_LIMIT } else { LIST_LIMIT * boards.len().clamp(1, 8) };
-        let cutoff = now - FINISHED_WINDOW_MS;
+        let cutoff = finished_since.unwrap_or(now - FINISHED_WINDOW_MS);
         let scope_id = scope.as_ref().map(|b| b.id.as_str());
         let (mut tasks, stamp, partial, page, finished_more, task_total) = list_tasks(
             &work,
@@ -529,7 +567,10 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
                 .chain(tasks.iter().flat_map(|t| [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()])),
         );
         let colors: Vec<Option<String>> = regs.iter().map(|r| r.uid.as_deref().and_then(|u| color_of(&mstore, u))).collect();
-        let tasks_json = list_tasks_json(&tasks, index_only, &regs, &states, &colors, &unavailable, &names, &accepts);
+        let mut tasks_json = list_tasks_json(&tasks, index_only, &regs, &states, &colors, &unavailable, &names, &accepts);
+        if with_steps {
+            add_steps(&work, &tasks, &mut tasks_json, &step_names(&tasks, &regs, &names), now);
+        }
         let agents = list_agents_json(&regs, &states, &colors, &unavailable, &names);
         let agent_colors = list_agent_colors(&mstore, &tasks, &regs);
         Ok(super::kanban_audit::logged(json!({
@@ -543,6 +584,36 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The steps each task went through (`work_steps.rs`), written first so they reach now. `tasks` and `rows` are in the
+/// same order.
+fn add_steps(work: &Store, tasks: &[BoardTask], rows: &mut [Value], who: &Names, now: i64) {
+    let ids: Vec<String> = tasks.iter().map(|t| t.item.id.clone()).collect();
+    if let Err(e) = work.work_steps_record(&ids, now) {
+        tracing::debug!(error = %e, "kanban: steps not written");
+    }
+    let mut steps = work.work_steps_of(&ids).unwrap_or_default();
+    let mut why = work.autostart_whys().unwrap_or_default();
+    for (t, row) in tasks.iter().zip(rows) {
+        let mut list = json!(steps.remove(&t.item.id).unwrap_or_default());
+        for step in list.as_array_mut().into_iter().flatten() {
+            if let Some(name) = step["who"].as_str().and_then(|id| who.get(id)).cloned() {
+                step["who_name"] = json!(name);
+            }
+        }
+        row["steps"] = list;
+        if let Some(why) = why.remove(&t.item.id) {
+            row["start_why"] = json!(why);
+        }
+    }
+}
+
+/// Agent id to display name, for the agents a task's steps name by id: the open ones, and each task's holder.
+fn step_names(tasks: &[BoardTask], regs: &[AgentRegistration], names: &Names) -> Names {
+    let open = regs.iter().filter_map(|r| Some((r.agent_id.clone(), names.get(r.uid.as_deref()?)?.clone())));
+    let holders = tasks.iter().filter_map(|t| Some((t.item.claimed_by.clone(), names.get(&t.item.claimed_by_uid)?.clone())));
+    open.chain(holders).collect()
 }
 
 /// Where a task's pictures are stored, for the card's thumbnails and the Editor.
@@ -588,8 +659,15 @@ async fn task(state: &AppState, data: &Value) -> Result<Value, String> {
     super::kanban_tokens::mark_not_measured(&state.work_store, &state.mstore, &state.id_store, std::slice::from_mut(&mut t));
     let events = state.work_store.work_events(&t.item.id, 200).map_err(|e| e.to_string())?;
     let accepts = state.work_store.work_recent_accepts(now_ms() - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
-    let names = names_of(&state.mstore, [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()].into_iter());
+    // The open agents too, as the list does: a step can name one that no longer holds the task.
+    let regs = state.reactive_handler.list_agents();
+    let names = names_of(
+        &state.mstore,
+        regs.iter().filter_map(|r| r.uid.as_deref()).chain([t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()]),
+    );
     let mut out = json!({ "task": task_json(&t, None, None, &accepts, &names), "events": events, "media": media_json(&t.item.id, &state.work_store) });
+    let who = step_names(std::slice::from_ref(&t), &regs, &names);
+    add_steps(&state.work_store, std::slice::from_ref(&t), std::slice::from_mut(&mut out["task"]), &who, now_ms());
     let gate_marks = super::factory_gates::marks_of_task(&state.work_store, &t, now_ms());
     if !gate_marks.is_empty() {
         out["gate_marks"] = Value::Array(gate_marks);
@@ -797,7 +875,7 @@ fn assignable(state: &AppState, id: &str) -> bool {
     }
 }
 
-/// Whether this agent's process runs, so a message reaches it.
+/// Whether this agent's process runs. To ask whether a message reaches it, ask `factory_operate::reachable`.
 pub(crate) fn alive(reg: &AgentRegistration) -> bool {
     crate::backend::blockcontroller::get_block_controller_status(&reg.block_id)
         .is_some_and(|s| s.shellprocstatus == crate::backend::blockcontroller::STATUS_RUNNING)
@@ -941,6 +1019,9 @@ pub(crate) async fn act_as(state: &AppState, data: Value, actor: &Actor) -> Resu
     if !actor.is_operator && matches!(req.action.as_str(), "create" | "track") {
         return Err(format!("{}: file a task with Tasks enqueue and take it with claim", req.action));
     }
+    if !actor.is_operator && req.action.starts_with("epic_") {
+        return Err(format!("{}: an agent works with epics through Tasks", req.action));
+    }
     // An agent decides on a task in review through its own routes, which record the agent
     // (and its own work); here the decision would be recorded as the operator's.
     if !actor.is_operator && matches!(req.action.as_str(), "accept" | "send_back") {
@@ -977,6 +1058,8 @@ pub(crate) async fn act_as(state: &AppState, data: Value, actor: &Actor) -> Resu
     let act = act_steps::Act { state, req: &req, actor, regs: &regs, text: &text, now };
     let out: Value = match req.action.as_str() {
         "create" => act.create()?,
+        "epic_create" => act.epic_create()?,
+        "epic_take_out" => act.epic_take_out()?,
         "edit" => act.edit()?,
         "move" => act.move_task()?,
         "start" => act.start().await?,

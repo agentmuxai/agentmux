@@ -144,22 +144,36 @@ describe("buildPaneContextMenu — omit", () => {
 describe("buildPaneContextMenu — a view's tail and the Pin row (the agent conversation)", () => {
     const pin = [{ label: "Pin to window tab" }] as ContextMenuItem[];
     const tail = [{ label: "More" }] as ContextMenuItem[];
+    const moreTail = [{ label: "More", type: "submenu", submenu: [{ label: "Find" }] }] as ContextMenuItem[];
 
     it("without a tail, Pin sits among the pane actions, as it always did", () => {
         const s = shape(buildPaneContextMenu(termBlock, opts({ pinItems: pin })));
         expect(s).toEqual(["Copy", "Paste", "-", "Split", "-", "Pin to window tab", "Close Pane"]);
     });
 
-    it("with a tail, Pin is directly above it as the menu's last two rows, and Close can be left out", () => {
+    it("with a plain tail, Pin remains directly above it, and Close can be left out", () => {
         const s = shape(
             buildPaneContextMenu(agentBlock, opts({ pinItems: pin, tail, onMinimizeToHeader: () => {}, omit: new Set<PaneMenuSection>(["close"]) }))
         );
         expect(s).toEqual(["Copy", "-", "Split", "-", "Minimize to Header", "-", "Pin to window tab", "More"]);
     });
 
+    it("puts Pin at the top of a More submenu, then its separator and rows", () => {
+        const menu = buildPaneContextMenu(agentBlock, opts({ pinItems: pin, tail: moreTail, omit: new Set<PaneMenuSection>(["close"]) }));
+        const more = menu.at(-1)!;
+        expect(shape(menu)).toEqual(["Copy", "-", "Split", "-", "More"]);
+        expect(more.submenu?.map((item) => item.type === "separator" ? "-" : item.label)).toEqual(["Pin to window tab", "-", "Find"]);
+    });
+
     it("keeps More the very last row, below Inspect Element", () => {
-        const s = shape(buildPaneContextMenu(agentBlock, opts({ pinItems: pin, tail, inspectAt: { x: 1, y: 2 }, omit: new Set<PaneMenuSection>(["close"]) })));
-        expect(s.slice(-4)).toEqual(["Inspect Element", "-", "Pin to window tab", "More"]);
+        const menu = buildPaneContextMenu(agentBlock, opts({ pinItems: pin, tail: moreTail, inspectAt: { x: 1, y: 2 }, omit: new Set<PaneMenuSection>(["close"]) }));
+        expect(shape(menu).slice(-3)).toEqual(["Inspect Element", "-", "More"]);
+    });
+
+    it("leaves a More submenu unchanged when there are no pin rows", () => {
+        const tailOnly = [{ label: "More", type: "submenu", submenu: [{ label: "Find" }] }] as ContextMenuItem[];
+        const more = buildPaneContextMenu(agentBlock, opts({ tail: tailOnly, omit: new Set<PaneMenuSection>(["clipboard", "split", "magnify", "close"]) })).at(-1)!;
+        expect(more.submenu?.map((item) => item.type === "separator" ? "-" : item.label)).toEqual(["Find"]);
     });
 
     it("`magnify` drops Minimize to Header, and no separator is left before Close Pane", () => {
@@ -177,9 +191,9 @@ describe("buildPaneContextMenu — a view's tail and the Pin row (the agent conv
 const splitActions = (block: Block) => buildPaneContextMenu(block, opts()).find((i) => i.label === "Split")!.actions!;
 
 describe("the split row", () => {
-    it("is one row with left, right, up and down, each with a picture", () => {
+    it("is one row with up, down, left and right, each with a picture", () => {
         const actions = splitActions(termBlock);
-        expect(actions.map((a) => a.label)).toEqual(["Split Left", "Split Right", "Split Up", "Split Down"]);
+        expect(actions.map((a) => a.label)).toEqual(["Split Up", "Split Down", "Split Left", "Split Right"]);
         expect(actions.every((a) => typeof a.art === "function")).toBe(true);
     });
 });
@@ -273,7 +287,7 @@ describe("buildPaneContextMenu — Paste", () => {
         paste.click!();
         await new Promise((r) => setTimeout(r, 0));
         expect(viewModel.paste).not.toHaveBeenCalled();
-        expect(pushNotification).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+        expect(pushNotification).toHaveBeenCalledWith(expect.objectContaining({ type: "error", message: "Couldn't paste: Failed to open clipboard" }));
     });
 });
 

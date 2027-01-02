@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Atlas pane: the Swarm's agents as a map (docs/specs/SPEC_ATLAS_AGENT_MAP_2026_11_13.md). Agents are nodes, each
- * saying its host in words and wearing a ring in the host's colour (atlas-hosts.ts); a line runs from a lead to the
- * agent that reports to it. The wheel zooms, a drag on the
+ * The Atlas pane: the Swarm's agents as a map (docs/specs/SPEC_ATLAS_AGENT_MAP_2026_11_13.md). Agents are nodes in a
+ * section per computer, or per lead (atlas-frames.tsx); a line runs from a lead to the agent that reports to it, and
+ * from one computer to another only while an agent is pointed at or selected. The wheel zooms, a drag on the
  * background pans, and Refit lays the map out again to best fit the pane and shows all of it
  * (atlas-fitted-map.ts). A node opens a card; the card's Open and Start are the Swarm row's own actions.
  * A box dragged with Shift held (or with Select on) selects the agents it touches, for the Swarm's own Broadcast,
@@ -22,34 +22,38 @@ import { openAgentInActiveTab, startAgent } from "@/app/store/agent-runtime-live
 import { revealBlock } from "@/app/util/reveal-block";
 import { createMemo, createRenderEffect, createSignal, For, Show, type Accessor, type JSX } from "solid-js";
 import { ByKey } from "./atlas-by-key";
-import { ByKeyOf } from "@/app/util/by-key";
 import { AtlasAgentIcon } from "./atlas-agent-icon";
 import { AtlasTop } from "./atlas-bar";
 import { CardFacts } from "./atlas-card-facts";
 import { inContainer } from "./atlas-containers";
-import { edgePath, edgePoints, type Pt } from "./atlas-edge-path";
 import { ExtraCard, ExtraNodes } from "./atlas-extras";
 import { AtlasFleetBar } from "./atlas-fleet-bar";
 import { flowEndResolver, labelKeepOut } from "./atlas-flow";
 import { AtlasFlowLayer } from "./atlas-flow-layer";
 import { useAtlasFold } from "./atlas-fold";
-import type { AtlasAgent, AtlasEdge, AtlasRegion, AtlasState } from "./atlas-graph";
-import { HostLabel, hostAttrs, machineDetail, onHost, ringVars } from "./atlas-host-mark";
+import { AtlasFrames, kindOf, StateMark, stateWord } from "./atlas-frames";
+import type { AtlasAgent, AtlasRegion, AtlasState } from "./atlas-graph";
+import { HostLabel, hostAttrs, machineDetail, onHost } from "./atlas-host-mark";
 import { hostStyles, ringsDrawn, type HostStyle } from "./atlas-hosts";
 import { compactNameSize, sameHeights, useAtlasFittedMap, useStandingGraph } from "./atlas-fitted-map";
-import { wholeCardsFit, NODE_H, NODE_W, type AtlasLayout, type NodeHeights } from "./atlas-layout";
+import { nodeHeight, TASK_LINE_H, wholeCardsFit, NODE_H, NODE_W, type AtlasLayout, type NodeHeights } from "./atlas-layout";
 import type { AtlasData } from "./atlas-model";
 import { readAtlasLayout, type AtlasLayoutMode } from "./atlas-layout-mode";
 import { useAtlasLasso } from "./atlas-lasso";
+import { AtlasCrossLines, AtlasEdgeLines, reportLines, useAtlasFocus, type AtlasFocus } from "./atlas-lines";
+import { elsewhereOf, NONE_ELSEWHERE, sameElsewhere, type Elsewhere, type LeadElsewhere } from "./atlas-links";
 import { NOT_BACKGROUND, useAtlasPanZoom, type AtlasPanZoom } from "./atlas-pan-zoom";
 import { selectionKeyOf } from "./atlas-select";
 import { clampZoom, onWholePixels, type Viewport } from "./atlas-viewport";
 import { nodeHeights, nodeTasksOf, showTaskLines, TASK_LINES_MIN_K } from "./atlas-node-tasks";
 import { NodeTasksList, TaskCount } from "./atlas-node-tasks-view";
+import { noteUnread, peerWorkOf, usePeerTasks, type PeerTasks } from "./atlas-peer-tasks";
 import type { AtlasWork, NodeTasks } from "./atlas-work";
 import { useAtlasTasks, useAtlasWork } from "./atlas-work-store";
 import { t } from "@/app/i18n/i18n";
+import { sayIfRefused } from "@/app/notification/action-failed";
 import "./atlas.scss";
+import "./atlas-frames.scss";
 
 // Built when drawn, so a change of language shows.
 const stateLabel = (state: AtlasState): string =>
@@ -63,12 +67,35 @@ const stateLabel = (state: AtlasState): string =>
         stopped: t("atlas.state.stopped"),
     })[state];
 
+/** An agent's lead in another section, or one that isn't on the map: a button that goes to it, or its name alone. */
+function LeadAway(props: { lead: LeadElsewhere; onGo: (key: string) => void }): JSX.Element {
+    const words = () => `↑ ${props.lead.name}`;
+    return (
+        <Show when={props.lead.key} fallback={<span class="atlas-node__lead" {...tip(t("atlas.node.leadOff", { name: props.lead.name }))}>{words()}</span>}>
+            {(key) => (
+                <Button
+                    variant="link"
+                    class="atlas-node__lead"
+                    aria-label={t("atlas.node.goToLead", { name: props.lead.name })}
+                    {...tip(t("atlas.node.goToLead", { name: props.lead.name }))}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        props.onGo(key());
+                    }}
+                >
+                    {words()}
+                </Button>
+            )}
+        </Show>
+    );
+}
+
 /** "12k" for a context size. */
 function tokensText(n: number): string {
     return n >= 1000 ? `${Math.round(n / 100) / 10}k`.replace(".0k", "k") : String(n);
 }
 
-function Node(props: {
+interface NodeProps {
     agent: AtlasAgent;
     x: number;
     y: number;
@@ -81,37 +108,106 @@ function Node(props: {
     compact: boolean;
     /** Its host's ring and name; undefined for a machine this view does not know. */
     host: HostStyle | undefined;
-    /** Rings are drawn (more than one host). */
-    ring: boolean;
+    /** The host is on the card, in words and as a line at its foot: its section is a lead's, which can hold several. */
+    hostShown: boolean;
+    /** Its lead and its reports, where no line at rest shows them. */
+    leadAway: LeadElsewhere | undefined;
+    reportsAway: number;
+    /** While an agent is in focus: this is it, is linked to it, or is neither. */
+    link: "self" | "linked" | "quiet" | undefined;
+    onPoint: (key: string | null) => void;
+    onKeyboard: (key: string | null) => void;
+    onGo: (key: string) => void;
     /** The map's scale: under the shared floor the model badge is left off (atlas-agent-icon.tsx MIN_BADGE_SCALE). */
     scale: number;
     selected: boolean;
     /** In the selection a fleet action reaches, or inside the box being dragged. */
     picked: boolean;
     onSelect: (key: string, e: MouseEvent | KeyboardEvent) => void;
-}): JSX.Element {
+}
+
+/** A card's second line: the seat, what it is for, and at the end what no line or section says: tasks, its lead, its host. */
+function NodeSeatLine(props: NodeProps): JSX.Element {
     const a = () => props.agent;
+    /** With a lead or a computer to name beside it the seat says its role alone, and its tooltip the rest. */
+    const alone = () => !!props.leadAway || props.hostShown;
+    return (
+        <span class="atlas-node__sub">
+            <Show when={a().seat} fallback={<span class="atlas-node__muted">{t("seatFormat.noSeat")}</span>}>
+                {(seat) => (
+                    <>
+                        <SeatTag
+                            seat={alone() ? { ...seat(), qualifier: null } : seat()}
+                            size="xs"
+                            class="atlas-node__seat"
+                            title={specialtyTitle(seat()) ?? (alone() ? (seat().qualifier ?? undefined) : undefined)}
+                        />
+                        <Show when={!alone()}>
+                            <SeatSpecialty seat={seat()} class="atlas-node__specialty" />
+                        </Show>
+                    </>
+                )}
+            </Show>
+            <span class="atlas-node__end">
+                {/* Where the map is too small to list the tasks, how many there are. */}
+                <Show when={props.lines ? undefined : props.tasks}>{(tasks) => <TaskCount total={tasks().total} />}</Show>
+                <Show when={props.leadAway}>{(lead) => <LeadAway lead={lead()} onGo={props.onGo} />}</Show>
+                <Show when={props.hostShown}>
+                    <HostLabel style={props.host} />
+                </Show>
+            </span>
+        </span>
+    );
+}
+
+/** What the card says, for a screen reader. */
+function nodeLabel(props: NodeProps): string {
+    const a = props.agent;
+    return [
+        `${a.name}, ${stateLabel(a.state)}${onHost(props.host)}`,
+        props.leadAway && t("atlas.node.reportsTo", { name: props.leadAway.name }),
+        props.reportsAway > 0 && t("atlas.node.leadsElsewhere", { n: String(props.reportsAway) }),
+        inContainer(a) && t("atlas.node.inContainer"),
+        props.picked && t("atlas.node.selected"),
+    ]
+        .filter(Boolean)
+        .join(", ");
+}
+
+function Node(props: NodeProps): JSX.Element {
+    const a = () => props.agent;
+    /** A compact card has no room for it. */
+    const away = () => (props.compact ? 0 : props.reportsAway);
     return (
         <div
             role="button"
             tabindex="0"
-            class={`atlas-node atlas-node--${a().state}`}
+            class={`atlas-node atlas-node--${kindOf(a().state)}`}
             classList={{
                 "atlas-node--selected": props.selected,
                 "atlas-node--picked": props.picked,
                 "atlas-node--stale": a().stale,
                 "atlas-node--container": inContainer(a()),
-                "atlas-node--tasks": props.lines && !!props.tasks,
+                "atlas-node--tasks": (props.lines && !!props.tasks) || away() > 0,
+                "atlas-node--self": props.link === "self",
+                "atlas-node--linked": props.link === "linked",
+                "atlas-node--quiet": props.link === "quiet",
                 "atlas-node--compact": props.compact,
             }}
-            {...hostAttrs(props.host, props.ring)}
+            {...hostAttrs(props.host, props.hostShown)}
+            data-key={a().key}
             data-container={a().container?.state}
             data-testid="atlas-node"
             style={{ left: `${props.x}px`, top: `${props.y}px`, width: `${NODE_W}px`, height: `${props.h}px` }}
             aria-pressed={props.selected}
-            aria-label={`${a().name}, ${stateLabel(a().state)}${onHost(props.host)}${inContainer(a()) ? `, ${t("atlas.node.inContainer")}` : ""}${props.picked ? `, ${t("atlas.node.selected")}` : ""}`}
+            aria-label={nodeLabel(props)}
             {...tip(`${a().line ?? stateLabel(a().state)}${onHost(props.host)}`)}
             onClick={(e) => props.onSelect(a().key, e)}
+            onPointerEnter={() => props.onPoint(a().key)}
+            onPointerLeave={() => props.onPoint(null)}
+            // A click focuses the card as well, and says nothing of the keyboard.
+            onFocusIn={(e) => e.target.matches(":focus-visible") && props.onKeyboard(a().key)}
+            onFocusOut={() => props.onKeyboard(null)}
             onKeyDown={(e) => {
                 // A key on one of the task links is theirs.
                 if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
@@ -124,31 +220,23 @@ function Node(props: {
                     <Show when={!props.compact}>
                         <AtlasAgentIcon agent={a()} scale={props.scale} />
                     </Show>
-                    <span class="atlas-node__dot" />
+                    <StateMark kind={kindOf(a().state)} />
                     <span class="atlas-node__name">{a().name}</span>
-                    {/* Where the map is too small to list the tasks, how many there are. */}
-                    <Show when={props.lines || props.compact ? undefined : props.tasks}>{(tasks) => <TaskCount total={tasks().total} />}</Show>
                     <Show when={!props.compact && inContainer(a())}>
                         <i class="fa-solid fa-box atlas-node__kind" aria-hidden="true" />
                     </Show>
-                    <HostLabel style={props.compact ? undefined : props.host} />
+                    <Show when={!props.compact && stateWord(a().state)}>{(word) => <span class="atlas-node__state">{word()}</span>}</Show>
                     <Show when={props.picked}>
                         <i class="fa-solid fa-check atlas-node__check" aria-hidden="true" />
                     </Show>
                 </span>
                 <Show when={!props.compact}>
-                    <span class="atlas-node__sub">
-                        <Show when={a().seat} fallback={<span class="atlas-node__muted">{t("seatFormat.noSeat")}</span>}>
-                            {(seat) => (
-                                <>
-                                    <SeatTag seat={seat()} size="xs" class="atlas-node__seat" title={specialtyTitle(seat())} />
-                                    <SeatSpecialty seat={seat()} class="atlas-node__specialty" />
-                                </>
-                            )}
-                        </Show>
-                    </span>
+                    <NodeSeatLine {...props} />
                 </Show>
             </span>
+            <Show when={away() > 0}>
+                <span class="atlas-node__away">{t("atlas.node.elsewhere", { n: String(away()) })}</span>
+            </Show>
             <Show when={props.lines && props.tasks}>{(tasks) => <NodeTasksList tasks={tasks()} />}</Show>
         </div>
     );
@@ -172,13 +260,17 @@ function StoppedChip(props: { agents: { agent: AtlasAgent; host: string }[] }): 
                                 <Show when={agent.runtimeId}>
                                     <Button
                                         density="compact"
-                                        onClick={() => openAgentInActiveTab({ agent_id: agent.runtimeId!, name: agent.name })}
+                                        onClick={() =>
+                                            sayIfRefused(t("openFailed.named", { name: agent.name }), openAgentInActiveTab({ agent_id: agent.runtimeId!, name: agent.name }))
+                                        }
                                     >
                                         {t("atlas.open")}
                                     </Button>
                                     <Button
                                         density="compact"
-                                        onClick={() => startAgent({ agent_id: agent.runtimeId!, name: agent.name })}
+                                        onClick={() =>
+                                            sayIfRefused(t("startFailed.named", { name: agent.name }), startAgent({ agent_id: agent.runtimeId!, name: agent.name }))
+                                        }
                                     >
                                         {t("atlas.start")}
                                     </Button>
@@ -205,7 +297,7 @@ function Card(props: {
     return (
         <aside class="atlas-card" data-testid="atlas-card" aria-label={t("atlas.card.aria", { name: a().name })}>
             <header class="atlas-card__head">
-                <span class={`atlas-node__dot atlas-node--${a().state}`} />
+                <StateMark kind={kindOf(a().state)} />
                 <strong class="atlas-card__name">{a().name}</strong>
                 <CloseButton size="sm" onClick={props.onClose} />
             </header>
@@ -266,7 +358,7 @@ function Card(props: {
                         density="compact"
                         onClick={() => {
                             if (a().blockId) void revealBlock(a().blockId!, { source: "atlas" });
-                            else void openAgentInActiveTab({ agent_id: a().runtimeId!, name: a().name });
+                            else sayIfRefused(t("openFailed.named", { name: a().name }), openAgentInActiveTab({ agent_id: a().runtimeId!, name: a().name }));
                         }}
                     >
                         {t("atlas.open")}
@@ -277,58 +369,7 @@ function Card(props: {
     );
 }
 
-/** A reports-to line is its two ends (an agent has one lead, so one line from it to each). */
-const edgeKey = (e: AtlasEdge): string => `${e.from}>${e.to}`;
-const sameEdge = (a: AtlasEdge, b: AtlasEdge): boolean => a.kind === b.kind;
-
 const NO_NODE_HEIGHTS: NodeHeights = new Map();
-
-/** The paths of the reports-to lines, for a task's number to keep clear of. */
-function reportLinePaths(data: AtlasData, layout: AtlasLayout): Pt[][] {
-    return data.graph().edges.flatMap((edge) => {
-        const from = layout.nodes.get(edge.from);
-        const to = layout.nodes.get(edge.to);
-        return from && to ? [edgePoints(from, to, layout.wrapped.get(edge.to) === edge.from, layout.gaps)] : [];
-    });
-}
-
-/** The map's lines: a further lead's long dash first, so the reports-to lines lie over it. */
-function AtlasEdgeLines(props: { data: AtlasData; layout: AtlasLayout }): JSX.Element {
-    return (
-        <svg class="atlas-edges" width={props.layout.width} height={props.layout.height} aria-hidden="true">
-            {/* A further lead's long-dash line, drawn first so the reports-to lines lie over it. It places nothing: the layout is
-                made from the reports-to lines only. */}
-            <ByKeyOf each={props.data.graph().alsoEdges} keyOf={edgeKey} same={sameEdge}>
-                {(edge) => {
-                    const from = () => props.layout.nodes.get(edge().from);
-                    const to = () => props.layout.nodes.get(edge().to);
-                    return (
-                        <Show when={from() && to()}>
-                            <path class="atlas-edge atlas-edge--also" d={edgePath(from()!, to()!, false, props.layout.gaps)} />
-                        </Show>
-                    );
-                }}
-            </ByKeyOf>
-            {/* By the line's ends, not by the edge object: the graph is made again on each change and its edges are new
-                objects, which <For> takes for new lines and made again, a few hundred DOM changes a second on a busy map. */}
-            <ByKeyOf each={props.data.graph().edges} keyOf={edgeKey} same={sameEdge}>
-                {(edge) => {
-                    const from = () => props.layout.nodes.get(edge().from);
-                    const to = () => props.layout.nodes.get(edge().to);
-                    return (
-                        <Show when={from() && to()}>
-                            <path
-                                class="atlas-edge"
-                                classList={{ "atlas-edge--spawned": edge().kind === "spawned" }}
-                                d={edgePath(from()!, to()!, props.layout.wrapped.get(edge().to) === edge().from, props.layout.gaps)}
-                            />
-                        </Show>
-                    );
-                }}
-            </ByKeyOf>
-        </svg>
-    );
-}
 
 /** On whole pixels of the screen, at rest as in a drag: between two the letters are blurred while the map is a layer. */
 const panTransform = (v: Viewport, per: number): string => {
@@ -336,15 +377,57 @@ const panTransform = (v: Viewport, per: number): string => {
     return `translate(${x}px, ${y}px)`;
 };
 
-/** The map itself: the lines and a node per running agent, in map pixels. */
-function AtlasMap(props: {
+/** What lies under the cards: the sections and the lines of who reports to whom. */
+function MapGround(props: Pick<AtlasMapProps, "data" | "layout" | "hosts" | "compact" | "elsewhere"> & { focus: AtlasFocus }): JSX.Element {
+    const at = () => props.focus.key();
+    const machines = createMemo(() => new Set([...props.focus.linked()].map((key) => props.data.agents().get(key)?.machine)));
+    return (
+        <>
+            <AtlasFrames
+                graph={props.data.graph()}
+                layout={props.layout}
+                hosts={props.hosts}
+                compact={props.compact}
+                quiet={(key) => at() !== null && !machines().has(key)}
+            />
+            <AtlasEdgeLines graph={props.data.graph()} elsewhere={props.elsewhere} layout={props.layout} focus={at()} />
+            <Show when={at()}>{(key) => <AtlasCrossLines elsewhere={props.elsewhere} layout={props.layout} focus={key()} />}</Show>
+        </>
+    );
+}
+
+/** The messages and tasks on their way between agents. */
+function MapFlows(props: Pick<AtlasMapProps, "data" | "layout" | "elsewhere">): JSX.Element {
+    const shown = createMemo(() => props.data.graph().regions.flatMap((r) => r.shown));
+    const flowEnd = createMemo(() => flowEndResolver(shown(), props.data.machines()));
+    const framed = createMemo(() => new Set(shown().filter(inContainer).map((a) => a.key)));
+    const keepOut = createMemo(() => labelKeepOut(props.layout));
+    const rested = createMemo(() => reportLines(props.data.graph(), props.elsewhere, props.layout));
+    return (
+        <AtlasFlowLayer
+            flows={props.data.flows()}
+            resolve={flowEnd()}
+            nodes={props.layout.nodes}
+            framed={framed()}
+            avoid={keepOut()}
+            frameOut={props.layout.gaps.frame}
+            edges={rested()}
+            width={props.layout.width}
+            height={props.layout.height}
+        />
+    );
+}
+
+interface AtlasMapProps {
     data: AtlasData;
     layout: AtlasLayout;
     /** Where the map is. While it is dragged it has a graphics layer of its own, so a step moves its picture and paints nothing. */
-    zoom: Pick<AtlasPanZoom, "view" | "scale" | "pixels" | "panning">;
+    zoom: Pick<AtlasPanZoom, "view" | "scale" | "pixels" | "panning" | "moving">;
     hosts: ReadonlyMap<string, HostStyle>;
-    /** Rings are drawn (more than one host). */
-    ring: boolean;
+    /** The sections are computers, not leads. */
+    byMachine: boolean;
+    elsewhere: Elsewhere;
+    onGo: (key: string) => void;
     selected: string | null;
     picked: (agent: AtlasAgent) => boolean;
     /** What each node lists of its agent's tasks, and whether the map lists them line by line. */
@@ -354,14 +437,13 @@ function AtlasMap(props: {
     /** Agents came or went: the cards move to their new places, and do not jump. */
     calm: boolean;
     onSelect: (key: string, e: MouseEvent | KeyboardEvent) => void;
-}): JSX.Element {
+}
+
+/** The map itself: the sections, the lines and a node per running agent, in map pixels. */
+function AtlasMap(props: AtlasMapProps): JSX.Element {
     const regions = () => props.data.graph().regions;
     const shownAgents = createMemo(() => regions().flatMap((r) => r.shown));
-    const flowEnd = createMemo(() => flowEndResolver(shownAgents(), props.data.machines()));
-    const framed = createMemo(() => new Set(shownAgents().filter(inContainer).map((a) => a.key)));
-    const keepOut = createMemo(() => labelKeepOut(props.layout));
-    // The lines of reports-to, for a task's number to keep clear of.
-    const reportLines = createMemo(() => reportLinePaths(props.data, props.layout));
+    const focus = useAtlasFocus(props.data.graph, () => props.selected, () => props.byMachine && !props.zoom.moving());
     return (
         // Where the map is, by itself: a drag writes this one style and works out nothing else, and the layer it is meanwhile
         // has no scale of its own, which would have the browser draw a small map from a larger picture (atlas.scss).
@@ -379,27 +461,17 @@ function AtlasMap(props: {
                 classList={{ "atlas-world--calm": props.calm }}
                 style={{
                     "--atlas-name-size": `${compactNameSize(props.zoom.scale())}px`,
+                    // A link is no thinner than a pixel on the screen, however small the map.
+                    "--atlas-link-w": `${Math.max(1.5, 1.2 / clampZoom(props.zoom.scale()))}px`,
                     width: `${props.layout.width}px`,
                     height: `${props.layout.height}px`,
                     transform: `scale(${clampZoom(props.zoom.scale())})`,
                     // A container's frame closes in with the gaps it stands in (atlas.scss `.atlas-node--container`).
                     "--atlas-frame-out": `${props.layout.gaps.frame}px`,
-                    // So does a host's ring, so two neighbours' rings never meet (atlas-host-mark.tsx `ringVars`).
-                    ...ringVars(props.layout.gaps),
                 }}
             >
-                <AtlasEdgeLines data={props.data} layout={props.layout} />
-                <AtlasFlowLayer
-                    flows={props.data.flows()}
-                    resolve={flowEnd()}
-                    nodes={props.layout.nodes}
-                    framed={framed()}
-                    avoid={keepOut()}
-                    frameOut={props.layout.gaps.frame}
-                    edges={reportLines()}
-                    width={props.layout.width}
-                    height={props.layout.height}
-                />
+                <MapGround {...props} focus={focus} />
+                <MapFlows data={props.data} layout={props.layout} elsewhere={props.elsewhere} />
                 <ByKey each={shownAgents()}>
                     {(agent, key) => (
                         <Show when={props.layout.nodes.get(key)}>
@@ -413,7 +485,17 @@ function AtlasMap(props: {
                                     lines={props.lines}
                                     compact={props.compact}
                                     host={props.hosts.get(agent().machine)}
-                                    ring={props.ring}
+                                    hostShown={!props.byMachine}
+                                    leadAway={props.elsewhere.lead.get(key)}
+                                    reportsAway={props.elsewhere.reports.get(key) ?? 0}
+                                    link={focus.linkOf(key)}
+                                    onPoint={focus.point}
+                                    onKeyboard={focus.keyboard}
+                                    onGo={(to) => {
+                                        // The pointer still rests on the card it left from.
+                                        focus.unpoint();
+                                        props.onGo(to);
+                                    }}
                                     scale={props.zoom.scale()}
                                     selected={props.selected === key}
                                     picked={props.picked(agent())}
@@ -427,7 +509,7 @@ function AtlasMap(props: {
                     graph={props.data.graph()}
                     nodes={props.layout.nodes}
                     hosts={props.hosts}
-                    ring={props.ring}
+                    hostShown={!props.byMachine}
                     selected={props.selected}
                     onSelect={props.onSelect}
                 />
@@ -498,8 +580,12 @@ function useAtlasHosts(data: AtlasData) {
     return { hosts, ring, stopped };
 }
 
-/** The height at the pane's bottom the fitted map leaves to a line of notes (atlas.scss `.atlas-notes`). */
+/** The room the card of a selected agent takes at the pane's right (atlas.scss `.atlas-card`). */
+const CARD_ROOM = 290;
+
+/** The height at the pane's bottom the fitted map leaves to a line of notes, and to each further one (atlas.scss `.atlas-notes`). */
 const NOTES_H = 26;
+const NOTE_LINE_H = 16;
 
 /** What the map leaves out or could not read, in its bottom left corner: the cloud, a machine's own trouble, the stopped agents. */
 function AtlasNotes(props: {
@@ -507,17 +593,15 @@ function AtlasNotes(props: {
     hosts: ReadonlyMap<string, HostStyle>;
     stopped: { agent: AtlasAgent; host: string }[];
     stoppedCount: number;
-    /** The legend is drawn: it already says each host's trouble, so the corner does not repeat it over the nodes. */
-    legend: boolean;
+    /** The computers whose trouble nothing else on the map says. */
+    troubled: readonly AtlasRegion[];
 }): JSX.Element {
     return (
         <div class="atlas-notes">
             <Show when={props.data.cloudUnavailable()}>
                 <div data-testid="atlas-cloud-note">{t("atlas.cloudNote")}</div>
             </Show>
-            {/* What is wrong with a machine itself (its report is old, its container runtime is not running): said by its
-                host's name here with one host, and in the legend beside the host with more. */}
-            <For each={props.legend ? [] : props.data.graph().regions.filter((r) => r.note || r.stale)}>
+            <For each={props.troubled}>
                 {(r) => (
                     <div data-testid="atlas-machine-note">
                         {props.hosts.get(r.key)?.name ?? r.title}: {machineDetail(r)}
@@ -536,17 +620,41 @@ function agentOf(data: AtlasData, key: string | null): AtlasAgent | undefined {
     return key ? data.agents().get(key) : undefined;
 }
 
+/** What the other computers say of their agents' tasks, and the map's data with a note on each one that can't say. */
+function usePeers(given: AtlasData, ctx: PaneTabHostContext): { data: AtlasData; peers: Accessor<PeerTasks> } {
+    // They are asked only while the map is on screen and shows an agent of one.
+    const looking = createMemo(() => ctx.visibility() === "active" && given.graph().regions.some((r) => r.shown.some((a) => a.remote)));
+    const { tasks, unread } = usePeerTasks(looking);
+    return { data: { ...given, graph: createMemo(() => noteUnread(given.graph(), unread())) }, peers: tasks };
+}
+
 /** Each shown agent's tasks for its node, and the node heights they make when listed line by line. */
-function useNodeTasks(data: AtlasData) {
+function useNodeTasks(data: AtlasData, peers: Accessor<PeerTasks>, elsewhere: Accessor<Elsewhere>) {
     const tasks = useAtlasTasks();
-    const nodeTaskLists = createMemo(() =>
-        nodeTasksOf(
-            data.graph().regions.flatMap((r) => r.shown),
-            tasks()
-        )
+    const shown = createMemo(() => data.graph().regions.flatMap((r) => r.shown));
+    const nodeTaskLists = createMemo(() => nodeTasksOf(shown(), tasks(), peers()));
+    const listed = createMemo(() => nodeHeights(nodeTaskLists()));
+    const lineHeights = createMemo(() => withAwayLine(listed(), elsewhere()), undefined, { equals: sameHeights });
+    /** The heights with no task listed. */
+    const plainHeights = createMemo(() => withAwayLine(NO_NODE_HEIGHTS, elsewhere()), undefined, { equals: sameHeights });
+    return { tasks, nodeTaskLists, listed, lineHeights, plainHeights };
+}
+
+/** Who reports to whom in another section. Of the agents as they are now, for the name of a lead that is not on the map; not under a hand that moves it. */
+function useElsewhere(data: AtlasData, byMachine: () => boolean, moving: () => boolean): Accessor<Elsewhere> {
+    return createMemo<Elsewhere>(
+        (standing) => (!byMachine() ? NONE_ELSEWHERE : standing !== NONE_ELSEWHERE && moving() ? standing : elsewhereOf(data.graph())),
+        NONE_ELSEWHERE,
+        { equals: sameElsewhere }
     );
-    const lineHeights = createMemo(() => nodeHeights(nodeTaskLists()), undefined, { equals: sameHeights });
-    return { tasks, nodeTaskLists, lineHeights };
+}
+
+/** `heights` with one more line for each lead that has reports in other sections: "↓ 5 elsewhere". */
+function withAwayLine(heights: NodeHeights, elsewhere: Elsewhere): NodeHeights {
+    if (elsewhere.reports.size === 0) return heights;
+    const out = new Map(heights);
+    for (const key of elsewhere.reports.keys()) out.set(key, heights.has(key) ? heights.get(key)! + TASK_LINE_H : nodeHeight(1));
+    return out;
 }
 
 /** How a machine was found and what it says of itself, for the card of an agent on it. */
@@ -569,13 +677,17 @@ function useAtlasBackground(sel: ReturnType<typeof useAtlasSelection>, zoom: Atl
     return { onPointerDown, onPointerUp };
 }
 
-/** How many agents are stopped, and whether the notes at the map's bottom have anything to say (the map leaves them room). */
-function useAtlasNoted(data: AtlasData, ring: () => boolean) {
+/** What the notes at the map's bottom say, and the room the map leaves them. */
+function useAtlasNoted(data: AtlasData, byMachine: () => boolean, legend: () => boolean) {
     const stoppedCount = createMemo(() => data.graph().regions.reduce((n, r) => n + r.folded.length, 0));
-    const noted = createMemo(
-        () => stoppedCount() > 0 || data.cloudUnavailable() || (!ring() && data.graph().regions.some((r) => r.note || r.stale))
-    );
-    return { stoppedCount, noted };
+    // A computer's trouble is on its section's strip, or By seat in the legend. One with nothing drawn has no section.
+    const said = (r: AtlasRegion) => (byMachine() ? r.shown.length + r.orphans.length > 0 : legend());
+    const troubled = createMemo(() => data.graph().regions.filter((r) => (r.note || r.stale) && !said(r)));
+    const room = createMemo(() => {
+        const lines = Number(stoppedCount() > 0) + Number(data.cloudUnavailable()) + troubled().length;
+        return lines === 0 ? 0 : NOTES_H + (lines - 1) * NOTE_LINE_H;
+    });
+    return { stoppedCount, troubled, room };
 }
 
 /** The card of what is selected on the map: an agent's, or a container's or a service's. */
@@ -584,11 +696,17 @@ function SelectedCard(props: {
     hosts: ReadonlyMap<string, HostStyle>;
     selected: string | null;
     tasks: Parameters<typeof useAtlasWork>[1];
+    peers: PeerTasks;
     onClose: () => void;
 }): JSX.Element {
     const { data } = props;
     const selectedAgent = () => agentOf(data, props.selected);
-    // Branch and tasks are this instance's facts: an agent of another instance has no pane here to ask about.
+    // Branch is this instance's fact: an agent of another instance has no pane here to ask about, only what its computer
+    // says of its tasks.
+    const theirs = createMemo(() => {
+        const agent = selectedAgent();
+        return agent?.remote ? peerWorkOf(agent, props.peers) : null;
+    });
     const work = useAtlasWork(() => {
         const agent = selectedAgent();
         return agent && !agent.remote ? agent : null;
@@ -601,7 +719,7 @@ function SelectedCard(props: {
                     machineTitle={props.hosts.get(agent().machine)?.name ?? data.machines().get(agent().machine)?.title ?? ""}
                     machineDetail={machineDetailOf(data, agent().machine)}
                     agents={data.agents()}
-                    work={work()}
+                    work={agent().remote ? theirs() : work()}
                     onClose={props.onClose}
                 />
             )}
@@ -610,32 +728,39 @@ function SelectedCard(props: {
 }
 
 export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): JSX.Element {
-    const { data, ctx } = props;
+    const { ctx } = props;
+    const { data, peers } = usePeers(props.data, ctx);
     const mode = createMemo<AtlasLayoutMode>(() => readAtlasLayout(ctx.meta()));
     const [selected, setSelected] = createSignal<string | null>(null);
     const { hosts, ring, stopped } = useAtlasHosts(data);
-    const { stoppedCount, noted } = useAtlasNoted(data, ring);
+    const byMachine = () => mode() === "machine";
+    const { stoppedCount, troubled, room } = useAtlasNoted(data, byMachine, ring);
     // The pane is measured before the first draw and the layout is formed for its shape, so the first paint is
     // already fitted (the view reads the layout lazily: it is made right below).
     let pane: HTMLDivElement | undefined;
     const fold = useAtlasFold(() => pane, () => data.swarm.filter.text() !== "");
-    const keepFree = () => (noted() ? NOTES_H : 0);
     const rows = () => `${fold.folded()}${fold.search()}${fold.keys()}`;
-    const zoom = useAtlasPanZoom(() => layout(), mode, () => setSelected(null), keepFree, rows);
+    const zoom = useAtlasPanZoom(() => layout(), mode, () => setSelected(null), room, rows);
     const graph = useStandingGraph(data.graph, () => zoom.moving() || sel.lasso.rect() !== null);
     // Zoomed in past the fitted view, the gaps close up (`zoom.spread`), so more of the cards are in the pane.
-    const { tasks, nodeTaskLists, lineHeights } = useNodeTasks(data);
+    const elsewhere = useElsewhere(data, byMachine, zoom.moving);
+    const { tasks, nodeTaskLists, listed, lineHeights, plainHeights } = useNodeTasks(data, peers, elsewhere);
     // Nodes list their tasks line by line when the fitted map with the lines is big enough to read them, or the person has
     // zoomed in to a scale that is. Otherwise a node says how many it has, and keeps the height every node has.
     const linesFit = createMemo(
-        () => lineHeights().size > 0 && wholeCardsFit(graph(), mode(), zoom.shape(), lineHeights(), TASK_LINES_MIN_K)
+        () => listed().size > 0 && wholeCardsFit(graph(), mode(), zoom.shape(), lineHeights(), TASK_LINES_MIN_K)
     );
-    const lines = createMemo(() => lineHeights().size > 0 && showTaskLines(linesFit(), zoom.closer(), zoom.scale()));
-    const heights = createMemo(() => (lines() ? lineHeights() : NO_NODE_HEIGHTS));
+    const lines = createMemo(() => listed().size > 0 && showTaskLines(linesFit(), zoom.closer(), zoom.scale()));
+    const heights = createMemo(() => (lines() ? lineHeights() : plainHeights()));
     const { layout, compact, calm, refit } = useAtlasFittedMap({ graph, mode, heights, zoom });
     const sel = useAtlasSelection(data, zoom, layout);
     const shownCount = createMemo(() => data.graph().regions.reduce((n, r) => n + r.shown.length + r.orphans.length, 0));
     const { onPointerDown, onPointerUp } = useAtlasBackground(sel, zoom, () => setSelected(null));
+    const goTo = (key: string) => {
+        setSelected(key);
+        zoom.reveal(key, CARD_ROOM);
+        pane?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+    };
     const onEscape = () => (sel.lasso.rect() ? sel.lasso.cancel() : setSelected(null));
     return (
         <div class="atlas" data-testid="atlas" ref={pane} onKeyDown={(e) => e.key === "Escape" && onEscape()}>
@@ -648,7 +773,7 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
                 selecting={sel.selecting()}
                 onSelecting={sel.setSelecting}
                 onRefit={refit}
-                ring={ring()}
+                ring={ring() && !byMachine()}
                 hosts={hosts()}
             />
             <div
@@ -671,7 +796,9 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
                         layout={layout()}
                         zoom={zoom}
                         hosts={hosts()}
-                        ring={ring()}
+                        byMachine={byMachine()}
+                        elsewhere={elsewhere()}
+                        onGo={goTo}
                         selected={selected()}
                         picked={sel.picked}
                         tasks={nodeTaskLists()}
@@ -687,9 +814,9 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
                     hosts={hosts()}
                     stopped={stopped()}
                     stoppedCount={stoppedCount()}
-                    legend={ring()}
+                    troubled={troubled()}
                 />
-                <SelectedCard data={data} hosts={hosts()} selected={selected()} tasks={tasks} onClose={() => setSelected(null)} />
+                <SelectedCard data={data} hosts={hosts()} selected={selected()} tasks={tasks} peers={peers()} onClose={() => setSelected(null)} />
             </div>
             {/* Under the map, not over it: the map's top left stays put when the first agent is selected and this appears. */}
             <AtlasFleetBar model={data.model} swarm={data.swarm} selecting={sel.selecting()} nodeKeys={sel.nodeKeys} />

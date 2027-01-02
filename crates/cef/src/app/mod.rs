@@ -642,6 +642,13 @@ unsafe fn ensure_macos_native_window_buttons(nsview: *mut std::ffi::c_void) {
 // CefApp + BrowserProcessHandler
 // ---------------------------------------------------------------------------
 
+/// Chromium features AgentMux turns off, as one `--disable-features` value. Why each is off is
+/// explained where `on_before_command_line_processing` appends the switch.
+const DISABLED_FEATURES: &str = "CalculateNativeWinOcclusion,MediaRouter,PreconnectToSearch,\
+    AutofillServerCommunication,MachPortRendezvousValidatePeerRequirements,\
+    MachPortRendezvousEnforcePeerRequirements,MacAppCodeSignClone,\
+    WebRtcHideLocalIpsWithMdns,MacActivateWidgetOnFocusRequest";
+
 wrap_app! {
     pub struct AgentMuxApp {
         state: Arc<AppState>,
@@ -724,50 +731,11 @@ wrap_app! {
                     cmd.append_switch(Some(&CefString::from("no-sandbox")));
                 }
 
-                // Prevent empty browser on visibility change (CEF #3638).
-                //
-                // Also disable MediaRouter: Chromium's Cast/DIAL device
-                // discovery probes the local network (mDNS/SSDP), which trips
-                // the macOS "AgentMux would like to find devices on your local
-                // network" prompt at launch. AgentMux never casts, so this is
-                // pure overhead — disabling it keeps the app off the local
-                // network entirely unless the user explicitly turns on LAN
-                // instance discovery (`network:lan_discovery`, off by default
-                // and lazily started). See feedback_no_os_notices_at_launch.
-                // Disabled features (comma-joined; one switch — a second
-                // --disable-features would override the first):
-                //   CalculateNativeWinOcclusion — empty browser on visibility (CEF #3638)
-                //   MediaRouter                  — Cast/DIAL local-network discovery (TCC prompt)
-                //   PreconnectToSearch           — Chromium warms the default search engine
-                //                                  (Google) at startup → www/accounts.google.com
-                //   AutofillServerCommunication  — Autofill field-metadata downloads
-                //                                  → content-autofill.googleapis.com
-                // The last two were the actual Google QUIC traffic observed via
-                // net-log; AgentMux makes no such calls itself.
-                //
-                //   MacAppCodeSignClone — Chromium's "code-sign safe updates"
-                //     feature: at startup it clonefile()s the whole .app into a
-                //     temp dir on the boot volume so an in-place auto-update can
-                //     swap the on-disk bundle without invalidating the running
-                //     process's code signature. clonefile() is single-volume, so
-                //     when the bundle runs from a *read-only DMG* (a different
-                //     volume from the temp dir) the clone fails EXDEV and Chromium
-                //     CHECK-aborts inside cef_initialize → SIGTRAP, before any
-                //     window is created. AgentMux ships its own launcher/updater
-                //     and sets --disable-component-update, so Chromium never
-                //     performs an in-place swap of its own bundle → the clone
-                //     buys nothing and only adds this failure mode (plus a >1 GB
-                //     temp copy). Disabling it lets the packaged app launch from
-                //     any volume, DMG included.
-                //     NOTE on timing: unlike the MachPort policy below (read
-                //     BEFORE FeatureList init — runtime flag too late, needs the
-                //     source patch), this is a genuine base::Feature, evaluated
-                //     AFTER FeatureList init, so the --disable-features switch
-                //     *should* apply — same path as the working entries above.
-                //     The clone runs early, though, so VERIFY by launching a
-                //     fresh build from a DMG; if it proves too-late like MachPort,
-                //     fall back to a code_sign_clone_manager source patch
-                //     (cf. docs/cef-patches/ for the established pattern).
+                // One switch: a second --disable-features would override the first. It keeps out an empty
+                // browser (CalculateNativeWinOcclusion, CEF #3638), the macOS local-network prompt
+                // (MediaRouter), traffic to Google (PreconnectToSearch, AutofillServerCommunication), typed
+                // keys missing from a macOS browser pane (MacActivateWidgetOnFocusRequest) and a SIGTRAP at
+                // start from a read-only DMG (MacAppCodeSignClone; check by launching from a DMG).
                 let key = CefString::from("disable-features");
                 // MachPortRendezvous{Validate,Enforce}PeerRequirements: belt-and-
                 // suspenders flags kept for defence in depth. NOTE: the actual fix
@@ -797,12 +765,7 @@ wrap_app! {
                 //     a local single-user workbench; AgentMux's own UI uses no
                 //     WebRTC, and voice input (getUserMedia audio) is
                 //     unaffected. See feedback_no_os_notices_at_launch.
-                let val = CefString::from(
-                    "CalculateNativeWinOcclusion,MediaRouter,PreconnectToSearch,\
-                     AutofillServerCommunication,MachPortRendezvousValidatePeerRequirements,\
-                     MachPortRendezvousEnforcePeerRequirements,MacAppCodeSignClone,\
-                     WebRtcHideLocalIpsWithMdns",
-                );
+                let val = CefString::from(DISABLED_FEATURES);
                 cmd.append_switch_with_value(Some(&key), Some(&val));
                 #[cfg(target_os = "windows")]
                 crate::pane_backend::append_surface_deadline(cmd);

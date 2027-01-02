@@ -46,14 +46,19 @@ pub(crate) fn download_summary(d: &crate::backend::update::check::DownloadStatus
 }
 
 /// MuxBus delivery, without the signed-in account's email or the error text.
-fn muxbus_summary() -> Value {
-    let m = crate::muxbus::delivery_status::status();
-    json!({
+fn muxbus_summary(unreadable: Option<(i64, String)>) -> Value {
+    use crate::muxbus::delivery_status::{status, with_sign_in};
+    let m = with_sign_in(status(), unreadable);
+    let mut out = json!({
         "state": serde_json::to_value(m.state).unwrap_or(Value::Null),
         "since_ms": m.since_ms,
         "last_ok_ms": m.last_ok_ms,
         "sign_in_unreachable": m.sign_in_unreachable,
-    })
+    });
+    if let (Some(since), Value::Object(map)) = (m.sign_in_unreadable_since_ms, &mut out) {
+        map.insert("sign_in_unreadable_since_ms".into(), json!(since));
+    }
+    out
 }
 
 /// Which AgentMux this is: the facts the `AGENTMUX_VERSION`, `AGENTMUX_BUILD` and
@@ -113,7 +118,7 @@ pub(crate) fn health_report(state: &AppState, messaging: &MessagingHealth) -> Va
         if let Some(entry) = crate::backend::lan::firewall_gate::health_entry() {
             map.insert("lan_firewall".into(), entry);
         }
-        map.insert("muxbus".into(), muxbus_summary());
+        map.insert("muxbus".into(), muxbus_summary(state.id_store.muxbus_unreadable()));
         // Linux with the OS keyring locked: saved sign-ins are not read until the person unlocks it.
         if crate::identity::linux_keyring::refuse_while_locked().is_err() {
             map.insert("keyring".into(), json!("locked"));
@@ -124,6 +129,8 @@ pub(crate) fn health_report(state: &AppState, messaging: &MessagingHealth) -> Va
         map.insert("remote_ops".into(), json!(if super::enabled(state) { "on" } else { "off" }));
         // Incoming LAN requests refused, still unanswered after a few seconds, or timed out since this srv started.
         map.insert("lan_refusals".into(), crate::server::lan_watch::counts());
+        // Delivered messages that could not be written to the record that keeps a second copy from being delivered.
+        map.insert("delivered_record".into(), json!({ "failed_writes": crate::backend::delivered_record::failed_writes() }));
     }
     report
 }

@@ -35,8 +35,8 @@ pub(crate) const PENDING_LIFE: Duration = Duration::from_secs(60);
 /// A session ends after this long without a request or a keepalive from its own open signed-in socket.
 pub(crate) const SESSION_IDLE_LIFE: Duration = Duration::from_secs(12 * 60 * 60);
 /// A session ends this long after it was confirmed, however much it is used: a browser that is
-/// always open signs in again (with `agentmux-srv open`) once a week.
-pub(crate) const SESSION_MAX_LIFE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// always open signs in again (with `agentmux-srv open`) every 30 days.
+pub(crate) const SESSION_MAX_LIFE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// Most codes and most pending sessions held at once; the oldest goes first.
 const MAX_HELD: usize = 64;
 /// Most refusals remembered at once (they are counted over a minute).

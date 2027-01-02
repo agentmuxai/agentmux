@@ -13,7 +13,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/app/platform/pane-overlay", () => ({ usePaneOverlay: () => {} }));
 const [selected, setSelected] = createSignal<string | null>(null);
 const ensureSelectionFocused = vi.fn();
+const bringKeysToCaret = vi.fn();
 vi.mock("@/app/store/focusManager", () => ({
+    bringKeysToCaret: (blockId: string) => bringKeysToCaret(blockId),
     focusManager: { blockFocusAtom: () => selected(), ensureSelectionFocused: (...a: unknown[]) => ensureSelectionFocused(...a) },
 }));
 
@@ -60,6 +62,7 @@ beforeEach(() => {
     setSelected(null);
     onCancel.mockReset();
     ensureSelectionFocused.mockReset();
+    bringKeysToCaret.mockReset();
 });
 
 afterEach(() => cleanup());
@@ -72,6 +75,21 @@ describe("a pane's modal and the caret", () => {
         setAsking(true);
         await nextFrame();
         expect(document.activeElement).toBe(cancel());
+    });
+
+    // A browser pane's page may hold the keyboard when its box comes up (a site asking for a password): the caret
+    // alone would leave what is typed going into the page.
+    it("asks for the keyboard with the caret, and not while it is still waiting for its pane", async () => {
+        render(() => <Window />);
+        setSelected("term");
+        setAsking(true);
+        await nextFrame();
+        expect(bringKeysToCaret).not.toHaveBeenCalled();
+
+        setSelected("remotes");
+        await nextFrame();
+        expect(document.activeElement).toBe(cancel());
+        expect(bringKeysToCaret).toHaveBeenCalledWith("remotes");
     });
 
     it("leaves the caret in the pane the person is typing in, and takes it once they select its pane", async () => {

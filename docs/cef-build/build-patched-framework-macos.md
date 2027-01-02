@@ -159,7 +159,7 @@ bash /path/to/agentmux/scripts/verify-cef-framework-darwin.sh \
 ```
 
 - `task bundle:darwin` runs this **advisorily** (a warning — so `task dev` still
-  works on the upstream cef-dll-sys fallback).
+  works with a framework of your own that lacks the patches).
 - [`scripts/package-macos.sh`](../../scripts/package-macos.sh) runs it as a **hard release gate** before signing
   (override with `AGENTMUX_SKIP_CEF_PATCH_CHECK=1` for a deliberate upstream-CEF
   package). The gate runs on `dist/Frameworks/` — unstripped at that point; the
@@ -170,9 +170,11 @@ bash /path/to/agentmux/scripts/verify-cef-framework-darwin.sh \
 ## Using the built framework in AgentMux
 
 ### Option A: Default location
-If you built at `~/cef-build/darwin/<arch>/` (the standard layout
-`resolve-cef-runtime-darwin.sh` looks for at tier 2), `task bundle:darwin` picks it
-up automatically. Copy/symlink the framework there:
+`resolve-cef-runtime-darwin.sh` looks in `~/cef-build/darwin/<arch>/` (the standard
+layout), and `task bundle:darwin` uses a framework there **if it is the pinned
+version** (`CEF_MACOS_RUNTIME_TAG` in `scripts/cef-build/cef-runtime-pins.sh`).
+Otherwise, on Apple silicon, it downloads the pinned framework instead; set
+`AGENTMUX_CEF_ALLOW_LOCAL_BUILD=1` to use yours anyway. Copy/symlink the framework there:
 ```bash
 mkdir -p ~/cef-build/darwin/aarch64
 ditto ~/cef-build/chromium/chromium/src/out/Release_GN_arm64/"Chromium Embedded Framework.framework" \
@@ -185,7 +187,7 @@ export AGENTMUX_CEF_RUNTIME_DIR_DARWIN=~/cef-build/chromium/chromium/src/out/Rel
 task bundle:darwin
 ```
 `resolve-cef-runtime-darwin.sh` treats this as a hard requirement (tier 1) — a typo
-fails fast rather than silently falling through to the unpatched cargo cache.
+fails fast rather than silently falling through to another runtime.
 
 ---
 

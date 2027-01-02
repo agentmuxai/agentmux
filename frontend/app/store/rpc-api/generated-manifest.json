@@ -1155,7 +1155,7 @@
         {
             "command": "kanban.list",
             "method": "KanbanListCommand",
-            "dataType": "{ board?: string; since?: number; finished_before?: number; finished_before_id?: string; finished_limit?: number; boards_only?: boolean; counts_only?: boolean; needs_tasks?: boolean; index_only?: boolean }",
+            "dataType": "{ board?: string; since?: number; finished_before?: number; finished_before_id?: string; finished_limit?: number; boards_only?: boolean; counts_only?: boolean; needs_tasks?: boolean; index_only?: boolean; steps?: boolean; finished_since?: number; epics_only?: boolean }",
             "returns": "import(\"@/app/view/kanban/kanban-types\").KanbanBoard"
         },
         {
@@ -1216,7 +1216,7 @@
             "command": "factory.export",
             "method": "FactoryExportCommand",
             "dataType": "{ board: string }",
-            "returns": "{ plan: Record<string, unknown>; board: { id: string; slug: string; name: string }; rev: number }"
+            "returns": "{ plan: Record<string, unknown>; live?: Record<string, unknown>[]; board: { id: string; slug: string; name: string }; rev: number }"
         },
         {
             "command": "kanban.stage-counts",
@@ -1451,6 +1451,10 @@
             "command": "muxbus.login.cancel",
             "method": "MuxBusLoginCancelCommand",
             "send": "{}"
+        },
+        {
+            "command": "muxbus.login.code",
+            "method": "MuxBusLoginCodeCommand"
         },
         {
             "command": "muxbus.login.begin",

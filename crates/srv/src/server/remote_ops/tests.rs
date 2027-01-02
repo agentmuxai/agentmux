@@ -81,6 +81,7 @@ async fn app_health_reports_what_a_steward_checks() {
     for field in ["version", "channel", "lan_peers", "muxbus", "agents", "disk", "disk_encryption", "remote_ops"] {
         assert!(result.result.get(field).is_some(), "app.health has {field}: {}", result.result);
     }
+    assert!(result.result["delivered_record"]["failed_writes"].is_u64(), "{}", result.result);
 }
 
 #[tokio::test]

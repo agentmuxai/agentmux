@@ -33,6 +33,9 @@ use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 use crate::backend::mps;
 
+#[path = "app_server_queue.rs"]
+mod queue;
+
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(10);
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a turn that could not be started waits to see whether the process is ending.
@@ -62,6 +65,7 @@ struct AppServerInner {
     process: Option<Arc<AppServerProcess>>,
     session: Option<Arc<CodexAppServerSession>>,
     pending_messages: VecDeque<QueuedMessage>,
+    turn_copies: Vec<crate::backend::reactive::queued_copy::CopyTicket>,
 }
 
 /// Controller for one isolated `codex app-server --listen stdio://` child.
@@ -98,6 +102,7 @@ impl AppServerController {
                 process: None,
                 session: None,
                 pending_messages: VecDeque::new(),
+                turn_copies: Vec::new(),
             })),
             broker,
             event_bus,
@@ -320,8 +325,7 @@ impl AppServerController {
                                     // the turn it collided with has finished — one at
                                     // a time, since only one turn can be active. Any
                                     // remainder stays queued for the NEXT completion.
-                                    let next_message =
-                                        controller.inner.lock().unwrap().pending_messages.pop_front();
+                                    let next_message = controller.next_pending();
                                     if let Some(next_message) = next_message {
                                         controller.spawn_turn(session.clone(), next_message);
                                     }
@@ -395,14 +399,20 @@ impl AppServerController {
         // Kept alongside `message` (which `start_turn` consumes) so a
         // `TurnAlreadyActive` rejection can be requeued instead of lost.
         let requeue_message = message.clone();
+        self.turn_takes(&message);
         tokio::spawn(async move {
             let started = session.start_turn(message.text, message.images, OPERATION_TIMEOUT).await;
             if started.is_ok() {
+                requeue_message.record.iter().for_each(|r| r.origin.copy.written());
                 if let Some(controller) = weak.as_ref().and_then(Weak::upgrade) {
                     crate::backend::reactive::held_notes::written_in(&controller.block_id, &requeue_message.text);
                 }
             }
             if let Err(error) = started {
+                // No answer in time: it may have been taken, so it is not sent again.
+                if matches!(error, CodexAppServerProtocolError::Transport(AppServerError::Timeout(_))) {
+                    requeue_message.record.iter().for_each(|r| r.origin.copy.written());
+                }
                 // `TurnAlreadyActive` means a DIFFERENT turn is still running —
                 // this attempt (queued via `send_message`, which already returned
                 // `Ok` to its caller) was rejected, but the original turn and the
@@ -424,6 +434,7 @@ impl AppServerController {
                 }
                 if let Some(controller) = weak.and_then(|weak| Weak::upgrade(&weak)) {
                     if turn_already_active {
+                        controller.turn_left(&requeue_message);
                         // ReAgent P1 on PR #3215's second review: don't just log and
                         // drop it — `send_message` already told its caller `Ok`, so
                         // this is the only chance to actually deliver it. Queue it
@@ -469,20 +480,13 @@ impl AppServerController {
         Ok(())
     }
 
-    /// Drop the messages waiting for a turn that another person under one of `person_ids` sent.
-    pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
-        let mut inner = self.inner.lock().unwrap();
-        let before = inner.pending_messages.len();
-        inner.pending_messages.retain(|m| !m.record.as_ref().is_some_and(|r| r.from_other_person_in(person_ids)));
-        before - inner.pending_messages.len()
-    }
-
     fn queue_or_start_turn(&self, message: QueuedMessage) -> Result<(), String> {
         let session = {
             let mut inner = self.inner.lock().unwrap();
             match inner.session.clone() {
                 Some(session) => Some(session),
                 None if inner.process.is_some() => {
+                    message.record.iter().for_each(|r| r.origin.copy.queued());
                     inner.pending_messages.push_back(message.clone());
                     None
                 }
@@ -640,7 +644,7 @@ impl Controller for AppServerController {
             // handler). Draining and spawning all of them here concurrently
             // meant every message but the first immediately hit
             // `TurnAlreadyActive` and was silently lost (ReAgent P1, PR #3215).
-            let first_pending_message = controller.inner.lock().unwrap().pending_messages.pop_front();
+            let first_pending_message = controller.next_pending();
             if let Some(first_pending_message) = first_pending_message {
                 controller.spawn_turn(session.clone(), first_pending_message);
             }
@@ -653,6 +657,10 @@ impl Controller for AppServerController {
         self.stop_process();
         self.set_status(new_status);
         Ok(())
+    }
+
+    fn end_turn_for_stop(&self) {
+        self.end_the_turns_copies();
     }
 
     fn take_waiting_typed(&self) -> Vec<String> {
@@ -687,6 +695,7 @@ impl Controller for AppServerController {
     fn send_input(&self, input: BlockInputUnion, _seq: Option<u64>) -> Result<(), String> {
         if let Some(signal) = input.sig_name.as_deref() {
             if signal == "SIGINT" || signal == "SIGTERM" {
+                self.end_the_turns_copies();
                 self.stop_process();
                 // ReAgent P1, PR 3215 (3rd review): stop_process() alone
                 // never updates inner.proc_status -- its spawned task only

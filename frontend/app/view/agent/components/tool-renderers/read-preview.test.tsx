@@ -12,11 +12,11 @@ import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
-    createBlock: vi.fn(async () => "new-block"),
+    createNewPaneBlock: vi.fn(async () => "new-block"),
     fsOpen: vi.fn<(client: unknown, req: { path: string }) => Promise<object>>(async () => ({})),
     notify: vi.fn(),
 }));
-vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: h.createBlock }));
+vi.mock("@/app/store/block-layout-actions", () => ({ createNewPaneBlock: h.createNewPaneBlock }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { FsOpenCommand: h.fsOpen } }));
 vi.mock("@/app/store/global", async (orig) => ({ ...(await orig<typeof import("@/app/store/global")>()), pushNotification: h.notify }));
 
@@ -27,7 +27,7 @@ import { withoutTrailingNotes } from "./builtins";
 
 afterEach(() => {
     cleanup();
-    h.createBlock.mockClear();
+    h.createNewPaneBlock.mockClear();
 });
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -91,7 +91,7 @@ describe("a Read of an image", () => {
         const { container } = show(node({ result: result() }));
         fireEvent.click(container.querySelector("img.agent-tool-image")!);
         await waitFor(() =>
-            expect(h.createBlock).toHaveBeenCalledWith({ meta: { view: "editor", file: "C:/shots/a.png", "editor:follow_folder": true } })
+            expect(h.createNewPaneBlock).toHaveBeenCalledWith({ meta: { view: "editor", file: "C:/shots/a.png", "editor:follow_folder": true } })
         );
     });
 
@@ -216,6 +216,6 @@ describe("an MCP tool's screenshot", () => {
         // No file to open: a click shows it at full size instead.
         fireEvent.click(img);
         expect(img.classList.contains("agent-tool-image-full")).toBe(true);
-        expect(h.createBlock).not.toHaveBeenCalled();
+        expect(h.createNewPaneBlock).not.toHaveBeenCalled();
     });
 });

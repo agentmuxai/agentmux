@@ -174,7 +174,8 @@ fn quota_holds_for(assistant: bool, identity: &Store, req: &InjectionRequest, ta
 
 /// Hold `req` when its target is a running Claude session gone cold, or quota mode is tight and the
 /// target has no turn in flight, or it goes in the target's digest, and the message may wait. `None`
-/// delivers it as usual, which every doubt does, after anything its sender has waiting in a digest.
+/// delivers it as usual, which every doubt does, after what was held for the agent and may go now, and after anything its
+/// sender has waiting in a digest.
 pub(super) async fn hold_if_cold(
     state: &AppState,
     auth_via: super::ReactiveAuthVia,
@@ -182,6 +183,7 @@ pub(super) async fn hold_if_cold(
     replay: &mut replay::Reservation,
 ) -> Option<serde_json::Value> {
     let Some(held) = hold_decision(state, auth_via, req).await else {
+        Box::pin(super::jekt_held::older_go_first(state, req)).await;
         jekt_digest::send_ahead(state, req).await;
         return None;
     };
@@ -191,7 +193,11 @@ pub(super) async fn hold_if_cold(
     if let Some(by) = held.digest_by_ms {
         return Some(jekt_digest::answer(&req.target_agent, &held.row.request_id, by));
     }
-    let reason = if held.row.hold_reason == REASON_QUOTA { HoldReason::Quota } else { HoldReason::Idle };
+    let reason = match held.row.hold_reason.as_str() {
+        REASON_QUOTA => HoldReason::Quota,
+        "" => HoldReason::NotRunning,
+        _ => HoldReason::Idle,
+    };
     Some(held_answer(&req.target_agent, &held.row.request_id, reason))
 }
 
@@ -224,6 +230,7 @@ pub(crate) async fn hold_relayed(req: &InjectionRequest) -> bool {
         Some(state) => {
             let held = hold_decision(state, super::ReactiveAuthVia::LanKey, req).await.is_some();
             if !held {
+                Box::pin(super::jekt_held::older_go_first(state, req)).await;
                 jekt_digest::send_ahead(state, req).await;
             }
             held
@@ -239,7 +246,56 @@ async fn hold_decision(
     auth_via: super::ReactiveAuthVia,
     req: &InjectionRequest,
 ) -> Option<Held> {
+    if let Some(held) = behind_a_failed_try(state, auth_via, req).await {
+        return Some(held);
+    }
     hold_decision_for(state, auth_via, req, false).await
+}
+
+/// `req` kept behind what already waits for its agent after a failed try (`reactive::start_wait`), so it neither passes
+/// them nor starts the agent for itself; it may have the row tried once. Its row has no reason of its own: it is ready
+/// when those ahead of it are. `None` judges it as usual.
+async fn behind_a_failed_try(state: &AppState, auth_via: super::ReactiveAuthVia, req: &InjectionRequest) -> Option<Held> {
+    let route = crate::backend::reactive::sanitize::route_name(&req.target_agent)?;
+    let LookupOutcome::One(reg) = state.reactive_handler.lookup_delivery_target(&route) else { return None };
+    let uid = reg.uid?;
+    let own = req.source_agent.as_deref().and_then(crate::backend::reactive::sanitize::route_name).as_deref() == Some(route.as_str());
+    if own || !crate::backend::reactive::start_wait::holds_back(&uid, &reg.block_id) || delivered_without_the_hold(auth_via, req, false) {
+        return None;
+    }
+    let request_id = req.request_id.clone().filter(|id| !id.is_empty())?;
+    let waiting = super::jekt_held::waits_after_a_failed_try(state, &uid);
+    let (mstore, request, agent) = (state.mstore.clone(), req.clone(), uid.clone());
+    let held = tokio::task::spawn_blocking(move || {
+        // While the wait lasts, all that is held stays ahead; after it, what failed a try does, until one gets through.
+        let ahead = mstore.jekt_held_for_target(&agent, crate::backend::storage::jekt_held::HELD_PER_TARGET as usize).ok()?;
+        if ahead.is_empty() || !(waiting || ahead.iter().any(|row| row.attempts > 0)) {
+            return None;
+        }
+        // An urgent resend takes the place of the held copy of its words, as in `decide_why_for`. Only once `ahead` is read: a
+        // copy that was all that waited still keeps the resend waiting. A copy under this same id is the row itself.
+        if cold_hold::asks_to_wake(request.priority.as_deref()) && !ahead.iter().any(|row| row.request_id == request_id) {
+            let source = request.source_agent.clone().unwrap_or_default();
+            let message = crate::backend::reactive::sanitize::sanitize_message(&request.message);
+            if let Ok((_, owed)) = mstore.jekt_held_set_aside_idle_copies(&agent, &source, &message, &request_id, agentmux_common::time::now_ms()) {
+                crate::backend::jekt_receipts::tell_when_resent(&request_id, owed);
+            }
+        }
+        let mut row = super::jekt_hold::held_row(&request, request_id, agentmux_common::time::now_ms());
+        row.target_uid = agent;
+        row.hold_reason = String::new();
+        match mstore.jekt_held_insert(&row) {
+            Ok(outcome @ (HoldOutcome::Held | HoldOutcome::AlreadyHeld)) => Some(Held { row, kept: outcome == HoldOutcome::Held, digest_by_ms: None }),
+            _ => None,
+        }
+    })
+    .await
+    .ok()
+    .flatten()?;
+    if held.kept {
+        crate::backend::reactive::start_wait::let_a_send_try(&uid);
+    }
+    Some(held)
 }
 
 /// Whether `req` is an outside assistant's message to its leader that may wait: built by this install's own assistant gate (a
@@ -396,6 +452,10 @@ async fn hold_decision_for(
 /// quota mode is tight and the target has no turn in flight (`Quota`).
 fn held_answer(target: &str, request_id: &str, reason: HoldReason) -> serde_json::Value {
     let error = match reason {
+        HoldReason::NotRunning => format!(
+            "agent {target} could not start its last turn — held behind what already waits for it (for up to 24 h), \
+             and delivered when it can run"
+        ),
         HoldReason::Quota => format!(
             "quota mode is tight — held until agent {target} is next active or the mode is off (for up to 24 h). \
              To deliver it now, send it again with urgent: true"

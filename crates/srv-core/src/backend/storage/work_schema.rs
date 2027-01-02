@@ -42,7 +42,7 @@ use super::StoreError;
 
 /// The shape this build writes, and the newest `db_kanban_schema.version` it opens. Add a
 /// [`Step`] for every change from now on; a released shape already written is never edited.
-pub const KANBAN_SCHEMA_VERSION: i64 = 19;
+pub const KANBAN_SCHEMA_VERSION: i64 = 21;
 
 /// What this build stamps a file with: the oldest shape a build must know to open it. An older
 /// AgentMux refuses a file stamped above its own newest shape, and with it the whole identity
@@ -505,6 +505,42 @@ const STEPS: &[Step] = &[
         version: 19,
         release: "0.60.101",
         actions: &[Action::Columns(&["ALTER TABLE db_work_card_prs ADD COLUMN linked_by TEXT NOT NULL DEFAULT ''"])],
+    },
+    // Where each task was and when, for its timeline: the history is trimmed and does not name the column.
+    Step {
+        version: 20,
+        release: "0.60.105",
+        actions: &[Action::Sql(
+            "CREATE TABLE IF NOT EXISTS db_work_steps (
+                 work_id TEXT NOT NULL,
+                 at      INTEGER NOT NULL,
+                 step    TEXT NOT NULL,
+                 waiting INTEGER NOT NULL DEFAULT 0,
+                 ended   INTEGER NOT NULL DEFAULT 0,
+                 who     TEXT NOT NULL DEFAULT '',
+                 rebuilt INTEGER NOT NULL DEFAULT 0,
+                 PRIMARY KEY (work_id, at, step)
+             );",
+        )],
+    },
+    // Tasks added to a factory's board that wait to be started (`work_autostart.rs`). Any claim ends the wait, whoever
+    // makes it, so one task is started once.
+    Step {
+        version: 21,
+        release: "0.60.105",
+        actions: &[Action::Sql(
+            "CREATE TABLE IF NOT EXISTS db_work_autostart (
+                 work_id  TEXT PRIMARY KEY,
+                 board    TEXT NOT NULL,
+                 why      TEXT NOT NULL DEFAULT '',
+                 tried_at INTEGER NOT NULL DEFAULT 0,
+                 sending  TEXT NOT NULL DEFAULT '',
+                 owner    TEXT NOT NULL DEFAULT '',
+                 why_by   TEXT NOT NULL DEFAULT '',
+                 why_at   INTEGER NOT NULL DEFAULT 0,
+                 attempts INTEGER NOT NULL DEFAULT 0
+             );",
+        )],
     },
 ];
 

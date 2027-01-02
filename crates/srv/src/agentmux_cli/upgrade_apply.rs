@@ -233,6 +233,38 @@ fn wait_for_version(host: &dyn Host, plan: &Plan, waits: &Waits, limit: Duration
     })
 }
 
+/// `path` as a command the person can type: quoted, so a space in it doesn't split it. On Windows it is written for
+/// PowerShell, which runs a quoted path with `&` and reads each of its single quotes (the typographic ones too) as two.
+fn as_typed(path: &str, windows: bool) -> String {
+    if !windows {
+        return format!("'{}'", path.replace('\'', r"'\''"));
+    }
+    let mut quoted = String::new();
+    for c in path.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    format!("& '{quoted}'")
+}
+
+/// Start the version that ran before again and wait for it to answer. `Err` says how to start it, once it has not.
+fn start_old_again(plan: &Plan, host: &dyn Host, waits: &Waits) -> Result<(), String> {
+    if host.restart(plan).is_ok() && wait_for_version(host, plan, waits, waits.old_start, &plan.from) {
+        return Ok(());
+    }
+    // The command is found through `current`, which may be gone when it could not be made again (Windows).
+    let how = if current_target(&plan.base).as_deref() == Some(plan.from.as_str()) {
+        "`agentmux start`".to_string()
+    } else {
+        let program = plan.base.join(&plan.from).join("bin").join(program_name());
+        let shell = if cfg!(windows) { " in PowerShell" } else { "" };
+        format!("`{} start`{shell}", as_typed(&program.display().to_string(), cfg!(windows)))
+    };
+    Err(format!("{} did not answer when it was started again: run {how}", plan.from))
+}
+
 /// The sequence: wait for the server to leave, switch, restart, watch, and roll back when the new version does not
 /// answer. Nothing here is skipped when a step fails: a server that was stopped is always started again.
 pub fn apply(plan: &Plan, host: &dyn Host, waits: &Waits, log: &mut dyn FnMut(&str)) -> Report {
@@ -274,8 +306,8 @@ pub fn apply(plan: &Plan, host: &dyn Host, waits: &Waits, log: &mut dyn FnMut(&s
         log(&format!("could not switch: {e}"));
         let _ = switch_current(&plan.base, &plan.from);
         restore_previous();
-        let _ = host.restart(plan);
-        return report(Outcome::Failed, Some(format!("could not switch to {}: {e}; {} was started again", plan.to, plan.from)), host);
+        let old = start_old_again(plan, host, waits).map_or_else(|how| how, |()| format!("{} was started again", plan.from));
+        return report(Outcome::Failed, Some(format!("could not switch to {}: {e}; {old}", plan.to)), host);
     }
     let failure = match host.restart(plan) {
         Err(e) => Some(format!("{} could not be started: {e}", plan.to)),
@@ -298,16 +330,26 @@ pub fn apply(plan: &Plan, host: &dyn Host, waits: &Waits, log: &mut dyn FnMut(&s
         return report(Outcome::Failed, Some(format!("{why}; and {} could not be put back: {e}", plan.from)), host);
     }
     restore_previous();
-    let back = host.restart(plan).is_ok()
-        && wait_for_version(host, plan, waits, waits.old_start, &plan.from);
-    if back {
-        report(Outcome::RolledBack, Some(why), host)
-    } else {
-        report(Outcome::Failed, Some(format!("{why}; and {} did not answer when it was started again: run `agentmux start`", plan.from)), host)
+    match start_old_again(plan, host, waits) {
+        Ok(()) => report(Outcome::RolledBack, Some(why), host),
+        Err(how) => report(Outcome::Failed, Some(format!("{why}; and {how}")), host),
     }
 }
 
 // --- The real machine ---------------------------------------------------------------------------------------------
+
+/// How a server that was started by hand is started again: its port, and what it ran with that `run` would otherwise take
+/// from the saved settings or their defaults. Without its secret store it can't open the keys it sealed.
+fn run_args(plan: &Plan) -> Vec<String> {
+    let mut args = vec!["run".to_string(), "--port".to_string(), plan.web_port.to_string()];
+    if let Some(store) = &plan.secret_store {
+        args.extend(["--secret-store".to_string(), store.clone()]);
+    }
+    if let Some(origin) = &plan.public_origin {
+        args.extend(["--public-origin".to_string(), origin.clone()]);
+    }
+    args
+}
 
 /// The real [`Host`]: the process table, the service manager and the server's own `/health`.
 pub struct RealHost<'a> {
@@ -347,7 +389,7 @@ impl Host for RealHost<'_> {
                 if let Some(home) = &plan.home {
                     cmd.arg("--home").arg(home);
                 }
-                cmd.args(["run", "--port", &plan.web_port.to_string()]).no_window();
+                cmd.args(run_args(plan)).no_window();
                 cmd.stdin(std::process::Stdio::null()).stdout(out).stderr(err);
                 super::process::detach(&mut cmd);
                 super::process::keep_std_handles_private();
@@ -657,6 +699,8 @@ mod tests {
             channel: "headless".into(),
             home: None,
             web_port: 7380,
+            secret_store: None,
+            public_origin: None,
             server_pid: 4242,
             at_unix: 1_000,
             rollback: false,
@@ -700,6 +744,14 @@ mod tests {
         // A folder given where the plan has none.
         p.home = None;
         assert!(check_instance(&p, "headless", Some(&other)).is_err());
+    }
+
+    #[test]
+    fn a_server_started_by_hand_comes_back_with_its_secret_store_and_public_address() {
+        let mut started = plan(Path::new("/x"), "0.60.54", "0.60.55");
+        started.secret_store = Some("keychain".to_string());
+        started.public_origin = Some("http://127.0.0.1:8080".to_string());
+        assert_eq!(run_args(&started), ["run", "--port", "7380", "--secret-store", "keychain", "--public-origin", "http://127.0.0.1:8080"]);
     }
 
     #[test]
@@ -876,6 +928,15 @@ mod tests {
         assert!(check_plan(&back, "0.60.55", &program, &plan_path).unwrap_err().contains("not newer"));
     }
 
+    /// An install path can hold a space (a Windows user name often does), and a command printed bare splits there.
+    #[test]
+    fn a_path_typed_as_a_command_is_quoted_for_the_shell_it_goes_into() {
+        assert_eq!(as_typed(r"C:\Users\Jane Doe\agentmux.exe", true), r"& 'C:\Users\Jane Doe\agentmux.exe'");
+        assert_eq!(as_typed("C:\\O'Neil\u{2019}s\\agentmux.exe", true), "& 'C:\\O''Neil\u{2019}\u{2019}s\\agentmux.exe'");
+        assert_eq!(as_typed("/home/jane doe/agentmux", false), "'/home/jane doe/agentmux'");
+        assert_eq!(as_typed("/home/o'neil/agentmux", false), r"'/home/o'\''neil/agentmux'");
+    }
+
     #[test]
     fn newer_means_a_greater_number_and_nothing_else() {
         assert!(is_newer("0.60.55", "0.60.54") && is_newer("0.61.0", "0.60.99") && is_newer("1.0.0", "0.99.99"));
@@ -897,5 +958,37 @@ mod tests {
         assert_eq!(friendly("switching current to 0.60.56").as_deref(), Some("Switching to 0.60.56."));
         assert!(friendly("waiting for the new version to answer").is_some());
         assert_eq!(friendly("waiting for the server (pid 0) of 0.60.55 to leave"), None, "nothing is waited for without a server, and the person is not told of it");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_switch_that_fails_says_the_old_version_runs_only_when_it_does() {
+        let run = |starts: &[&'static str]| {
+            let (_dir, base) = install(&["0.60.54", "0.60.55"], "0.60.54");
+            // The link can't be made: something stands where it is prepared (on Windows, `mklink` fails).
+            std::fs::create_dir_all(base.join("current.new").join("in-the-way")).unwrap();
+            let host = Fake::new(&base, starts);
+            let report = apply(&plan(&base, "0.60.54", "0.60.55"), &host, &WAITS, &mut quiet());
+            assert_eq!(report.outcome, Outcome::Failed);
+            assert_eq!(host.serving(&plan(&base, "0.60.54", "0.60.55")).is_some(), !starts.is_empty());
+            report.reason.unwrap()
+        };
+        let reason = run(&["0.60.54"]);
+        assert!(reason.ends_with("0.60.54 was started again"), "{reason}");
+        // It does not come up: that is said, with what to do, as after a failed way back.
+        let reason = run(&[]);
+        assert!(!reason.contains("0.60.54 was started again") && reason.ends_with("run `agentmux start`"), "{reason}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn with_no_current_the_old_version_is_started_by_its_own_path() {
+        let (_dir, base) = install(&["0.60.54", "0.60.55"], "0.60.54");
+        std::fs::create_dir_all(base.join("current.new").join("in-the-way")).unwrap();
+        // What a failing `mklink` leaves on Windows: the old link was removed first.
+        std::fs::remove_file(base.join("current")).unwrap();
+        let reason = apply(&plan(&base, "0.60.54", "0.60.55"), &Fake::new(&base, &[]), &WAITS, &mut quiet()).reason.unwrap();
+        let command = base.join("0.60.54").join("bin").join(program_name());
+        assert!(reason.ends_with(&format!("run `'{}' start`", command.display())), "{reason}");
     }
 }

@@ -289,7 +289,7 @@ impl ShellController {
     /// The agent block this pane is a shell of: the block it is a sub-block of, when that block lists it among its own
     /// sub-blocks. Both ends of that link are written only by srv (`createsubblock` and the shell's own create), never by a
     /// client's meta write, so a pane cannot arrange to be taken for another agent's shell.
-    fn agent_block_of_shell(&self) -> Option<String> {
+    pub(super) fn agent_block_of_shell(&self) -> Option<String> {
         let mstore = self.mstore.as_ref()?;
         let parent = mstore.get::<obj::Block>(&self.block_id).ok().flatten()?.parentoref.strip_prefix("block:")?.to_string();
         let lists_this_shell = |b: obj::Block| b.subblockids.is_some_and(|ids| ids.contains(&self.block_id));

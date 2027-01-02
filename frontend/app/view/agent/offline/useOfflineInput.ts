@@ -141,12 +141,13 @@ export function blockMetaStorage(blockId: string, agentId: () => string | undefi
 /**
  * The agent left this pane (Move here): srv put the messages held here in the message box of the pane it went to
  * (`agent-words-returned`). They leave this pane's list too, or it would send or store them a second time. When a move
- * fails, that is only the one this pane was sending just then, which is in its own box now. `sendIsOver`: that send, by its id.
+ * fails, that is only the one this pane was sending just then, which is in its own box now. One that had no room there stays
+ * held. `sendIsOver`: the send of either, by its id.
  */
 export function dropReturnedHeld(blockId: string, storage: OfflineStorage, sendIsOver?: (id: string) => void): () => void {
     return onMuxEvent(
         WpsEvent.AgentWordsReturned,
-        ({ from_block, messages }) => {
+        ({ from_block, messages, still_held = [] }) => {
             if (from_block !== blockId) return;
             // Not a queued one: a message held here can say the same and still be held.
             const went = messages.filter((m) => m.held).map((m) => m.text);
@@ -155,9 +156,9 @@ export function dropReturnedHeld(blockId: string, storage: OfflineStorage, sendI
                 const at = went.indexOf(m.text);
                 return at >= 0 && went.splice(at, 1).length > 0;
             });
-            if (gone.length === 0) return;
-            storage.saveHeld(held.filter((m) => !gone.includes(m)));
-            for (const m of gone) if (m.unconfirmed && m.sentAs) sendIsOver?.(m.sentAs);
+            if (gone.length > 0) storage.saveHeld(held.filter((m) => !gone.includes(m)));
+            const over = [...gone, ...held.filter((m) => still_held.includes(m.id))];
+            for (const m of over) if (m.unconfirmed && m.sentAs) sendIsOver?.(m.sentAs);
         },
         `block:${blockId}`
     );

@@ -15,7 +15,7 @@ import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { DocumentNode, JektMessageNode } from "@/app/agent-model/node-types";
 import { META_AWAITING_CONFIRM } from "@/app/store/agent-status";
 import { getBlockMetaKeyAtom } from "@/app/store/block-atom-cache";
-import { collidedIn, ledByLeader, putAwayRaised, raisedToPerson, syncJektWait } from "@/app/store/jekt-wait-state";
+import { collidedIn, failedChecksIn, ledByLeader, putAwayRaised, raisedToPerson, syncJektWait } from "@/app/store/jekt-wait-state";
 import { paneRequests, type PaneRequestHandle } from "@/app/store/pane-requests";
 import { JektNeedsYouCard } from "../components/JektNeedsYouCard";
 import { syncAwaitingConfirm } from "./awaiting-user";
@@ -94,12 +94,17 @@ export function useJektsAwaitingYou(opts: UseJektsAwaitingYouOptions): void {
 
     createEffect(() => {
         const list = waiting();
-        // Tracked: a collision srv names after the card is up changes the card, though the list of messages does not.
+        // Tracked: a collision or a failed check srv names after the card is up changes the card, though the list of messages does not.
         const collided = collidedIn(blockId);
+        const failed = failedChecksIn(blockId);
         untrack(() => {
             const last = list[list.length - 1];
             const collision = last ? collided.get(dismissalKey(last)) : undefined;
-            const key = list.map(dismissalKey).join("\0") + (collision ? `\0${collision.first}@${collision.at}` : "");
+            const failedChecks = last ? failed.get(dismissalKey(last)) : undefined;
+            const key =
+                list.map(dismissalKey).join("\0") +
+                (collision ? `\0${collision.first}@${collision.at}` : "") +
+                (failedChecks ? `\0failed:${failedChecks.join(",")}` : "");
             const card = cards.get(blockId);
             if (card?.key === key) return;
             card?.handle.close();
@@ -120,6 +125,7 @@ export function useJektsAwaitingYou(opts: UseJektsAwaitingYouOptions): void {
                     jekt: newest,
                     earlier: list.length - 1,
                     collision: collision?.first,
+                    failedChecks,
                     onShow: (nodeId: string) => jumpers.get(blockId)?.(nodeId),
                     onDismiss: () => dismissAwaiting(blockId, list),
                 },

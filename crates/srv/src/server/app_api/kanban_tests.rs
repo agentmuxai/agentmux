@@ -201,6 +201,31 @@ async fn boards_only_returns_the_board_list_without_tasks() {
 }
 
 #[tokio::test]
+async fn boards_only_says_which_boards_are_factories() {
+    let state = test_state();
+    act(&state, json!({"action": "create", "title": "Anything", "payload": "do it"})).await.unwrap();
+    let ask = json!({"board": "all", "boards_only": true});
+    let before = list(&state, &ask).await.unwrap();
+    assert_eq!(before["boards"][0]["factory"], false, "{before}");
+    let board_id = before["boards"][0]["id"].as_str().unwrap().to_string();
+    state
+        .work_store
+        .factory_record_put(&crate::backend::storage::work_factory::FactoryRecord {
+            board_id,
+            template: "software".into(),
+            template_version: 1,
+            record: json!({}),
+            rev: 1,
+            created_by: "operator".into(),
+            created_at: 1,
+            updated_at: 1,
+        })
+        .unwrap();
+    let after = list(&state, &ask).await.unwrap();
+    assert_eq!(after["boards"][0]["factory"], true, "{after}");
+}
+
+#[tokio::test]
 async fn index_only_keeps_the_small_link_and_palette_fields_without_payloads() {
     let state = test_state();
     let long = "word ".repeat(2_000);
@@ -406,6 +431,32 @@ async fn the_board_says_why_a_holder_cant_work() {
     // A task nobody holds, or whose holder can work, has none.
     let open = act(&state, json!({"action": "create", "title": "Waiting"})).await.unwrap();
     assert!(task_of(&state, open["id"].as_str().unwrap()).await["holder_unavailable"].is_null());
+}
+
+/// An agent that runs one process per turn has none between turns, so a stopped one looked like an idle one.
+#[tokio::test]
+async fn a_stopped_agent_with_one_process_per_turn_is_shown_stopped_and_the_board_is_told() {
+    let state = test_state();
+    let name = format!("turns-{}", Uuid::new_v4());
+    let mut block = crate::backend::obj::Block { oid: Uuid::new_v4().to_string(), ..Default::default() };
+    state.mstore.insert(&mut block).unwrap();
+    register_stub(&block.oid, crate::backend::blockcontroller::BLOCK_CONTROLLER_SUBPROCESS, crate::backend::blockcontroller::STATUS_DONE, false);
+    state.reactive_handler.register_agent(&name, &block.oid, None).unwrap();
+    let id = held_task(&state, &name).await;
+    assert_eq!(task_of(&state, &id).await["holder"]["state"], "idle", "between turns");
+
+    let told = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = told.clone();
+    state.broker.add_observer(std::sync::Arc::new(move |ev: &crate::backend::mps::MuxEvent| {
+        if ev.event == "workqueue:changed" {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }));
+    crate::server::app_api::agent_attach::set_desired(&state, &block.oid, crate::server::app_api::agent_attach::DESIRED_STOPPED);
+
+    assert_eq!(task_of(&state, &id).await["holder"]["state"], "stopped");
+    assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 1, "an open board reads again without waiting for its poll");
+    crate::backend::blockcontroller::delete_controller(&block.oid);
 }
 
 #[tokio::test]

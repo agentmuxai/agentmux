@@ -85,6 +85,7 @@ fn launch_mark_holds(block: &Block, status: &blockcontroller::BlockControllerRun
 /// A turn on `block_id` succeeded, so its launch is past any sign-in: drop a mark left behind. Writes only when there is one.
 /// BLOCKING.
 pub fn clear_launch_mark(block_id: &str, mstore: &Option<std::sync::Arc<Store>>, event_bus: &Option<std::sync::Arc<crate::backend::eventbus::EventBus>>) {
+    crate::backend::reactive::start_wait::end(block_id);
     let Some(store) = mstore else { return };
     if !store.get::<Block>(block_id).ok().flatten().is_some_and(|b| launch_blocked_on_sign_in(&b)) {
         return;
@@ -210,6 +211,19 @@ pub fn decide(inputs: &StateInputs) -> Option<AgentState> {
 /// or when the block can't be read.
 pub fn current_state(mstore: &Store, block_id: &str) -> Option<AgentState> {
     current_state_at(mstore, block_id, agentmux_common::time::now_ms_u64())
+}
+
+/// [`current_state`] as people are shown it. An agent that runs one process per turn has no process between turns,
+/// stopped or not, so only the record of its stop tells the two apart. For display only: a message to it is still taken
+/// by its controller, which runs a turn, so whatever decides about a message reads [`current_state`].
+pub fn shown_state(mstore: &Store, block_id: &str) -> Option<AgentState> {
+    let state = current_state(mstore, block_id)?;
+    let per_turn = blockcontroller::get_controller(block_id)
+        .is_some_and(|c| c.controller_type() == blockcontroller::BLOCK_CONTROLLER_SUBPROCESS);
+    let stopped = state == AgentState::Idle
+        && per_turn
+        && mstore.get::<Block>(block_id).ok().flatten().is_some_and(|block| wanted_stopped(&block));
+    Some(if stopped { AgentState::Stopped } else { state })
 }
 
 /// Whether the agent in `block_id` is in a turn: working, or waiting on a question. The one definition

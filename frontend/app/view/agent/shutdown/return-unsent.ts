@@ -14,7 +14,7 @@ import * as MOS from "@/app/store/mos";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
-import { addDraftFiles, flushAgentDraft, historyAgentId, keepDraftFiles, takeDraftFiles } from "../agent-input-history";
+import { addDraftFiles, flushAgentDraft, historyAgentId, inDraftTurn, keepDraftFiles, takeDraftFiles } from "../agent-input-history";
 import { composerDraftRead, composerHoldsItsOwn, holdsWords, joinDraft, restoreToComposer } from "../composer-restore";
 import { forgetRefusedSend, refusedSendOf } from "../failure/refused-send";
 import { getComposerDraft, readSession, setComposerDraft, writeSession } from "../reload-persistence";
@@ -219,7 +219,10 @@ export async function keepForLeftAgent(blockId: string, agentId: string | null, 
 }
 
 /** The messages whose words are now in the agent's draft; nothing when the draft could not be written. */
-async function saveTexts(agentId: string, messages: UnsentMessage[], owed?: OwedDraft): Promise<UnsentMessage[] | undefined> {
+const saveTexts = (agentId: string, messages: UnsentMessage[], owed?: OwedDraft) =>
+    inDraftTurn(agentId, () => writeTexts(agentId, messages, owed));
+
+async function writeTexts(agentId: string, messages: UnsentMessage[], owed?: OwedDraft): Promise<UnsentMessage[] | undefined> {
     try {
         // A draft that can't be read is not written over.
         let draft = (await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId })).text ?? "";

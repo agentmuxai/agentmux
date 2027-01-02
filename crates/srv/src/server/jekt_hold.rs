@@ -65,8 +65,8 @@ fn cannot_run_answer(request_id: &str, target: &str, why: &str) -> serde_json::V
 const CANNOT_RUN: &str = "cannot_run";
 
 /// Whether a verified message from another machine waits for an agent that can't work, as a local one does, and for one defined
-/// here that is not running (this machine answered the sender's lookup for it, so it keeps the message; a peer never starts it,
-/// `jekt_start::may_start`). An agent defined nowhere here is left to the routing tiers (`route_for_absent`).
+/// here that is not running (this machine answered the sender's lookup for it, so it keeps the message; a peer starts it only
+/// when AgentMux stopped it by itself, `jekt_start::may_start_sleeping`). An agent defined nowhere here is left to the routing tiers (`route_for_absent`).
 fn peer_waits(reason: HoldReason, req: &InjectionRequest, resp: &crate::backend::reactive::types::InjectionResponse) -> bool {
     let waits = matches!(reason, HoldReason::NeedsLogin | HoldReason::Limited | HoldReason::Starting)
         || (reason == HoldReason::NotRunning && req.delivery_tier.as_deref() == Some("lan"));
@@ -503,7 +503,7 @@ async fn hold_with_reason(
     replay: &mut replay::Reservation,
 ) -> Option<serde_json::Value> {
     use crate::backend::storage::jekt_held::HoldOutcome;
-    if !hold_applies(state, auth_via, req, resp) && !peer_waits(reason, req, resp) {
+    if !holds_here(state, auth_via, req, resp, reason) && !peer_waits(reason, req, resp) {
         return None;
     }
     let mut held = held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
@@ -532,7 +532,9 @@ async fn hold_with_reason(
     if let Some(refused) = super::jekt_terms::refuse_hold_of_action(req) { return Some(refused); }
     let target_uid = outcome.target_uid.clone();
     let mstore = state.mstore.clone();
-    let (outcome, duplicate_of) = tokio::task::spawn_blocking(move || keep_once(&mstore, reason, &outcome)).await.ok()?;
+    // A one-message job's run is known by its message's id, and the job keeps one copy of its own.
+    let own_copy = is_one_step_message(state, req);
+    let (outcome, duplicate_of) = tokio::task::spawn_blocking(move || keep_once(&mstore, reason, &outcome, own_copy)).await.ok()?;
     let target = &req.target_agent;
     match outcome {
         Ok(kept @ (HoldOutcome::Held | HoldOutcome::AlreadyHeld)) => {
@@ -602,8 +604,9 @@ fn keep_once(
     mstore: &crate::backend::storage::store::Store,
     reason: HoldReason,
     row: &crate::backend::storage::jekt_held::HeldJekt,
+    own_copy: bool,
 ) -> (Result<crate::backend::storage::jekt_held::HoldOutcome, crate::backend::storage::StoreError>, Option<Standing>) {
-    if matches!(reason, HoldReason::NotRunning | HoldReason::Starting) {
+    if !own_copy && matches!(reason, HoldReason::NotRunning | HoldReason::Starting) {
         let now = agentmux_common::time::now_ms();
         return match mstore.jekt_held_insert_once(row, now) {
             Ok((outcome, first)) => (Ok(outcome), first.map(|id| standing(mstore, &row.target_uid, id, now))),
@@ -682,8 +685,16 @@ pub(super) fn held_row(req: &InjectionRequest, request_id: String, now: i64) -> 
         attempts: 0,
         last_error: String::new(),
         hold_reason: String::new(),
-        wan_json: noting_no_reply(wan_json_of(req), req),
+        wan_json: noting_proof(noting_no_reply(wan_json_of(req), req), req),
     }
+}
+
+/// `wan_json` with who the sender was proven to be (`jekt_sender`), which the replay gives the message back.
+fn noting_proof(wan_json: String, req: &InjectionRequest) -> String {
+    let Some(proof) = req.sender_proof.as_deref() else { return wan_json };
+    let mut kept = serde_json::from_str(&wan_json).ok().filter(serde_json::Value::is_object).unwrap_or_else(|| json!({}));
+    kept["proof"] = json!(proof);
+    kept.to_string()
 }
 
 /// `wan_json` with the fact that no reply was wanted, so the replay asks the same of the message at any age, after a
@@ -761,11 +772,15 @@ pub(super) fn hold_applies(
     req: &InjectionRequest,
     resp: &crate::backend::reactive::types::InjectionResponse,
 ) -> bool {
+    may_hold(auth_via, req, resp) && !is_one_step_message(state, req)
+}
+
+/// [`hold_applies`], whatever kind of job sent it.
+fn may_hold(auth_via: super::ReactiveAuthVia, req: &InjectionRequest, resp: &crate::backend::reactive::types::InjectionResponse) -> bool {
     auth_via == super::ReactiveAuthVia::FullAuthKey
         && !carries_service(req)
         && req.delivery_tier.as_deref() == Some("host")
         && req.source_agent.as_deref() != Some("cron")
-        && !is_one_step_message(state, req)
         && !resp.request_id.is_empty()
 }
 
@@ -825,11 +840,9 @@ pub(crate) fn hold_wan_for_unavailable(
     kept
 }
 
-/// A relayed message that is not held ([`hold_wan_for_unavailable`] keeps a verified peer's) to an agent here
-/// that can't work now (out of quota, or signed out): not to be injected, because the turn it starts ends in
-/// an error. `true` tells the caller to give the message back to the relay, which offers it again on a later
-/// pull; nothing is stored here, so a message with no proof of its sender never reaches the hold table, whose
-/// replay would raise its tier. A periodic `cron` fire is left to the old path.
+/// A relayed message not held, to an agent here that can't work now (out of quota, signed out): injected, it starts a turn
+/// that ends in an error, so `true` has the caller give it back to the relay. Store nothing: replaying a held copy would
+/// raise the tier of a message with no proof of its sender. A periodic `cron` fire is left to the old path.
 pub(crate) fn give_back_for_unavailable(
     mstore: &crate::backend::storage::store::Store,
     handler: &crate::backend::reactive::handler::ReactiveHandler,
@@ -871,10 +884,23 @@ pub(crate) fn agent_unavailable(
     holding_unavailable(mstore, &reg.block_id).is_some()
 }
 
-/// Whether `req` is a one-step Message job's prompt: like the old cron message action, it is never held, so a
-/// stopped target answers "agent not found" (a missed fire) instead of keeping a copy per schedule slot. A one-step
-/// Message drone a person or agent fired (no job run) still holds as before.
-fn is_one_step_message(state: &AppState, req: &InjectionRequest) -> bool {
+/// [`hold_applies`] for a message this instance keeps for its own agent, for `reason`. A scheduled prompt is kept too
+/// when its agent can't take it now (starting, signed out, out of quota, its API offline): its job keeps one copy at most.
+/// One for an agent that is not running is still a missed run.
+fn holds_here(
+    state: &AppState,
+    auth_via: super::ReactiveAuthVia,
+    req: &InjectionRequest,
+    resp: &crate::backend::reactive::types::InjectionResponse,
+    reason: HoldReason,
+) -> bool {
+    may_hold(auth_via, req, resp) && (reason != HoldReason::NotRunning || !is_one_step_message(state, req))
+}
+
+/// Whether `req` is a one-step Message job's prompt: like the old cron message action, it is not held for a target that
+/// is not running, which answers "agent not found" (a missed fire) instead of keeping a copy per schedule slot, and it is
+/// never held for another computer. A one-step Message drone a person or agent fired (no job run) holds as any message.
+pub(super) fn is_one_step_message(state: &AppState, req: &InjectionRequest) -> bool {
     req.source_agent.as_deref() == Some("drone")
         && req.drone_run.as_ref().is_some_and(|run| {
             !run.job_run_id.is_empty()
@@ -1143,7 +1169,7 @@ mod tests {
             })),
             ..Default::default()
         };
-        assert!(is_one_step_message(&state, &req("job-run-1")), "a scheduled prompt job's run is not held");
+        assert!(is_one_step_message(&state, &req("job-run-1")), "a scheduled prompt job's run is its own kind");
         assert!(!is_one_step_message(&state, &req("")), "a person or agent firing the same drone still holds");
     }
 

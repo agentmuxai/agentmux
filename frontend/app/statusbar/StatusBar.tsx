@@ -9,6 +9,7 @@ import { BackendStatus } from "./BackendStatus";
 import { ChatStatus } from "./ChatStatus";
 import { ConfigStatus } from "./ConfigStatus";
 import { DreamsStatus } from "./DreamsStatus";
+import { FactoryStatus } from "./FactoryStatus";
 import { dreamsPulse } from "./dreams-pulse";
 import { ConnectivityIndicator } from "./ConnectivityIndicator";
 import { BrowserPauseAllStatus } from "./BrowserPauseAllStatus";
@@ -35,6 +36,7 @@ import { MuxBusIndicator } from "./MuxBusIndicator";
 import { registerStatusBarItem, statusBarItems, type StatusBarItem } from "./status-bar-registry";
 import { StatusBarTip } from "./StatusBarTip";
 import { SystemStats } from "./SystemStats";
+import { VersionText } from "./StatusTint";
 import { HistoryUsageIndicator } from "./HistoryUsageIndicator";
 import { TokenUsageIndicator } from "./TokenUsageIndicator";
 import { UpdateStatus } from "./UpdateStatus";
@@ -74,7 +76,7 @@ const VersionChip = (): JSX.Element => {
                             data-tip={t("statusVersion.offline")}
                             aria-label={t("statusVersion.offline")}
                         >
-                            {t("versionTag.v", { version })}
+                            <VersionText version={version} />
                             <Show when={isDev()}>
                                 <span class="status-version-dev">{t("versionTag.dev")}</span>
                             </Show>
@@ -91,7 +93,7 @@ const VersionChip = (): JSX.Element => {
                         aria-haspopup="dialog"
                         aria-expanded={panelOpen()}
                     >
-                        {t("versionTag.v", { version })}
+                        <VersionText version={version} />
                         <Show when={isDev()}>
                             <span class="status-version-dev">{t("versionTag.dev")}</span>
                         </Show>
@@ -151,6 +153,7 @@ function registerBuiltinStatusBarItems(): void {
         ["waiting-led", "right", () => <WaitingLedStatus />],
         // Chat stays at 400, after the summary part items at orders 300–380.
         ["chat", "right", () => <ChatStatus />],
+        ["factory", "right", () => <FactoryStatus />],
         ["dreams", "right", () => <DreamsStatus />],
         ["workspace-stop", "right", () => <WorkspaceStopStatus />],
         ["browser-pause-all", "right", () => <BrowserPauseAllStatus />],

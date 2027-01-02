@@ -1,7 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { DEMO_ALLOWED_VIEWS, DEMO_PICKER_VIEWS, DEMO_UNAVAILABLE_VIEW } from "../demo-views";
+import type { JobReportersResult } from "@/types/rpc/JobReportersResult";
+import type { JobTemplatesResult } from "@/types/rpc/JobTemplatesResult";
+import type { RunsListResult } from "@/types/rpc/RunsListResult";
+import { DEMO_ALLOWED_VIEWS,DEMO_PICKER_VIEWS, DEMO_UNAVAILABLE_VIEW } from "../demo-views";
 import { answerAgents } from "./agents";
 import { emptyRead } from "./classify";
 import { addPaneTab, answerPaneTabs, layouts } from "./pane-tabs";
@@ -671,6 +674,16 @@ function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unkn
     if (command === "globalmemory:import_sources") return { data: { list_id: "demo", scope: "", sources: [] }, answer: "shape" };
     if (command === "agent:memory:dreams_list") return { data: { dreams: [], second_model: false }, answer: "shape" };
     if (command === "agent:memory:pollination") return { data: { answer: {} }, answer: "shape" };
+    // Drone reads these as objects, so the bare list an unknown read gets would break it: nothing has run in
+    // the demo, and it has no cloud reporters or job templates.
+    if (command === "runs.list") {
+        const runs: RunsListResult = { next_runs: [], runs: [], paused_all: null, now_ms: Date.now(), dropped: [], has_more: false };
+        return { data: runs, answer: "shape" };
+    }
+    if (command === "jobs.reporters.list") return { data: { reporters: [] } satisfies JobReportersResult, answer: "shape" };
+    if (command === "jobs.templates.list") {
+        return { data: { templates: [], publishers: [], catalogs: [] } satisfies JobTemplatesResult, answer: "shape" };
+    }
     // The shell drawer's header lists what the agent left running: nothing, here.
     if (command === "agent.process-list") return { data: { block_id: String(data?.block_id ?? ""), confidence: "high", processes: [] }, answer: "shape" };
     if (command === "agent.tracked-blocks") return { data: { block_ids: AGENT_BLOCK_IDS, left_running: [] }, answer: "seed" };

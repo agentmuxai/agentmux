@@ -18,6 +18,12 @@ use crate::server::AppState;
 
 type Meanwhile = Box<dyn Fn() -> Result<(), String> + Send + Sync>;
 
+/// The blocks whose turn a stop said to end.
+pub(super) fn turns_ended() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
+    static ENDED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+    ENDED.lock().unwrap()
+}
+
 /// A controller whose stop is what `meanwhile` does.
 struct Stopping {
     block_id: String,
@@ -30,6 +36,9 @@ impl blockcontroller::Controller for Stopping {
     }
     fn stop(&self, _: bool, _: &str) -> Result<(), String> {
         (self.meanwhile)()
+    }
+    fn end_turn_for_stop(&self) {
+        turns_ended().insert(self.block_id.clone());
     }
     fn get_runtime_status(&self) -> BlockControllerRuntimeStatus {
         BlockControllerRuntimeStatus { blockid: self.block_id.clone(), ..Default::default() }
@@ -46,6 +55,11 @@ impl blockcontroller::Controller for Stopping {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+}
+
+/// A controller on `id` that records whether a stop said to end its turn ([`turns_ended`]).
+pub(super) fn watch_turn_end(id: &str) {
+    blockcontroller::register_controller(id, std::sync::Arc::new(Stopping { block_id: id.to_string(), meanwhile: Box::new(|| Ok(())) }));
 }
 
 fn new_block(state: &AppState) -> String {
@@ -165,6 +179,17 @@ async fn a_stop_that_fails_leaves_the_agent_wanted_as_it_was() {
     }
 }
 
+/// The message of the turn in flight ends with a stop somebody asked for; one AgentMux makes leaves it to be tried again.
+#[tokio::test]
+async fn only_a_stop_somebody_asked_for_ends_the_turns_message() {
+    let state = test_state();
+    for by_agentmux in [false, true] {
+        let id = new_block(&state);
+        stop_with(&state, &id, by_agentmux, Box::new(|| Ok(()))).await.unwrap();
+        assert_eq!(turns_ended().contains(&id), !by_agentmux, "by_agentmux {by_agentmux}");
+    }
+}
+
 /// The pane lists a background call from its row. The CLI, which says when one ended, is gone after a stop.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_background_calls_a_stop_ends_are_recorded_as_ended() {
@@ -225,7 +250,9 @@ async fn a_background_call_nobody_knows_the_pid_of_ends_with_the_stop_and_one_ma
         let made = tokio::spawn(async move {
             // Once the stop has said that the agent's work ended with it, or is over where it doesn't say so.
             if ends {
+                let until = std::time::Instant::now() + Duration::from_secs(10);
                 while !ended_with_its_cli(&again, before) {
+                    assert!(std::time::Instant::now() < until, "the stop never said that the agent's work ended with it");
                     tokio::time::sleep(std::time::Duration::from_millis(1)).await;
                 }
             } else {

@@ -44,6 +44,7 @@ vi.mock("@/app/block/pane-tab-visibility", () => ({ usePaneTabVisibility: h.hook
 vi.mock("@/app/block/context-menu-region", () => ({ resolveContextMenuRegion: () => h.fns.region() }));
 vi.mock("@/app/store/contextmenu", () => ({ showCopyContextMenu: (...a: unknown[]) => h.fns.copyMenu(...a) }));
 vi.mock("@/app/store/global", () => ({ getBlockMetaKeyAtom: () => () => undefined }));
+vi.mock("@/app/store/first-start-state", () => ({ firstStartForeman: () => "", firstStartUnspoken: () => "" }));
 vi.mock("@/app/store/pane-zoom-local", () => ({ paneZoom: () => 1 }));
 vi.mock("@/app/store/agent-pane-state/types", () => ({ isAuthFailure: (f: { auth?: boolean } | null) => !!f?.auth, isStopping: () => false, workingFromPhase: () => false }));
 vi.mock("@/app/store/agent-runtime-live", () => ({ sharedAgentRuntime: () => ({ rowOfBlock: () => undefined }) }));
@@ -137,6 +138,7 @@ vi.mock("./hooks/useShellLogBridge", () => ({
 vi.mock("./hooks/useSnapshotPersistence", () => ({ useSnapshotPersistence: h.hook("useSnapshotPersistence") }));
 vi.mock("./hooks/useTurnEndSweep", () => ({ useTurnEndSweep: h.hook("useTurnEndSweep") }));
 vi.mock("./hooks/useTurnLedger", () => ({ useTurnLedger: h.hook("useTurnLedger") }));
+vi.mock("./hooks/useRunningTurnReport", () => ({ useRunningTurnReport: h.hook("useRunningTurnReport") }));
 vi.mock("./hooks/useTurnReconciliation", () => ({ useFocusRepoll: h.hook("useFocusRepoll"), useHeldMessageDelivery: h.hook("useHeldMessageDelivery") }));
 vi.mock("./hooks/useWorkingIndicator", () => ({ useWorkingIndicator: h.hook("useWorkingIndicator", () => h.fns.working) }));
 vi.mock("./useAgentStream", () => ({ useAgentStream: h.hook("useAgentStream", () => h.fns.bgTasks) }));
@@ -269,7 +271,7 @@ function freshFns() {
             return live.turns;
         },
     };
-    h.fns.history = { loadOlder: () => {}, loadingOlder: () => false, historyOffset: () => hist.offset, snapshotIsForeignBlock: () => hist.foreign };
+    h.fns.history = { loadOlder: () => {}, loadingOlder: () => false, historyOffset: () => hist.offset, snapshotIsForeignBlock: () => hist.foreign, openFailed: () => false };
     h.fns.reveal = {
         readiness: { phase: () => "ready" },
         startPaintWait: spy("reveal.startPaintWait"),

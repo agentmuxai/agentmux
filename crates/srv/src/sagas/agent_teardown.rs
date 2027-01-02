@@ -40,6 +40,7 @@
 use serde::Serialize;
 
 use crate::backend::blockcontroller;
+use crate::backend::process_tracker::registry::AgentProcessRegistry;
 pub(crate) use crate::backend::work_claims::release_claims;
 use crate::backend::storage::work_queue::work_state;
 use crate::backend::work_claims::claims_held_by;
@@ -115,9 +116,9 @@ impl Policy {
         Self { cli: CliStop::Graceful, release_claims: true, stop_shell_sessions: true, stop_background: false, stop_container: true, close_drawers: false, dock_floaters: false, keeps_sessions: false, keep_typed: true }
     }
     /// Shut down with the agent's programs kept: a Stop that keeps them, of an agent whose pane goes too, so its
-    /// drawers close and no pane is docked beside it.
+    /// drawers close, no pane is docked beside it, and what the person typed goes to its message box.
     pub const fn shut_down_keeping() -> Self {
-        Self { dock_floaters: false, close_drawers: true, ..Self::stop(true, false) }
+        Self { dock_floaters: false, close_drawers: true, keep_typed: true, ..Self::stop(true, false) }
     }
     /// Stop (`agent.stop`, `FleetBulkStop`): the CLI, and its background
     /// work only if asked: all of it then, its `Shell()` sessions too. Its
@@ -184,6 +185,9 @@ pub struct TeardownReport {
     /// Processes from `before` still running after the teardown and one more
     /// forced kill each (spec §6.2 step 8). Empty is the goal.
     pub survivors: Vec<agent_resources::ProcessEntry>,
+    /// What the person typed that nothing had run, put in the agent's draft (`Policy::keep_typed`).
+    #[serde(skip)]
+    pub(crate) typed: super::return_typed::Returned,
     /// What it owned when the teardown began.
     pub before: AgentResources,
 }
@@ -238,6 +242,19 @@ pub fn stop_now(block_id: &str, graceful: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Somebody is stopping the agent in `block_id`: the message of the turn in flight is not started again.
+pub fn end_turn_for_stop(block_id: &str) {
+    if let Some(ctrl) = blockcontroller::get_controller(block_id) {
+        ctrl.end_turn_for_stop();
+    }
+}
+
+/// [`stop_now`] for a stop somebody asked for ([`end_turn_for_stop`]).
+pub fn stop_asked_now(block_id: &str, graceful: bool) -> Result<(), String> {
+    end_turn_for_stop(block_id);
+    stop_now(block_id, graceful)
+}
+
 /// Stop (`agent.stop`, `FleetBulkStop`, a deferred `Stop` action):
 /// [`Policy::stop`]. `stop_background` is the caller's answer to "also stop
 /// its background tasks?"; `None` takes the user's setting
@@ -263,11 +280,29 @@ pub async fn stop_by_agentmux(state: &AppState, block_id: &str, why: &str) -> Re
     if let Some(tracker) = &tracker {
         tracker.note_agentmux_stop(true);
     }
-    end_run(state, block_id, stop_policy(state, true, None), Some(why)).await.inspect_err(|_| {
+    // Read before the stop: a start that comes in during it registers anew, and that must stay.
+    let stopped = state.reactive_handler.get_agent_by_block(block_id).map(|r| r.registration_nonce);
+    let report = end_run(state, block_id, stop_policy(state, true, None), Some(why)).await.inspect_err(|_| {
         if let Some(tracker) = &tracker {
             tracker.note_agentmux_stop(false);
         }
-    })
+    })?;
+    forget_registration(state, block_id, stopped);
+    Ok(report)
+}
+
+/// An agent AgentMux stopped keeps no registration, so what is sent to it meets the rules for a stopped agent.
+/// `stopped` is the stopped run's registration: only that one, or one with no number (0), is removed.
+pub(crate) fn forget_registration(state: &AppState, block_id: &str, stopped: Option<u64>) {
+    let nonce = stopped.unwrap_or(0);
+    if nonce != 0 {
+        state.reactive_handler.unregister_block_if_nonce(block_id, nonce);
+    } else if state.reactive_handler.get_agent_by_block(block_id).is_some_and(|r| r.registration_nonce == 0) {
+        state.reactive_handler.unregister_block(block_id);
+    }
+    let data_dir = crate::backend::base::get_mux_data_dir();
+    crate::backend::reactive::registry::remove_for_block(&data_dir, block_id, Some(nonce));
+    crate::backend::reactive::registry::remove_shared_for_block_from_env(block_id, Some(nonce));
 }
 
 /// [`Policy::stop`], with the user's setting where the caller doesn't say.
@@ -296,9 +331,12 @@ async fn end_run(
 /// Record the agent as wanted stopped and stop its CLI; a stop that fails leaves it wanted as it was. In one go, and not
 /// earlier in the teardown: a turn that the old CLI still begins would count as begun after the stop.
 fn stop_cli(state: &AppState, block_id: &str, graceful: bool, by_agentmux: Option<&str>) -> Result<(), String> {
-    use crate::server::app_api::agent_attach::{begin_stop, undo_stop};
+    use crate::server::app_api::agent_attach::{begin_stop, tell_the_board, undo_stop};
     let before = begin_stop(state, block_id, by_agentmux);
-    stop_now(block_id, graceful).inspect_err(|_| undo_stop(state, block_id, before))
+    let how = if by_agentmux.is_none() { stop_asked_now } else { stop_now };
+    how(block_id, graceful).inspect_err(|_| undo_stop(state, block_id, before))?;
+    tell_the_board(state);
+    Ok(())
 }
 
 fn stop_keeps_background(state: &AppState) -> bool {
@@ -377,6 +415,8 @@ pub async fn app_exit(state: &AppState) -> usize {
     if tokio::time::timeout(cap, all_closed).await.is_err() {
         tracing::warn!(agents = ids.len(), "app exit: teardown hit the cap; the launcher's backstop takes the rest");
     }
+    // The person's terminals are closed too: their programs with windows go on after the app (`left_running`).
+    release_persons_terminals(state);
     // The kill tasks run taskkill/killpg asynchronously; give them a brief
     // grace to complete before srv exits. [reagent #1422 P2]
     let live = state.shell_sessions.stop_all();
@@ -385,6 +425,16 @@ pub async fn app_exit(state: &AppState) -> usize {
         tokio::time::sleep(SHELL_SWEEP_GRACE).await;
     }
     ids.len()
+}
+
+/// Closes the person's terminals for the app's exit, so that their programs with windows go on. One still registered
+/// (the cap was hit, or it opened after the list was made) is taken out first: ending its shell would otherwise run
+/// close-on-exit, which deletes the pane from the layout, and it is to be there at the next start.
+pub(crate) fn release_persons_terminals(state: &AppState) {
+    for block_id in state.process_tracker.persons_terminals() {
+        drop(blockcontroller::take_controller(&block_id));
+    }
+    state.process_tracker.release_persons_terminals();
 }
 
 /// Add the agents with a turn running among the panes in `ids` to the list the
@@ -485,7 +535,9 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
     // Stop: the CLI first. If it fails the agent is still running, so its
     // claims and background tasks must stay too (ReAgent P1 on #4174).
     let asked_at_ms = agentmux_common::time::now_ms();
+    let mut kept = None;
     if let CliStop::StopOnly { graceful } = policy.cli {
+        kept = keep_waiting_typed(state, &policy, block_id);
         if let Err(e) = stop_cli(state, block_id, graceful, by_agentmux) {
             tracing::warn!(block_id = %block_id, error = %e, "agent_teardown: stop failed; nothing else touched");
             report.stop_error = Some(e);
@@ -495,25 +547,7 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
     let stopped = StoppedAgent::note(block_id, &policy, &before, asked_at_ms);
 
     // Step 3: non-process resources, so nothing new reaches a dying agent.
-    if policy.release_claims {
-        let reason = if matches!(policy.cli, CliStop::StopOnly { .. }) { "agent stopped" } else { "agent quit" };
-        let (released, crons, given_up) = release_claims_and_list_crons(state, &who, reason).await;
-        crate::server::agent_status_handlers::claims_given_up(state, block_id, &given_up).await;
-        report.released_claims = released;
-        report.crons_targeting = crons;
-    }
-    if let (true, Some(uid)) = (policy.dock_floaters, who.uid.as_deref()) {
-        // Its background sessions close with it: the dock below takes only the floaters the person sees.
-        crate::server::browser_session_close::close_for_stop(block_id);
-        crate::server::pane_dock::dock_all(state, uid, block_id).await;
-    }
-    if policy.stop_shell_sessions {
-        report.stopped_shells = before
-            .shell_sessions
-            .iter()
-            .filter(|s| state.shell_sessions.stop(&s.shell_id))
-            .count();
-    }
+    release_resources(state, &who, &policy, &mut report).await;
 
     if policy.stop_background {
         report.stopped_background = stop_background_tasks(&before).await;
@@ -525,7 +559,7 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
     close_drawers_without_a_pane(state, &policy, only_leftovers, &before, deadline).await;
 
     match policy.cli {
-        CliStop::StopOnly { .. } => {} // done first, above
+        CliStop::StopOnly { .. } => keep_left_typed(state, block_id, kept, &mut report).await, // stopped first, above
         CliStop::Replace => {
             if let Some(ctrl) = blockcontroller::get_controller(block_id) {
                 if let Err(e) = replace_now(ctrl.as_ref()) {
@@ -534,10 +568,7 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
             }
         }
         CliStop::Graceful => {
-            if policy.keep_typed {
-                // Before the CLI goes: its queue goes with it.
-                super::return_typed::return_waiting_typed(state, block_id);
-            }
+            let kept = keep_waiting_typed(state, &policy, block_id);
             // PtyShell drawers first (spec §6.6), so teardown doesn't depend on
             // the pane being mounted to send `deletesubblock`.
             close_sub_blocks(state, &before.sub_blocks, deadline).await;
@@ -549,6 +580,7 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
                 Vec::new()
             };
             report.survivors = close_cli(state, block_id, &who, &before, policy.keeps_sessions, deadline, started).await;
+            keep_left_typed(state, block_id, kept, &mut report).await;
             super::park_agents::forget_unheld_names(state, &dropped);
             if policy.stop_container {
                 report.stopped_container = stop_container(state, block_id, &before, deadline).await;
@@ -557,6 +589,50 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
         }
     }
     report
+}
+
+/// What waited for the agent, in its message box now, and the controller that says once the process is gone what that
+/// was given and never began with. `None` where the policy keeps nothing.
+type KeptTyped = Option<(Option<std::sync::Arc<dyn blockcontroller::Controller>>, super::return_typed::Returned)>;
+
+/// To be asked before the CLI is ended: its queue goes with it.
+fn keep_waiting_typed(state: &AppState, policy: &Policy, block_id: &str) -> KeptTyped {
+    policy.keep_typed.then(|| {
+        let waited = super::return_typed::return_waiting_typed(state, block_id);
+        (blockcontroller::get_controller(block_id), waited)
+    })
+}
+
+/// The rest of [`keep_waiting_typed`], once the CLI is ended.
+async fn keep_left_typed(state: &AppState, block_id: &str, kept: KeptTyped, report: &mut TeardownReport) {
+    if let Some((ctrl, waited)) = kept {
+        report.typed = super::return_typed::return_left_by_process(state, block_id, ctrl, waited).await;
+    }
+}
+
+/// The agent's claims, floating panes and shell sessions, as `policy` has it.
+async fn release_resources(state: &AppState, who: &AgentIdentity, policy: &Policy, report: &mut TeardownReport) {
+    let block_id = report.block_id.clone();
+    if policy.release_claims {
+        let reason = if matches!(policy.cli, CliStop::StopOnly { .. }) { "agent stopped" } else { "agent quit" };
+        let (released, crons, given_up) = release_claims_and_list_crons(state, who, reason).await;
+        crate::server::agent_status_handlers::claims_given_up(state, &block_id, &given_up).await;
+        report.released_claims = released;
+        report.crons_targeting = crons;
+    }
+    if let (true, Some(uid)) = (policy.dock_floaters, who.uid.as_deref()) {
+        // Its background sessions close with it: the dock below takes only the floaters the person sees.
+        crate::server::browser_session_close::close_for_stop(&block_id);
+        crate::server::pane_dock::dock_all(state, uid, &block_id).await;
+    }
+    if policy.stop_shell_sessions {
+        report.stopped_shells = report
+            .before
+            .shell_sessions
+            .iter()
+            .filter(|s| state.shell_sessions.stop(&s.shell_id))
+            .count();
+    }
 }
 
 /// Whether `policy` is a stop with background work of an agent that is stopped already: it is about what that agent left
@@ -813,25 +889,10 @@ async fn close_cli(
     // 4b. What it started gets the same chance: SIGTERM to its whole tree,
     //     then a short wait, before the release below kills what's left.
     terminate_members(state, block_id, deadline).await;
-    // 5. Only now drop the process tracker — anything the agent itself
-    //    started dies with it, but the agent got to exit first. Whatever is
-    //    still alive at this point is what the release kills.
-    let alive: std::collections::HashSet<u32> =
-        state.process_tracker.list_block(block_id).into_iter().map(|p| p.pid).collect();
-    blockcontroller::release_block_processes(block_id);
-    for p in &before.processes {
-        let killed = alive.contains(&p.pid);
-        publish_shutdown(
-            state,
-            block_id,
-            "process",
-            process_line(&p.command, p.pid, killed),
-            process_extra(p.pid, &p.command, if killed { "killed" } else { "stopped" }),
-        );
-    }
-    // 5b. Verify: everything in the snapshot is gone, else force it once
-    //     more and report what's left.
-    let mut survivors = verify_gone(&before.processes).await;
+    let ending = release_processes(state, block_id, before);
+    // 5b. Verify: everything in the snapshot that was to end is gone, else
+    //     force it once more and report what's left.
+    let mut survivors = verify_gone(&ending, &state.process_tracker).await;
     for p in &survivors {
         publish_shutdown(
             state,
@@ -845,6 +906,9 @@ async fn close_cli(
     //     (started through systemd or launchd, or a best-effort miss).
     //     Reported, not killed: it may be an app the agent opened for the user.
     for p in escaped(block_id, &survivors, before.container.is_some()).await {
+        if state.process_tracker.was_left_running(p.pid) {
+            continue;
+        }
         publish_shutdown(
             state,
             block_id,
@@ -881,6 +945,32 @@ async fn close_cli(
         "agent_shutdown"
     );
     survivors
+}
+
+/// Step 5 of [`close_cli`]: release the block's processes and say what that
+/// ended. Returns what was to end, for the verify step.
+fn release_processes(state: &AppState, block_id: &str, before: &AgentResources) -> Vec<agent_resources::ProcessEntry> {
+    // 5. Only now drop the process tracker — anything the agent itself
+    //    started dies with it, but the agent got to exit first. Whatever is
+    //    still alive at this point is what the release kills.
+    let alive: std::collections::HashSet<u32> =
+        state.process_tracker.list_block(block_id).into_iter().map(|p| p.pid).collect();
+    // From a terminal the person opened, this leaves the programs with windows running: what it left is no survivor,
+    // to be ended below or listed.
+    state.process_tracker.remove(block_id);
+    blockcontroller::release_block_processes(block_id);
+    let ending: Vec<_> = before.processes.iter().filter(|p| !state.process_tracker.was_left_running(p.pid)).cloned().collect();
+    for p in &ending {
+        let killed = alive.contains(&p.pid);
+        publish_shutdown(
+            state,
+            block_id,
+            "process",
+            process_line(&p.command, p.pid, killed),
+            process_extra(p.pid, &p.command, if killed { "killed" } else { "stopped" }),
+        );
+    }
+    ending
 }
 
 /// The longest wait after SIGTERM to what an agent started; never past the
@@ -956,19 +1046,27 @@ const VERIFY_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 /// Spec §6.2 step 8: wait for every process in the snapshot to be gone. Any
 /// still running (same PID and start time) gets one forced kill of its tree;
 /// whatever is left after that is returned. Never kills a PID the OS has
-/// reused: `survivors` re-checks the start time right before the kill.
-async fn verify_gone(before: &[agent_resources::ProcessEntry]) -> Vec<agent_resources::ProcessEntry> {
+/// reused: `survivors` re-checks the start time right before the kill. Nor one
+/// a closed terminal left running, or what that started: the kill's tree stops
+/// there. It asks at the kill, so a second teardown of the pane, which finds the
+/// tracker already taken, learns of them too.
+async fn verify_gone(before: &[agent_resources::ProcessEntry], registry: &std::sync::Arc<AgentProcessRegistry>) -> Vec<agent_resources::ProcessEntry> {
     if before.is_empty() {
         return Vec::new();
     }
     let mut left = wait_gone(before.to_vec()).await;
+    left.retain(|p| !registry.was_left_running(p.pid));
     if left.is_empty() {
         return left;
     }
     for p in &left {
         tracing::warn!(pid = p.pid, command = %p.command, "agent_teardown: forcing a survivor");
         let (pid, started) = (p.pid, p.started_at_ms);
-        let _ = tokio::task::spawn_blocking(move || agent_resources::kill_tree_if_same_process(pid, started)).await;
+        let registry = registry.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            agent_resources::kill_tree_sparing(pid, started, &|pid| registry.was_left_running(pid))
+        })
+        .await;
     }
     left = wait_gone(left).await;
     left
@@ -1076,7 +1174,7 @@ mod tests {
         assert!(!Policy::stop(true, false).stop_shell_sessions && !Policy::stop(true, false).stop_background);
         assert!(Policy::stop(true, true).stop_shell_sessions && Policy::stop(true, true).stop_background);
         // Shut down with its programs kept: what a Stop keeps, without the drawers.
-        assert_eq!(Policy::shut_down_keeping(), Policy { dock_floaters: false, close_drawers: true, ..Policy::stop(true, false) });
+        assert_eq!(Policy::shut_down_keeping(), Policy { dock_floaters: false, close_drawers: true, keep_typed: true, ..Policy::stop(true, false) });
         // Containers stop with a closing agent, never on Stop or a restart.
         assert!(Policy::close().stop_container && Policy::quit().stop_container && Policy::app_exit().stop_container);
         assert!(!Policy::stop(true, true).stop_container && !Policy::replace().stop_container);

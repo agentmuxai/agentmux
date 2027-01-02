@@ -35,6 +35,8 @@ name: Release (core)
 # out of the run needs `suite`, directly or through a job that does: `container-image` (the registry
 # push), `sign-release`, `publish`, and what needs `publish` (the Linux repository, WinGet, the
 # Store, the upgrade check). The builds only make artifacts inside the run and run beside it.
+# The same jobs need `security-scan`: the Rust security scan of the tagged commit, with no finding
+# new since the last release.
 #
 # See docs/specs/SPEC_UNIFIED_RELEASE_CICD_2026_06_29.md and the correction
 # docs/specs/SPEC_RELEASE_CICD_CORRECTION_2026_06_30.md for the full design, and
@@ -245,12 +247,83 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: node scripts/check-tsrs-serde-warnings.mjs --log "$RUNNER_TEMP/nextest-build.log"
 
+  # ── The Rust security scan, on exactly the tagged commit ──────────────────
+  # A pull request no longer waits for the Rust scan (codeql.yml scans main after the merge), so the release does:
+  # it scans the commit it is about to ship itself, rather than wait for a scan of main, which a newer push can
+  # replace before it starts. Then scripts/release-scan-gate.mjs (main's copy) refuses a finding the last release's
+  # scan did not have, unless it is dismissed in code scanning. A scan that is missing, unfinished or failed leaves
+  # this job without `success`, which sign-release, publish and the image push require.
+  # `security-events: write` uploads the scan under the tag and reads the alerts; release.yml grants it, so a tag
+  # made before that grant cannot be run again from its own release.yml.
+  security-scan:
+    name: Rust security scan of the tagged commit
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: rust
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:rust"
+
+      - name: Refuse a finding new since the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gate="$RUNNER_TEMP/release-scan-gate.mjs"
+          gh api -H "Accept: application/vnd.github.raw+json" "repos/${REPO}/contents/scripts/release-scan-gate.mjs?ref=main" > "$gate"
+          node "$gate" release --repo "$REPO" --sha "$SHA" --tag "$REF_NAME"
+
   # ── The agent container image ───────────────────────────────────────────
   # Published for each release, after the gate, by main's container-image.yml (which
   # re-runs the gate from this run's own context). Independent of the builds below.
   container-image:
     name: Container agent image
-    needs: [gate, suite]
+    needs: [gate, suite, security-scan]
     permissions:
       contents: read
       packages: write
@@ -258,40 +331,10 @@ jobs:
     with:
       suite-proof: ${{ needs.suite.result }}
 
-  # ── Phase 1b: Single source of truth for the three pinned CEF runtime tags ──
-  # PR #3086 pinned each build-*.yml call's cef-runtime-tag to a literal
-  # string, fixing release-to-release reproducibility: a blank tag used to
-  # resolve to "latest published release for that platform" at build time, so
-  # two builds of the identical commit — or the same tagged release rebuilt
-  # later — could silently ship different Chromium versions. That fix has one
-  # gap: the three pins lived in three separate places (one per build-* call
-  # below), so a human bumping one platform's pin (e.g. Windows to CEF 152)
-  # and forgetting the other two reproduces the exact failure #3086 exists to
-  # prevent — via a stale manual edit instead of a live "latest" race. Nothing
-  # caught that.
-  #
-  # This job is now the ONE place the release reads the three pins — build-windows/
-  # linux/macos below reference its outputs, not a literal string of their
-  # own — and it fails the release if they don't agree on Chromium MILESTONE
-  # before any build starts. Milestone, not full version equality: the three
-  # platforms don't even share a version-string format. Confirmed against the
-  # tags PR #3086 pinned: windows=148.0.7778.180, linux=148.0.7778.180-codecs
-  # (both Chromium's own major.minor.branch.patch), macos=148.23.23-codecs (an
-  # unrelated local build-counter scheme — 148.23.23 is not a Chromium build
-  # number). All three do keep the milestone as the leading dot-separated
-  # segment regardless of scheme, so that's the one component a comparison
-  # can mean something for.
-  #
-  # No GitHub API calls, no secrets: this only parses the three literal
-  # strings in the committed pin file, so it's a fast, offline,
-  # always-reproducible check — not a live "resolve latest" query, which would
-  # silently undo #3086's reproducibility fix.
-  #
-  # The values live in scripts/cef-build/cef-runtime-pins.sh, not here: the
-  # blank-tag path of each build-*.yml (nightlies, direct dispatches) reads the
-  # same file, so publishing a new runtime can't reach a build until a PR moves
-  # the pins (SPEC_CEF_MILESTONE_UPGRADE_152_TO_154_2026_09_27.md §4). To bump
-  # a pin: edit that file, in the same PR as the consumer-side CEF upgrade.
+  # ── Phase 1b: the three pinned CEF runtime tags, read in one place ──
+  # Pinned, never "latest", so a rebuilt release gets the same Chromium. Bump them in
+  # scripts/cef-build/cef-runtime-pins.sh (a blank tag in build-*.yml reads it too), in the PR that
+  # upgrades CEF. Pins that disagree fail the release (SPEC_CEF_MILESTONE_UPGRADE_152_TO_154 §4).
   cef-runtime-pins:
     name: CEF runtime tags (single source of truth + milestone check)
     needs: [gate, check-macos]
@@ -333,62 +376,29 @@ jobs:
       - name: Read pins and check milestone agreement
         id: pins
         env:
+          # A macOS pin this release will not build is not compared.
           MACOS_AVAILABLE: ${{ needs.check-macos.outputs.available }}
         run: |
           # shellcheck source=/dev/null
           source scripts/cef-build/cef-runtime-pins.sh
-          WIN_TAG="$CEF_WINDOWS_RUNTIME_TAG"
-          LINUX_TAG="$CEF_LINUX_RUNTIME_TAG"
-          MACOS_TAG="$CEF_MACOS_RUNTIME_TAG"
-
-          # Local and package Windows builds read their own pin
-          # (windows-runtime-pin.sh, which also carries libcef.dll's SHA-256).
-          # A release whose CI Windows runtime differs from it would ship a
-          # runtime no local build verifies against.
-          # shellcheck source=/dev/null
-          source scripts/cef-build/windows-runtime-pin.sh
-          if [ "$WIN_TAG" != "$CEF_WINDOWS_RELEASE_TAG" ]; then
-            echo "ERROR: cef-runtime-pins.sh has windows=$WIN_TAG but windows-runtime-pin.sh has $CEF_WINDOWS_RELEASE_TAG — bump both in the same PR."
-            exit 1
+          if [ -f scripts/cef-build/check-runtime-pins.sh ]; then
+            bash scripts/cef-build/check-runtime-pins.sh
+          else
+            # A run of a tag cut before the script, when every platform was on one milestone.
+            # shellcheck source=/dev/null
+            source scripts/cef-build/windows-runtime-pin.sh
+            ms() { echo "$1" | sed -E 's/^cef-[a-z0-9_]+-[a-z0-9_]+-//' | cut -d. -f1; }
+            WIN_MS=$(ms "$CEF_WINDOWS_RUNTIME_TAG")
+            if [ "$CEF_WINDOWS_RUNTIME_TAG" != "$CEF_WINDOWS_RELEASE_TAG" ] \
+              || [ "$WIN_MS" != "$(ms "$CEF_LINUX_RUNTIME_TAG")" ] \
+              || { [ "$MACOS_AVAILABLE" = "true" ] && [ "$WIN_MS" != "$(ms "$CEF_MACOS_RUNTIME_TAG")" ]; }; then
+              echo "ERROR: the pinned CEF runtimes do not agree: $CEF_WINDOWS_RUNTIME_TAG, $CEF_WINDOWS_RELEASE_TAG, $CEF_LINUX_RUNTIME_TAG, $CEF_MACOS_RUNTIME_TAG"
+              exit 1
+            fi
           fi
-
-          # Chromium milestone = the leading dot-separated numeric segment
-          # after the cef-<platform>-<arch>- prefix. Works across both
-          # version schemes above because both keep the milestone number
-          # first — it's the one component the three schemes agree on the
-          # meaning of.
-          milestone() {
-            echo "$1" | sed -E 's/^cef-[a-z0-9_]+-[a-z0-9_]+-//' | cut -d. -f1
-          }
-          WIN_MS=$(milestone "$WIN_TAG")
-          LINUX_MS=$(milestone "$LINUX_TAG")
-          MACOS_MS=$(milestone "$MACOS_TAG")
-          echo "Pinned CEF runtime tags: windows=$WIN_TAG (m$WIN_MS) linux=$LINUX_TAG (m$LINUX_MS) macos=$MACOS_TAG (m$MACOS_MS) macos-available=$MACOS_AVAILABLE"
-
-          # Cross-check windows/linux unconditionally — both always build.
-          # Only cross-check macos when it's actually going to build
-          # (APPLE_CEF_AVAILABLE set): a stale macOS pin that build-macos's
-          # own `if:` is going to skip anyway ships nothing this run, so
-          # hard-failing on it would block an otherwise-fine Windows/Linux
-          # release for a mismatch with no real consequence. Deferring the
-          # check to whenever macOS is actually available means it still
-          # fires the moment the stale pin WOULD matter.
-          MISMATCH=""
-          if [ "$WIN_MS" != "$LINUX_MS" ]; then
-            MISMATCH="windows ($WIN_TAG, m$WIN_MS) vs linux ($LINUX_TAG, m$LINUX_MS)"
-          elif [ "$MACOS_AVAILABLE" = "true" ] && [ "$WIN_MS" != "$MACOS_MS" ]; then
-            MISMATCH="windows/linux (m$WIN_MS) vs macos ($MACOS_TAG, m$MACOS_MS)"
-          fi
-          if [ -n "$MISMATCH" ]; then
-            echo "ERROR: CEF Chromium milestone mismatch across the pinned tags — refusing to build a release from mismatched runtimes."
-            echo "  $MISMATCH"
-            echo "  One platform's pin was bumped without the others — update all three together, in the same PR."
-            exit 1
-          fi
-
-          echo "windows-tag=$WIN_TAG" >> "$GITHUB_OUTPUT"
-          echo "linux-tag=$LINUX_TAG" >> "$GITHUB_OUTPUT"
-          echo "macos-tag=$MACOS_TAG" >> "$GITHUB_OUTPUT"
+          echo "windows-tag=$CEF_WINDOWS_RUNTIME_TAG" >> "$GITHUB_OUTPUT"
+          echo "linux-tag=$CEF_LINUX_RUNTIME_TAG" >> "$GITHUB_OUTPUT"
+          echo "macos-tag=$CEF_MACOS_RUNTIME_TAG" >> "$GITHUB_OUTPUT"
 
   # ── Phase 2: Build all platforms (parallel) ───────────────────────────────
   # Reuses build-windows.yml's own job instead of inlining a second copy of
@@ -787,10 +797,11 @@ jobs:
     # container-image is needed for its digest, not for the release: a failed image job
     # leaves the manifest without an image (the app then uses its versioned tag, as before),
     # so the other jobs are checked one by one instead of by `!failure()`.
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, build-demo, check-signed-windows, check-signed-macos, container-image]
+    needs: [gate, suite, security-scan, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, build-demo, check-signed-windows, check-signed-macos, container-image]
     if: >-
       ${{ vars.RELEASE_SIGNING_ENABLED == 'true' && !cancelled()
       && needs.suite.result == 'success'
+      && needs.security-scan.result == 'success'
       && contains(fromJSON('["success","skipped"]'), needs.gate.result)
       && contains(fromJSON('["success","skipped"]'), needs.check-macos.result)
       && contains(fromJSON('["success","skipped"]'), needs.cef-runtime-pins.result)
@@ -1274,10 +1285,11 @@ jobs:
   # scripts/release-publish-needs.test.mjs fails when a package job stops being required here.
   publish:
     name: Publish release
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, build-demo, check-signed-windows, check-signed-macos, sign-release, upgrade-rehearsal, upgrade-rehearsal-windows, upgrade-rehearsal-macos]
+    needs: [gate, suite, security-scan, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, build-demo, check-signed-windows, check-signed-macos, sign-release, upgrade-rehearsal, upgrade-rehearsal-windows, upgrade-rehearsal-macos]
     if: >-
       ${{ !cancelled()
       && needs.suite.result == 'success'
+      && needs.security-scan.result == 'success'
       && contains(fromJSON('["success","skipped"]'), needs.gate.result)
       && contains(fromJSON('["success","skipped"]'), needs.check-macos.result)
       && contains(fromJSON('["success","skipped"]'), needs.cef-runtime-pins.result)
@@ -1322,6 +1334,23 @@ jobs:
             echo "::error::${TAG} is held: nothing is published while the branch ${hold} exists. Delete it and use \"Re-run failed jobs\"."
             exit 1
           fi
+
+      # Only the nightly tests the whole workspace on Linux (the suite leaves CEF out), so publishing asks for that job's
+      # result on this commit or the one under it: check 7 of main's copy of the gate. After a nightly run on the tag,
+      # "Re-run failed jobs" asks again.
+      - name: The nightly's Linux tests passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          SUITE_RESULT: ${{ needs.suite.result }}
+        run: |
+          set -euo pipefail
+          gate="$RUNNER_TEMP/release-gate.mjs"
+          gh api -H "Accept: application/vnd.github.raw+json" "repos/${REPO}/contents/scripts/release-gate.mjs?ref=main" > "$gate"
+          node "$gate" --ref-type "$REF_TYPE" --ref-name "$REF_NAME" --sha "$SHA" --repo "$REPO" --suite-result "$SUITE_RESULT" --require-nightly
 
       - uses: actions/checkout@v4
         with:

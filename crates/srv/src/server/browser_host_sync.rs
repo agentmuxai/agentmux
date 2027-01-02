@@ -50,8 +50,10 @@ pub(crate) async fn push(state: &AppState) {
     };
     let owned = crate::server::browser_owner::owned_panes();
     let handed = crate::server::browser_attention::asking(crate::server::browser_attention::Kind::Handoff);
+    let downloads = crate::server::browser_agent_downloads::workdirs(state, &owned, &handed);
     let mut body = serde_json::json!({
-        "download_workdirs": crate::server::browser_agent_downloads::workdirs(state, &owned, &handed),
+        "download_workdirs": downloads.any,
+        "download_workdirs_after_agent": downloads.after_agent,
         "panes": owned,
         "allowed": crate::server::browser_allowlist::snapshot(),
         "unlimited": crate::server::browser_allowlist::confirmed_unlimited(),

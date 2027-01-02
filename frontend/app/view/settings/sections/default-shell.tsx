@@ -9,7 +9,7 @@ import { t } from "@/app/i18n/i18n";
 import { Button, Select, TextInput } from "@/app/element/ui";
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
 
-import { createBlock } from "@/app/store/block-layout-actions";
+import { createNewPaneBlock } from "@/app/store/block-layout-actions";
 import { settingsAtom } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import type { ShellList } from "@/app/store/rpc-api/shells";
@@ -87,7 +87,7 @@ export function DefaultShellSetting(): JSX.Element {
                     </div>
                 )}
             </Show>
-            <Button onClick={() => void createBlock({ meta: { view: "term", controller: "shell" } })}>
+            <Button onClick={() => void createNewPaneBlock({ meta: { view: "term", controller: "shell" } })}>
                 {t("settingsShell.open")}
             </Button>
         </div>

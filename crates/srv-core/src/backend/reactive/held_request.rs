@@ -7,6 +7,9 @@
 use crate::backend::reactive::types::{FilesDelivery, InjectionRequest, JektTier};
 use crate::backend::storage::jekt_held::HeldJekt;
 
+/// What a message given again says first, so that the agent does its work once.
+pub(super) const SENT_AGAIN: &str = "(Sent again: this message reached a turn that ended before you did anything with it. It is the same message, not a new request.)";
+
 /// The request a held row is delivered as: addressed by the target's UID,
 /// with the verdicts it was accepted with — never re-verified (a signature
 /// is valid for five minutes) and never raised — and its original send time.
@@ -19,6 +22,7 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
         marker_target: (!row.target_agent.is_empty() && row.target_agent != row.target_uid)
             .then(|| crate::backend::reactive::sanitize::route_name(&row.target_agent))
             .flatten(),
+        given_again: row.is_again(),
         message: row.message.clone(),
         source_agent: non_empty(&row.source_agent),
         request_id: Some(row.request_id.clone()),
@@ -28,16 +32,19 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
         delivery_tier: Some(if matches!(row.delivery_tier.as_str(), "lan" | "wan") { row.delivery_tier.clone() } else { "host".to_string() }),
         ..Default::default()
     };
+    // TRUST-34: A held message from another computer comes back with the result of its sender check.
     if row.delivery_tier == "wan" {
         let wan: serde_json::Value = serde_json::from_str(&row.wan_json).unwrap_or_default();
         req.restore_wan(wan["verified"] == true, serde_json::from_value(wan["instance"].clone()).ok());
     }
+    // Who it was proven to come from rides the row, so that acting on it can still look the sender up.
+    req.sender_proof = serde_json::from_str::<serde_json::Value>(&row.wan_json).ok().and_then(|kept| serde_json::from_value(kept["proof"].clone()).ok()).map(Box::new);
     // A message from a Chat conversation is never replayed as proven, whatever the row says: it comes back as an ordinary
     // jekt from a sender that only names itself (the chat fact is not stored, and nothing else proves the sender).
     req.sig_verified = if row.source_agent == crate::backend::reactive::types::CHAT_SENDER { None } else { row.sig_verified };
-    // A review signature that failed comes back as failed. One that held does not come back: without its key id it would read as
-    // a failed one, and a held message has its sender's own proof (`wan_verified`, restored above).
-    req.reagent_verified = row.reagent_verified.filter(|held| !held);
+    // A passed review signature comes back only with the trusted key id the hold noted: without one it would read as failed.
+    req.reagent_key_id = review_key_of(row);
+    req.reagent_verified = row.reagent_verified.filter(|held| !held || req.reagent_key_id.is_some());
     req.drone_run = drone_of(row);
     req.lan_verified = row.lan_verified;
     req.channel_verified = row.channel_verified;
@@ -69,6 +76,13 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
     // Proven here, so the inbox's marker says what the replay's does.
     req.prove_drone();
     req
+}
+
+/// The review signing key a message from the cloud was verified under, when the hold noted a trusted one.
+fn review_key_of(row: &HeldJekt) -> Option<String> {
+    let kept: serde_json::Value = serde_json::from_str(&row.wan_json).ok()?;
+    let key = kept["review_key"].as_str()?;
+    (row.delivery_tier == "wan" && agentmux_common::jekt_sign::is_reagent_trusted_signing_key(key)).then(|| key.to_string())
 }
 
 /// Whether the hold noted that the sender wanted no reply.
@@ -140,8 +154,7 @@ pub struct HeldMarker {
 pub const WITHHELD_BODY: &str = "[The message body is withheld: it is ESCALATE=required until the person decides.]";
 
 /// [`request_from_held`] plus the tier decision the delivery makes for it.
-fn decision(row: &HeldJekt) -> (InjectionRequest, String, &'static str, bool) {
-    let req = request_from_held(row);
+fn decision(req: InjectionRequest) -> (InjectionRequest, String, &'static str, bool) {
     let sanitized = crate::backend::reactive::sanitize::sanitize_message(&req.message);
     let decided = crate::backend::reactive::handler::deliver_steps::decide_tier(&req, &sanitized);
     (req, sanitized, decided.effective_tier, decided.requires_stop)
@@ -150,7 +163,7 @@ fn decision(row: &HeldJekt) -> (InjectionRequest, String, &'static str, bool) {
 /// Whether `inbox` must withhold this message's body: the marker's
 /// `ESCALATE=required`, decided exactly as a delivery decides it.
 pub fn held_requires_stop(row: &HeldJekt) -> bool {
-    decision(row).3
+    decision(request_from_held(row)).3
 }
 
 /// The marker block for a held message, built the way `Handler::deliver_audited`
@@ -159,12 +172,18 @@ pub fn held_requires_stop(row: &HeldJekt) -> bool {
 /// A message whose decision is `requires_stop` gets [`WITHHELD_BODY`] in place of
 /// its body and no WAN pin note, so `inbox` never releases it.
 pub fn held_marker(row: &HeldJekt, files: Option<&FilesDelivery>) -> HeldMarker {
-    let (req, sanitized, effective_tier, requires_stop) = decision(row);
+    held_marker_of(request_from_held(row), row, files)
+}
+
+/// [`held_marker`] for `req`, the request the row is to be delivered as.
+pub fn held_marker_of(req: InjectionRequest, row: &HeldJekt, files: Option<&FilesDelivery>) -> HeldMarker {
+    let (req, sanitized, effective_tier, requires_stop) = decision(req);
     let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
     let body = if requires_stop {
+        // TRUST-35: The inbox shows a stopped message without its text.
         WITHHELD_BODY.to_string()
     } else {
-        crate::backend::reactive::sanitize::with_wan_pin_note(&sanitized, delivery_tier, &req)
+        crate::backend::reactive::sanitize::with_body_notes(&sanitized, delivery_tier, &req)
     };
     // A withheld body takes no file list either: `files.text` is built from sender-chosen names and
     // local attachment-store paths, which is part of what the person has not released yet.
@@ -211,6 +230,15 @@ mod tests {
             hold_reason: String::new(),
             wan_json: String::new(),
         }
+    }
+
+    /// Given again, a message as long as the limit still arrives whole: the note above it does not count.
+    #[test]
+    fn the_sent_again_note_takes_nothing_from_a_long_message() {
+        let mut held = row("", None, &"word ".repeat(2_000));
+        held.wan_json = r#"{"again":true}"#.into();
+        let marker = held_marker(&held, None).marker;
+        assert!(marker.contains("(Sent again:") && marker.contains(held.message.trim_end()), "cut");
     }
 
     /// A drone run's message that waited is shown in the inbox as it would have arrived: proven, naming its drone. The name alone,
@@ -278,22 +306,22 @@ mod tests {
         assert!(marker.contains("V=2") && marker.contains("KIND=result") && marker.contains("REPLY=none"), "{marker}");
     }
 
-    /// A review signature's result comes back only when it failed. One that passed comes back as not checked, because the row does
-    /// not keep its key id, and a row that has no result has none to give.
+    /// A failed review signature always comes back. A passed one comes back only when the row noted a trusted key id.
     #[test]
-    fn a_held_message_keeps_a_failed_review_signature_and_not_a_passed_one() {
-        let back = |stored: Option<bool>| {
+    fn a_held_message_keeps_a_passed_review_signature_only_with_its_trusted_key() {
+        let back = |stored: Option<bool>, key: &str| {
             let mut held = row("", None, "the build is green");
             held.delivery_tier = "wan".into();
-            held.wan_json = r#"{"verified":true,"instance":{"id":"I1","label":"host~I1","status":"approved"}}"#.into();
+            held.wan_json = format!(r#"{{"verified":true,"instance":{{"id":"I1","label":"host~I1","status":"approved"}},"review_key":"{key}"}}"#);
             held.reagent_verified = stored;
             let req = request_from_held(&held);
             assert_eq!(req.wan_verified, Some(true), "the sender's own proof is kept beside it");
             (req.reagent_verified, held_requires_stop(&held))
         };
-        assert_eq!(back(Some(false)), (Some(false), true), "failed");
-        assert_eq!(back(Some(true)), (None, false), "passed");
-        assert_eq!(back(None), (None, false), "a row without a result");
+        assert_eq!(back(Some(false), "reagent-v1"), (Some(false), true), "failed");
+        assert_eq!(back(Some(true), "reagent-v1"), (Some(true), false), "passed, key noted");
+        assert_eq!(back(Some(true), "another-key"), (None, false), "passed under a key that is not trusted");
+        assert_eq!(back(None, "reagent-v1"), (None, false), "a row without a result");
     }
 
     /// A released message's inbox marker is the one a delivery renders: same tag, same TRUST, body included.

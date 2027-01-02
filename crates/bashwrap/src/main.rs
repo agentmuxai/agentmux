@@ -7,58 +7,11 @@
 // which Claude Code's hook mechanism does not do).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-//! agentmux-bashwrap — streaming bash wrapper for AgentMux agents.
+//! Runs an agent's Bash calls in a terminal of their own and streams the output to srv. It is also the hooks and the `git`
+//! and `gh` helpers that an agent's CLI starts. Each subcommand is described at [`Command`].
 //!
-//! Two subcommands:
-//!
-//! - `exec` — runs a user-supplied command inside an owned PTY,
-//!   streams stdout/stderr line-by-line to the AgentMux sidecar's
-//!   MPS broker (HTTP), and prints the aggregated output on its own
-//!   stdout for Claude's native Bash tool to capture as `tool_result`.
-//!
-//! - `hook` — reads a PreToolUse JSON payload on stdin. When the CLI's
-//!   shell prefix is this binary, it records the call for the prefix
-//!   process and changes nothing. Otherwise it emits a hook response that
-//!   rewrites the command so Claude's native Bash invokes
-//!   `agentmux-bashwrap exec` instead, the command base64-encoded into the
-//!   rewrite argv so quoting + multi-line bodies survive.
-//!
-//! - prefix mode (one argument: the CLI's script) — Claude Code's
-//!   `CLAUDE_CODE_SHELL_PREFIX`. Runs the script the way `exec` runs a
-//!   command, for the call the hook recorded. See `prefix.rs` and
-//!   `docs/specs/SPEC_BASH_STREAMING_VIA_SHELL_PREFIX_2026_10_10.md`.
-//!
-//! - `precompact` — registered as Claude Code's `PreCompact` hook.
-//!   Fires the instant compaction begins; pings the sidecar's MPS
-//!   broker with a `compaction_started` event so the UI can show
-//!   live status instead of a silent gap. See `precompact.rs` and
-//!   `docs/specs/SPEC_COMPACTION_DETECTION_AND_HANDLING_2026_07_31.md`.
-//!
-//! - askpass mode (no subcommand) — `ssh`'s `SSH_ASKPASS` when AgentMux
-//!   runs ssh for an agent: shows ssh's prompt to the user through srv and
-//!   prints the answer. See `askpass.rs`.
-//!
-//! - `git-credential <op>` and `github-token -- <gh args>` — GitHub tokens for an agent's `git`
-//!   and `gh`, from srv. See `github.rs`.
-//!
-//! - `github-container -- <gh args>` — a container's `gh pr merge` (srv does it), `gh push-workflows` (a reasoned ten-minute grant to push workflow files) and the raw `gh api` writes its token
-//!   cannot make (refused, with the command that does the job). See `container_verbs.rs`.
-//!
-//! - `git-hook <name>`, `git-env -- <git args>` and `github-owner-tag -- <gh args>` — the guards
-//!   and attribution on an agent's pushes and commits. See `git_hooks.rs`, `secret_scan.rs`.
-//!
-//! - `github-text-guard -- <gh args>` — the scan of the text an agent's `gh` sends (PR, issue and
-//!   comment text) for credentials. See `github_text.rs`.
-//!
-//! - `sessionstart --part N` — registered as Claude Code's `SessionStart`
-//!   hook, once per part. Delivers part N of the agent's memory as the
-//!   hook's `additionalContext`. See `sessionstart.rs` and
-//!   `docs/specs/SPEC_GLOBAL_MEMORY_DELIVERY_2026_09_27.md` §7 P2.
-//!
-//! See `docs/specs/SPEC_STREAMING_BASH_RUNNER_2026_05_11.md` for the
-//! full design rationale (why command rewrite vs. MCP deny-redirect,
-//! why a separate binary vs. extending an MCP server, channel
-//! correlation by `tool_use_id`, etc).
+//! Two ways to start it have no subcommand: with one argument, the CLI's script (`prefix.rs`), and as ssh's askpass
+//! (`askpass.rs`). Design: `docs/specs/SPEC_STREAMING_BASH_RUNNER_2026_05_11.md`.
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -72,6 +25,7 @@ mod bash_path;
 mod bash_wrap;
 #[cfg(any(unix, test))]
 mod cli_watch;
+mod held_lines;
 mod gate;
 mod hold;
 mod cwd_state;

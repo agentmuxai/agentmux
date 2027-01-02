@@ -33,8 +33,8 @@ vi.mock("@/app/store/mps", async () => {
     return { ...mock, onMuxEvent };
 });
 vi.mock("@/app/block/widget-loader", () => ({ widgetLoadErrors: () => ({}) }));
-const createBlock = vi.hoisted(() => vi.fn());
-vi.mock("@/app/store/block-layout-actions", () => ({ createBlock }));
+const createNewPaneBlock = vi.hoisted(() => vi.fn());
+vi.mock("@/app/store/block-layout-actions", () => ({ createNewPaneBlock }));
 vi.mock("@/app/view/agent/agent-launch-env", () => ({ agentmuxHome: () => "C:/Users/me/.agentmux" }));
 const decideWidget = vi.fn(async () => {});
 const forgetWidgetKey = vi.fn(async () => {});
@@ -106,7 +106,7 @@ describe("WidgetsSection", () => {
         fireEvent.click(await screen.findByText("Install…"));
         await screen.findByText("That is a pack. Packs are installed in the Toolchain.");
         fireEvent.click(screen.getByText("Open Toolchain"));
-        expect(createBlock).toHaveBeenCalledWith({ meta: { view: "toolchain" } });
+        expect(createNewPaneBlock).toHaveBeenCalledWith({ meta: { view: "toolchain" } });
     });
 
     it("in AgentMux Web offers no file dialog or folder button, and says where installing from a file is", async () => {

@@ -97,6 +97,22 @@ describe("pillZone", () => {
         expect(pillZone(input(m, { x: h.right - 10, y: h.bottom - 1 }))).toEqual({ kind: "join" });
     });
 
+    it("takes placement guides down immediately over a header, including the dragged pane's own header", () => {
+        const m = twoPanes();
+        pillZone(input(m, offSpots(m)));
+        expect(guideIn(m)).toBeDefined();
+
+        const h = headerOf(m);
+        for (let i = 0; i < 4; i++) {
+            expect(pillZone(input(m, { x: h.left + 20, y: h.top + 10 }, { ownPane: i === 3 }))).toEqual({ kind: i === 3 ? "none" : "join" });
+        }
+        expect(guideIn(m)).toBeUndefined();
+
+        pillZone(input(m, offSpots(m)));
+        pillZone(input(m, spot(m, DropDirection.Left)));
+        expect(guideIn(m)?.active).toBeDefined();
+    });
+
     it("the body takes a tab only through its side spots: off the spots and on the middle there is no join", () => {
         const m = twoPanes();
         expect(pillZone(input(m, offSpots(m)))).toEqual({ kind: "none" });

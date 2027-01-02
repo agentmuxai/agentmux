@@ -146,16 +146,16 @@ describe("packages on disk", () => {
     expect(text.match(/Redistributions in binary form must reproduce/g)).toHaveLength(2);
   });
 
-  it("has Chromium's credits for the CEF version Cargo.lock pins", () => {
+  it.each(["win32", "darwin", "linux"])("has Chromium's credits for the CEF version %s builds with", (platform) => {
     const lock = fs.readFileSync(path.join(REPO, "Cargo.lock"), "utf8");
     const version = lock.match(/name = "cef-dll-sys"\r?\nversion = "([^"]+)"/)[1];
-    const { html, problems } = chromiumCredits(REPO, [{ name: "cef-dll-sys", version }]);
+    const { html, problems } = chromiumCredits(REPO, [{ name: "cef-dll-sys", version }], platform);
     expect(problems).toEqual([]);
     expect(html.toString("utf8")).toContain("<title>Credits");
   });
 
   it("names the missing credits file for another CEF version", () => {
-    const { html, problems } = chromiumCredits(REPO, [{ name: "cef-dll-sys", version: "1.0.0+999.0.1" }]);
+    const { html, problems } = chromiumCredits(REPO, [{ name: "cef-dll-sys", version: "1.0.0+999.0.1" }], "win32");
     expect(html).toBeNull();
     expect(problems[0]).toContain("credits-cef-999.0.1.html.gz");
   });

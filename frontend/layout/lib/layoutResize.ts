@@ -155,7 +155,7 @@ export function minExtentPx(
     return Math.max(...byShare);
 }
 
-function isBrowserBlock(blockId: string): boolean {
+export function isBrowserBlock(blockId: string): boolean {
     return getObjectValue<Block>(makeORef("block", blockId))?.meta?.view === "browser";
 }
 

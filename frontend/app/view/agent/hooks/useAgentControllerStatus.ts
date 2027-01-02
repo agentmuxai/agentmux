@@ -30,6 +30,7 @@ import { refusedSendOf } from "../failure/refused-send";
 import { srvHoldBeforeRestart } from "../offline/own-send";
 import { createMemo, onCleanup, type Accessor } from "solid-js";
 import { withLoginWindow } from "../flows/login-window";
+import { takeSignInRequest } from "../flows/sign-in-request";
 import { loginBackend } from "../flows/login-backend";
 import { newLoginId, paneLoginId } from "../flows/login-owner";
 import { getBlockMetaKeyAtom } from "@/app/store/global";
@@ -80,6 +81,8 @@ export interface UseAgentControllerStatusOptions {
     provider: Accessor<ProviderDefinition | undefined>;
     log: LogFn;
     onLoginSuccess?: (email: string | null, unconfirmed?: boolean) => void;
+    /** A sign-in succeeded and no other recovery is running: the pane's refused sign-in is answered, before the restart. */
+    onRefusalAnswered?: () => void;
     /** Forwarded to the launch flow — see `LaunchFlowOptions.onNotify`. */
     onNotify?: (text: string, style: "info" | "warning", kind?: "sign-in") => void;
     /** An account was bound to this agent (`bindExistingAccount`) and the move is in effect or will
@@ -354,6 +357,8 @@ interface ControllerCtx {
     opts: UseAgentControllerStatusOptions;
     store: LaunchPhaseStore;
     dispatch: LaunchPhaseStore["dispatch"];
+    /** The last launch stopped on a rejected key, so this pane has no controller. */
+    stoppedOnKey?: boolean;
 }
 
 function setAuthUrl(c: ControllerCtx, url: string | null) {
@@ -388,6 +393,7 @@ async function startLaunchFlow(c: ControllerCtx) {
     const { opts, dispatch } = c;
     const started = dispatch({ type: "MountStarted" }).some((e) => e.type === "mount-started");
     if (!started) return;
+    c.stoppedOnKey = false;
     markAgentOpen(opts.blockId, "launch_start");
     const prov = opts.provider();
     // "success" means the controller registered, not that the login was
@@ -413,6 +419,7 @@ async function startLaunchFlow(c: ControllerCtx) {
             getInitialTermSize: opts.getInitialTermSize,
             onControllerStatus: opts.onControllerStatus,
             onAuthCheckResult: (confirmed) => { authConfirmed = confirmed; },
+            onStoppedOnKey: () => { c.stoppedOnKey = true; },
         });
     } catch (err: any) {
         opts.log("error", err?.message ?? String(err), "error");
@@ -426,6 +433,8 @@ async function startLaunchFlow(c: ControllerCtx) {
     } finally {
         dispatch({ type: "MountEnded" });
     }
+    // First start's button asked for the sign-in before this pane had its agent.
+    if (takeSignInRequest(opts.blockId) && result === "auth_failed") void relogin(c, { retryAfterLogin: false });
 }
 
 /**
@@ -582,6 +591,7 @@ async function onLoginSignedIn(c: ControllerCtx, id: number, retryAfterLogin: bo
     const { opts } = c;
     opts.log("auth", retryAfterLogin ? "Login successful — retrying…" : "Login successful");
     c.dispatch({ type: "LoginSucceeded", id });
+    if (c.store.snapshot().recoveryFlows <= 1) opts.onRefusalAnswered?.();
     const srvRunsIt = srvHoldBeforeRestart(opts.blockId); // Asked before the restart (own-send.ts).
     // Restart a stale process BEFORE anything is resent to it.
     await forceControllerRefresh(c);
@@ -758,6 +768,13 @@ async function startAfterKey(c: ControllerCtx) {
     await startLaunchFlow(c);
 }
 
+/** The pane's credential answers again. A launch that stopped on a rejected key registered no controller, so it runs now. */
+function healthyAgain(c: ControllerCtx): true {
+    notifyControllerHealthy(c);
+    if (c.stoppedOnKey) void startLaunchFlow(c);
+    return true;
+}
+
 async function recheckAuthAfterBind(c: ControllerCtx): Promise<boolean> {
     const { opts } = c;
     const prov = opts.provider();
@@ -768,8 +785,7 @@ async function recheckAuthAfterBind(c: ControllerCtx): Promise<boolean> {
     // its container): the bind is trusted, and the turn's own credential gate
     // reports an account that doesn't work.
     if (isContainerAgentMode(getBlockMetaKeyAtom(opts.blockId, "agentMode")())) {
-        notifyControllerHealthy(c);
-        return true;
+        return healthyAgain(c);
     }
     const cliPath = getBlockMetaKeyAtom(opts.blockId, "cmd")() as string | undefined;
     if (!cliPath) return false;
@@ -780,21 +796,18 @@ async function recheckAuthAfterBind(c: ControllerCtx): Promise<boolean> {
         if (bound.key) {
             // An agent on its own model server does not use the key, bad or not (as at launch).
             if (bound.keyValid === false && !usesOwnModelServer(prov.baseUrlEnvVar, env)) return false;
-            notifyControllerHealthy(c);
-            return true;
+            return healthyAgain(c);
         }
     }
     try {
         const result = await checkCliAuth(cliPath, prov.authCheckCommand, prov.id === "gemini" ? geminiCheckEnv(opts.blockId, env) : env, 10000);
         if (!result.authenticated) return false;
-        notifyControllerHealthy(c);
-        return true;
+        return healthyAgain(c);
     } catch {
         // A harness with no sign-in command answers "can't tell" this way, which is not a reason to stay blocked.
         // Otherwise a transient RPC error: still blocked, and the next bind event or a manual retry gets another chance.
         if (!prov.signInHelp) return false;
-        notifyControllerHealthy(c);
-        return true;
+        return healthyAgain(c);
     }
 }
 
@@ -846,8 +859,9 @@ async function bindExistingAccount(c: ControllerCtx, account: Account): Promise<
     // in-flight recovery for loginWaiting().
     beginRecoveryFlow(c);
     setAuthNotice(c, null);
-    // The launch flow stopped at "sign in" (a container agent has no account until one is bound).
-    const stoppedAtSignIn = c.store.snapshot().authStatus === "unauthenticated";
+    // The launch flow stopped at "sign in" (a container agent has no account until one is bound). One stopped on a
+    // rejected key runs again by itself (healthyAgain) and sends the starter prompt from there.
+    const stoppedAtSignIn = c.store.snapshot().authStatus === "unauthenticated" && !c.stoppedOnKey;
     const sendStarterPrompt = await switchAgentAccount(c, agentDefinitionId, account, stoppedAtSignIn);
     // A first start sends the starter prompt, as one with an account already does (the launch flow's success
     // path), so the user never has to type to wake it. After the recovery flow ends and the pane no longer

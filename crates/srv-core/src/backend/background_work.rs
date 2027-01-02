@@ -87,6 +87,11 @@ pub struct Work {
 /// Lowercased executable name without directory or `.exe`.
 fn image(p: &TrackedProcess) -> String {
     let path = if p.exe.is_empty() { p.command.split_whitespace().next().unwrap_or("") } else { &p.exe };
+    image_of(path)
+}
+
+/// The name of the program at `path`: lowercased, without directory or `.exe`.
+pub(crate) fn image_of(path: &str) -> String {
     let base = path.trim_matches('"').rsplit(['\\', '/']).next().unwrap_or(path).to_ascii_lowercase();
     base.strip_suffix(".exe").map(str::to_string).unwrap_or(base)
 }
@@ -234,9 +239,31 @@ pub fn write_for_launcher(lines: &[String]) {
         let _ = std::fs::remove_file(&path);
         return;
     }
-    let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, lines.join("\n")));
-    if let Err(e) = written {
+    if let Err(e) = write_list(&path, lines) {
         tracing::warn!(path = %path.display(), error = %e, "background work: couldn't write the list for the launcher");
+    }
+}
+
+/// The list holds command lines from the person's terminals: a new file each time (an old one would keep its
+/// permissions), which on unix its owner alone may read.
+fn write_list(path: &Path, lines: &[String]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let _ = std::fs::remove_file(path);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::io::Write::write_all(&mut options.open(path)?, lines.join("\n").as_bytes())
+}
+
+/// Removes the lists no launcher read and removed (a launcher of an older version leaves its own), in every version's
+/// data folder under `versions`.
+fn forget_lists(versions: &Path) {
+    let Ok(entries) = std::fs::read_dir(versions) else { return };
+    for version in entries.flatten() {
+        let _ = std::fs::remove_file(version.path().join("data").join("updates").join("stopping.txt"));
     }
 }
 
@@ -490,6 +517,10 @@ static STATE: OnceLock<Option<State>> = OnceLock::new();
 
 /// At srv start: what was stopped, if recently enough to still be told. A window close adds to it while srv runs.
 pub fn init() {
+    write_for_launcher(&[]);
+    if let Some(dir) = channel_dir() {
+        forget_lists(&dir.join("versions"));
+    }
     let state = channel_dir().map(|dir| {
         let items = pending(&dir, agentmux_common::time::now_ms());
         if items.is_empty() {

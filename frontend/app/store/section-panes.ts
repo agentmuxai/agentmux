@@ -59,9 +59,12 @@ export const MEMORY_SECTIONS: PaneSections<MemorySection> = {
     redirects: { history: "dreams", metrics: "dreams" },
 };
 
-/** Opens Connectors at `section`, as the person's own open through the resolver (R15): the one already in this window is shown. */
-export async function openConnectors(section: ConnectorsSection = "accounts"): Promise<void> {
-    await openDestination({ view: CONNECTORS_VIEW, place: "section", values: { section } }, PERSON);
+/**
+ * Opens Connectors at `section`, as the person's own open through the resolver (R15): the one already in this window is
+ * shown. With `card` (a connector's key) that card is shown with its details open.
+ */
+export async function openConnectors(section: ConnectorsSection = "accounts", card?: string): Promise<void> {
+    await openDestination({ view: CONNECTORS_VIEW, place: "section", values: { section }, ...(card ? { anchor: card } : {}) }, PERSON);
 }
 
 /**

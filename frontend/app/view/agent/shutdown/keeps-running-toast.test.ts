@@ -165,6 +165,7 @@ describe("the keeps-running toast", () => {
         await click("keeps-running:a", "Shutdown");
         expect(h.shutdownAgent).toHaveBeenCalledWith("b-a", false);
         expect(h.shown.get("keeps-running:a").title).toBe("Quen was shut down");
+        expect(h.shown.get("keeps-running:a").expiresWithActions, "it goes away by itself, with its button").toBe(true);
         await click("keeps-running:a", "Open Fleet");
         expect(h.openViewForPerson).toHaveBeenCalledWith("swarm");
     });

@@ -71,6 +71,11 @@ pub async fn without_waiting<F: std::future::Future>(turn: F) -> F::Output {
     NO_WAIT.scope((), turn).await
 }
 
+/// Whether this start may take its time: `false` inside [`without_waiting`], for anything else a start would wait on.
+pub fn may_wait() -> bool {
+    NO_WAIT.try_with(|_| ()).is_err()
+}
+
 struct Entry {
     owner: String,
     deadline: Instant,

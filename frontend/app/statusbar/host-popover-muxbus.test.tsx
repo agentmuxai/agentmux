@@ -31,6 +31,8 @@ function renderBlock() {
         loading: () => false,
         error: () => null,
         signInUrl: () => null,
+        codeWanted: () => false,
+        canUseCodeInstead: () => false,
         isConfigured: () => true,
         connect,
         cancel: vi.fn(),

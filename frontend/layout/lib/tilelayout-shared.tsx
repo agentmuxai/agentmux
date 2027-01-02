@@ -39,6 +39,7 @@ import {
 } from "./types";
 import { ELEMENT_DRAG_KINDS, isAnyUnderway } from "@/app/drag/drag-session";
 import { paneCaptureInFlight } from "@/app/drag/pane-capture-gate";
+import { movingTabs } from "@/app/element/pane-tab-move-guard";
 import { shouldReduceMotion } from "@/app/motion/motion";
 import { dropHeldIn } from "./heldDrop";
 import { PaneLanding } from "./PaneLanding";
@@ -115,8 +116,8 @@ function commitPlacement(model: LayoutModel): void {
         return;
     }
     // The move first: it holds the drop that is shown until srv brings the pane (heldDrop.ts), and the clearing
-    // then takes down only what the drag itself kept.
-    moveBlocksToTab(crossTabDrop);
+    // then takes down only what the drag itself kept. A pane with typed text kept only in its view is asked about before.
+    movingTabs(crossTabDrop.blockIds, () => moveBlocksToTab(crossTabDrop));
     clearPlacement(model);
 }
 

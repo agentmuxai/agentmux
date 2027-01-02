@@ -30,13 +30,13 @@ const layout = vi.hoisted(() => ({
         },
     },
 }));
-const createBlock = vi.hoisted(() => vi.fn(async () => "new-block"));
+const createNewPaneBlock = vi.hoisted(() => vi.fn(async () => "new-block"));
 const showBlockInPane = vi.hoisted(() => vi.fn());
 const revealBlock = vi.hoisted(() => vi.fn(async (_id: string, _opts?: unknown) => ({ ok: true }) as { ok: boolean; reason?: string }));
 
 vi.mock("@/layout/index", () => ({ getLayoutModelForStaticTab: () => layout.model }));
 vi.mock("@/app/store/global", () => ({ atoms: { activeTabId: () => "tab-1" } }));
-vi.mock("./block-layout-actions", () => ({ createBlock }));
+vi.mock("./block-layout-actions", () => ({ createNewPaneBlock }));
 vi.mock("./shortcuts-recent", () => ({ recordBlockOpened: vi.fn() }));
 vi.mock("./block-meta", () => ({ setBlockMeta: vi.fn(async () => {}), setBlockMetaClaiming: vi.fn(async () => {}) }));
 vi.mock("./focusManager", () => ({ giveBlockFocus: (id: string) => void calls.push(`give:${id}`) }));
@@ -81,7 +81,7 @@ describe("openOrFocusPaneIdByView", () => {
         showBlockInPane.mockClear();
         revealBlock.mockClear();
         revealBlock.mockResolvedValue({ ok: true });
-        createBlock.mockClear();
+        createNewPaneBlock.mockClear();
         searched.length = 0;
     });
     afterEach(() => {
@@ -99,7 +99,7 @@ describe("openOrFocusPaneIdByView", () => {
         layout.nodes.set("warden-1", { id: "node-w", minimized: true });
         expect(await openOrFocusPaneIdByView("warden")).toBe("warden-1");
         expect(calls).toEqual(["show:node-w:warden-1", "focus:node-w", "give:warden-1", `flash:warden-1:{"again":true}`]);
-        expect(createBlock).not.toHaveBeenCalled();
+        expect(createNewPaneBlock).not.toHaveBeenCalled();
     });
 
     it("flashes the pane it brings back in this tab, even one already on screen and focused", async () => {
@@ -122,7 +122,7 @@ describe("openOrFocusPaneIdByView", () => {
         expect(await openOrFocusPaneIdByView("warden")).toBe("new-block");
         expect(calls).toEqual([]);
         expect(revealBlock).not.toHaveBeenCalled();
-        expect(createBlock).toHaveBeenCalledTimes(1);
+        expect(createNewPaneBlock).toHaveBeenCalledTimes(1);
     });
 
     it("prefers the pane in this tab over one in another tab", async () => {
@@ -152,7 +152,7 @@ describe("openOrFocusPaneIdByView", () => {
             revealBlock.mockResolvedValue({ ok: false, reason });
             expect(await openOrFocusPaneIdByView("warden")).toBe("warden-1");
         }
-        expect(createBlock).not.toHaveBeenCalled();
+        expect(createNewPaneBlock).not.toHaveBeenCalled();
         expect(told).toEqual(["warden-1:superseded", "warden-1:layout-timeout", "warden-1:mismatch"]);
         told.length = 0;
         revealBlock.mockResolvedValue({ ok: false, reason: "gone" });
@@ -166,14 +166,14 @@ describe("openOrFocusPaneIdByView", () => {
         expect(calls).toEqual(["reveal:mem-stacked"]);
         expect(revealBlock).toHaveBeenCalledWith("mem-stacked", { source: "widget", localOnly: true, quiet: true });
         expect(searched).toEqual([{ shownTabOnly: true }]);
-        expect(createBlock).not.toHaveBeenCalled();
+        expect(createNewPaneBlock).not.toHaveBeenCalled();
     });
 
     it("opens a new pane here for an unmounted pane of another tab, and never reveals it", async () => {
         unmounted.set("memory", { id: "mem-far", shown: false });
         expect(await openOrFocusPaneIdByView("memory")).toBe("new-block");
         expect(revealBlock).not.toHaveBeenCalled();
-        expect(createBlock).toHaveBeenCalledTimes(1);
+        expect(createNewPaneBlock).toHaveBeenCalledTimes(1);
     });
 
     it("opens a new pane once the layout was waited for and still has no pane for the tab's block of the view", async () => {
@@ -182,7 +182,7 @@ describe("openOrFocusPaneIdByView", () => {
         revealBlock.mockResolvedValue({ ok: false, reason: "unplaced" });
         expect(await openOrFocusPaneIdByView("vault")).toBe("new-block");
         expect(revealBlock).toHaveBeenCalledTimes(1);
-        expect(createBlock).toHaveBeenCalledTimes(1);
+        expect(createNewPaneBlock).toHaveBeenCalledTimes(1);
         expect(told).toEqual([]);
     });
 
@@ -191,16 +191,16 @@ describe("openOrFocusPaneIdByView", () => {
         strays.add("vault-placing");
         expect(await openOrFocusPaneIdByView("vault")).toBe("vault-placing");
         expect(revealBlock).toHaveBeenCalledTimes(1);
-        expect(createBlock).not.toHaveBeenCalled();
+        expect(createNewPaneBlock).not.toHaveBeenCalled();
     });
 
     it("opens a new pane only when the shown tab has none, mounted or not", async () => {
         expect(await openOrFocusPaneIdByView("memory")).toBe("new-block");
-        expect(createBlock).toHaveBeenCalledTimes(1);
+        expect(createNewPaneBlock).toHaveBeenCalledTimes(1);
     });
     it("opens one Settings pane in this window however many times it is asked, and shows it each time after", async () => {
         // The first ask creates it (the pane then mounts); the next two find it in this tab.
-        createBlock.mockImplementationOnce(async () => {
+        createNewPaneBlock.mockImplementationOnce(async () => {
             register("settings-1", "settings");
             layout.nodes.set("settings-1", { id: "node-s" });
             return "settings-1";
@@ -208,7 +208,7 @@ describe("openOrFocusPaneIdByView", () => {
         const def = { meta: { view: "settings", "settings:section": "browser" } };
         const focusMeta = { "settings:section": "browser" };
         for (let click = 0; click < 3; click++) expect(await openOrFocusPaneIdByView("settings", def as any, focusMeta as any)).toBe("settings-1");
-        expect(createBlock).toHaveBeenCalledTimes(1);
+        expect(createNewPaneBlock).toHaveBeenCalledTimes(1);
         expect(calls.filter((c) => c.startsWith("focus:"))).toEqual(["focus:node-s", "focus:node-s"]);
         // The new pane is not flashed from here (it is new, not located); the two shows are.
         expect(calls.filter((c) => c.startsWith("flash:"))).toEqual(['flash:settings-1:{"again":true}', 'flash:settings-1:{"again":true}']);
@@ -218,14 +218,14 @@ describe("openOrFocusPaneIdByView", () => {
         register("settings-1", "settings");
         expect(await openOrFocusPaneIdByView("settings", undefined, undefined, { switchTabs: true })).toBe("settings-1");
         expect(revealBlock).toHaveBeenCalledWith("settings-1", { source: "widget", localOnly: true, quiet: true });
-        expect(createBlock).not.toHaveBeenCalled();
+        expect(createNewPaneBlock).not.toHaveBeenCalled();
     });
 
     it("goes to an unmounted pane of another tab when asked to switch tabs", async () => {
         unmounted.set("settings", { id: "settings-far", shown: false });
         expect(await openOrFocusPaneIdByView("settings", undefined, undefined, { switchTabs: true })).toBe("settings-far");
         expect(calls).toEqual(["reveal:settings-far"]);
-        expect(createBlock).not.toHaveBeenCalled();
+        expect(createNewPaneBlock).not.toHaveBeenCalled();
     });
 
     it("still prefers the pane in this tab when asked to switch tabs, and opens one only when none is in the window", async () => {
@@ -240,11 +240,11 @@ describe("openOrFocusPaneIdByView", () => {
         expect(await openOrFocusPaneIdByView("settings", undefined, undefined, { switchTabs: true })).toBe("new-block");
     });
 
-    it("un-magnifies the pane a new pane would be hidden behind, once it is made", async () => {
+    it("uses the shared best-fit opener for a first view open", async () => {
         layout.magnified = "node-big";
         expect(await openOrFocusPaneIdByView("memory")).toBe("new-block");
-        expect(calls).toEqual(["unmagnify:node-big:true:false"]);
-        // Not a restore: the new pane shows its own loading, and no cover goes over the tab.
+        expect(createNewPaneBlock).toHaveBeenCalledWith({ meta: { view: "memory" } });
+        expect(calls).toEqual([]);
         expect(tabSwitchCover().phase).toBe("hidden");
     });
 

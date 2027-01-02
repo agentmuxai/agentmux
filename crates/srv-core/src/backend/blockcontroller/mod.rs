@@ -332,6 +332,7 @@ impl StopOutcome {
 }
 
 pub type ShutdownFuture = std::pin::Pin<Box<dyn std::future::Future<Output = StopOutcome> + Send>>;
+pub type TypedFuture = std::pin::Pin<Box<dyn std::future::Future<Output = Vec<String>> + Send>>;
 
 /// Grace period for closing agents: one deadline per close, shared by every
 /// agent it stops (spec §9.2). Matches the kill task's long-standing 5s.
@@ -352,6 +353,10 @@ pub trait Controller: Send + Sync {
     /// Stop the controller.
     /// `graceful` waits for process to exit; `new_status` is the target state.
     fn stop(&self, graceful: bool, new_status: &str) -> Result<(), String>;
+
+    /// Somebody is stopping the agent: what the turn in flight was started with is not to be started again. Called before
+    /// [`Self::stop`]. Not for a stop AgentMux makes by itself, a replace or a close.
+    fn end_turn_for_stop(&self) {}
 
     /// Stop this controller because it's being REPLACED by a new one for
     /// the same block (session restart / resync's `needs_replace` path),
@@ -374,6 +379,12 @@ pub trait Controller: Send + Sync {
     /// ([`waiting_typed`]). Shut down puts them back in the message box, as the queue goes with the controller.
     fn take_waiting_typed(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// Ask again after [`Self::shutdown`]: what the person typed that the process had been given and never began with, which
+    /// can be told only once it is gone. Typed before anything that waited in the queue.
+    fn take_typed_left_by_process(&self) -> TypedFuture {
+        Box::pin(std::future::ready(Vec::new()))
     }
 
     /// Take out the messages of others that no turn has run, in the order they came ([`waiting_others`]). Move here carries
@@ -580,6 +591,7 @@ pub fn register_controller(block_id: &str, controller: Arc<dyn Controller>) {
     registry.insert(block_id.to_string(), controller);
     drop(registry);
     notify_tracked_blocks_changed();
+    crate::backend::reactive::start_wait::end(block_id);
     // What was held for this agent while its pane had no controller can go now.
     crate::backend::reactive::controller_wait::controller_registered();
 }

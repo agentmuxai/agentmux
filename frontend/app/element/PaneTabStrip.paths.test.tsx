@@ -13,7 +13,7 @@ import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WindowTabDisplayedProvider } from "@/app/workspace/window-tab-visibility";
-import { beginHover, resetFlashBudget } from "./drop-blink-clock";
+import { resetFlashBudget } from "./drop-blink-clock";
 import { landedTab } from "./pane-tab-landing";
 import { resetTooltipTiming } from "./tooltip-timing";
 
@@ -276,81 +276,6 @@ describe("PaneTabStrip — the landing cue of a document strip", () => {
         setTabs([THREE[0], THREE[2]]);
         setActive("c");
         expect(landedTab()).toBeNull();
-    });
-});
-
-describe("PaneTabStrip — the hover classes on the strip box", () => {
-    const FOREIGN = "pane-tab-strip--foreign-hover";
-    const NO_BLINK = "pane-tab-strip--no-blink";
-    const NO_INVERT = "pane-tab-strip--no-invert";
-    const classes = (el: Element) => [FOREIGN, NO_BLINK, NO_INVERT].filter((c) => el.classList.contains(c));
-
-    const standalone = () => {
-        const { container } = render(() => (
-            <PaneTabStrip tabs={TABS} activeId="a" {...common} paneKey="pane-self" onReceiveForeignTab={vi.fn()} />
-        ));
-        return container.querySelector(".pane-tab-strip")!;
-    };
-    const inHeader = () => {
-        const { container } = render(() => (
-            <div data-role="block-header">
-                <PaneTabStrip tabs={TABS} activeId="a" {...common} paneKey="pane-self" onReceiveForeignTab={vi.fn()} />
-            </div>
-        ));
-        return container.querySelector(".pane-tab-strip")!;
-    };
-    // The window's flash budget decides how a hover flashes: a hover left running a while ago leaves
-    // room for the held negative alone ("steady"), a fresh blink leaves none ("plain").
-    const steadyBudget = () => beginHover(performance.now() - 1450);
-    const plainBudget = () => beginHover(performance.now());
-
-    it("a hover that blinks outlines the strip, with neither of the quieter treatments", async () => {
-        const el = standalone();
-        dropTargetCalls[0].onDragEnter();
-        await Promise.resolve();
-        expect(classes(el)).toEqual([FOREIGN]);
-    });
-
-    it("a hover that holds the negative without blinking adds no-blink", async () => {
-        steadyBudget();
-        const el = standalone();
-        dropTargetCalls[0].onDragEnter();
-        await Promise.resolve();
-        expect(classes(el)).toEqual([FOREIGN, NO_BLINK]);
-    });
-
-    it("a hover with no flash budget left adds no-invert", async () => {
-        plainBudget();
-        const el = standalone();
-        dropTargetCalls[0].onDragEnter();
-        await Promise.resolve();
-        expect(classes(el)).toEqual([FOREIGN, NO_INVERT]);
-    });
-
-    it.each([
-        ["steady", steadyBudget],
-        ["plain", plainBudget],
-    ])("takes every hover class off when a %s hover ends", async (_kind, budget) => {
-        budget();
-        const el = standalone();
-        dropTargetCalls[0].onDragEnter();
-        await Promise.resolve();
-        expect(classes(el).length).toBeGreaterThan(1);
-        dropTargetCalls[0].onDragLeave();
-        await Promise.resolve();
-        expect(classes(el)).toEqual([]);
-    });
-
-    it.each([
-        ["blink", () => {}],
-        ["steady", steadyBudget],
-        ["plain", plainBudget],
-    ])("puts none of them on the strip when the header row takes the highlight (%s)", async (_kind, budget) => {
-        budget();
-        const el = inHeader();
-        dropTargetCalls[0].onDragEnter();
-        await Promise.resolve();
-        expect(classes(el)).toEqual([]);
     });
 });
 

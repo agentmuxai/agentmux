@@ -177,11 +177,11 @@ pub fn router(registry: DevProxyRegistry) -> Router {
 /// Binds `preferred` on loopback, or, when it is held (another AgentMux instance on this host has the proxy
 /// on it; Windows says 10048), a free port the OS picks.
 async fn bind_loopback(preferred: u16) -> std::io::Result<tokio::net::TcpListener> {
-    match tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], preferred))).await {
+    match crate::backend::sockets::bind_tcp(SocketAddr::from(([127, 0, 0, 1], preferred))) {
         Ok(l) => Ok(l),
         Err(e) => {
             tracing::info!(port = preferred, error = %e, "dev-proxy: port taken, picking a free one");
-            tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await
+            crate::backend::sockets::bind_tcp(SocketAddr::from(([127, 0, 0, 1], 0)))
         }
     }
 }

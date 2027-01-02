@@ -41,6 +41,8 @@ interface BoardFollower {
     pollMs?: number;
     /** This follower only reads the small link/palette fields: srv answers `index_only` when every follower does. */
     index?: boolean;
+    /** A read answered, whether or not anything moved: for what the board's rows don't carry (epics). */
+    onRead?: () => void;
 }
 
 const followers = new Set<BoardFollower>();
@@ -80,6 +82,7 @@ const isFinishedState = (state: string): boolean => state === "done" || state ==
 /** A read found the held board unmoved: nothing to say, unless the followers still show that the last one failed. */
 function unmoved(previous: KanbanBoard, answer: KanbanBoard): void {
     latest = { ...previous, stamp: answer.stamp ?? previous.stamp, now: answer.now ?? previous.now };
+    for (const f of [...followers]) f.onRead?.();
     if (!failed) return;
     failed = false;
     // The small rows of an index read never reach a follower of the full board.
@@ -282,6 +285,7 @@ async function read(turn = Date.now()): Promise<void> {
             // A full follower that joined during an index read waits for the full read below, never the small rows.
             if (finalIndex && f.index !== true) continue;
             f.onBoard(board);
+            f.onRead?.();
             if (heavy) await yieldToMain();
         }
     } catch (err) {

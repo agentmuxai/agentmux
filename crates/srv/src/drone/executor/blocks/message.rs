@@ -20,7 +20,8 @@
 //! Output: `{ "delivered": bool, "held": bool, "to": "<agent>", "id": "<message id>" }`, with
 //! `held_reason` when held and `tier` when it was forwarded. A message the cloud relay only queued is
 //! `delivered: false, queued: true` with `expires_in_s`. A message nothing took fails the block, and so
-//! does one queued for a name no agent of the account has signed in with.
+//! does one queued for a name no agent of the account has signed in with. A one-step Message job's run also
+//! fails when its message is only held or queued ([`delivered_for_job`]).
 
 use serde_json::{json, Value};
 
@@ -52,17 +53,37 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
         req.message = with_scheduled_run_line(req.message, scope);
     }
     let answer = send(state, scope, req).await;
-    if job_message && answer.get("held").and_then(Value::as_bool) == Some(true) {
-        let why = answer.get("held_reason").and_then(Value::as_str).unwrap_or("not_running");
-        return Err(format!("message to {to} wasn't delivered: held ({why})"));
+    let out = outcome(&answer, &to, &id)?;
+    if job_message {
+        return delivered_for_job(out, &to);
     }
-    outcome(&answer, &to, &id)
+    Ok(out)
+}
+
+/// How a job's Message step says its message is kept for later, for the job's run to read (`server::job_actions`).
+pub(crate) const HELD_MARK: &str = "wasn't delivered: held (";
+
+/// A one-step Message job's run ends well only when its message reached the agent: the job's ledger takes a block that
+/// ended well as delivered. One that is held, or that only the cloud relay has, fails the run and says which.
+fn delivered_for_job(out: Value, to: &str) -> Result<Value, String> {
+    if out["held"].as_bool() == Some(true) {
+        let why = out["held_reason"].as_str().unwrap_or("not_running");
+        return Err(format!("message to {to} {HELD_MARK}{why})"));
+    }
+    if out["queued"].as_bool() == Some(true) {
+        return Err(format!(
+            "message to {to} wasn't delivered yet: only the cloud relay has it, and drops it if nothing picks it up"
+        ));
+    }
+    Ok(out)
 }
 
 /// Sends a drone's request ([`drone_request`]) the way an ordinary message goes, and gives what delivery answered.
 pub(crate) async fn send(state: &crate::server::AppState, scope: &ExecutionScope, mut req: InjectionRequest) -> Value {
     if let Some(run) = req.drone_run.as_mut() {
         (run.owner, run.editor) = authors(&*state.id_store, &scope.drone_id);
+        // A job's message may be sent again later, under these names.
+        crate::server::job_actions::note_sender(state, run);
     }
     let id = req.request_id.clone().unwrap_or_default();
     // srv's own record that this run sent this id: what ties a copy of it that comes back unproven to its sender (a lead's confirm).
@@ -73,7 +94,10 @@ pub(crate) async fn send(state: &crate::server::AppState, scope: &ExecutionScope
     // Boxed: the delivery's state is large (every step `deliver` gains grows it), and the scheduler's dispatch holds this block's
     // future inline in each frame of its recursion (a for-each body). Held here, it would carry the delivery's size into every
     // frame, and a test thread's stack on Windows is close to what the deepest scheduler test uses.
-    Box::pin(crate::server::reactive::deliver(state, crate::server::ReactiveAuthVia::FullAuthKey, "", req)).await
+    let answer = Box::pin(crate::server::reactive::deliver(state, crate::server::ReactiveAuthVia::FullAuthKey, "", req)).await;
+    // Its run hears that the message is with its agent, now that the delivery's lock is let go.
+    crate::server::jekt_queued::record_kept(state, &id);
+    answer
 }
 
 /// A one-step Message job's message carries the job run's id as its own, as the old message action did, so the
@@ -86,19 +110,16 @@ pub(crate) fn as_job_message(req: &mut InjectionRequest, id: &mut String) {
     }
 }
 
+/// The job run this drone run was started for, from its trigger; empty when no job started it.
+pub(crate) fn job_run_id(scope: &ExecutionScope) -> &str {
+    scope.trigger.get("run_id").and_then(Value::as_str).map_or("", str::trim)
+}
+
 /// A one-step Message job's prompt with the jobs ledger's closing line (and the late note for a catch-up run), as
 /// `cron::fire_message` wrote it; a slash command keeps exactly its own text.
 pub(crate) fn with_scheduled_run_line(body: String, scope: &ExecutionScope) -> String {
-    let Some(run_id) = scope
-        .trigger
-        .get("run_id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
-        return body;
-    };
-    if body.trim_start().starts_with('/') {
+    let run_id = job_run_id(scope);
+    if run_id.is_empty() || body.trim_start().starts_with('/') {
         return body;
     }
     let late_for = if scope.trigger.get("kind").and_then(Value::as_str) == Some(crate::backend::jobs::TRIGGER_CATCH_UP) {
@@ -152,12 +173,17 @@ pub(crate) fn outcome(answer: &Value, to: &str, id: &str) -> Result<Value, Strin
 /// whose id is `operator` never reads as the person. Both from the store, never from the drone's own words.
 pub(crate) fn authors<S: crate::drone::access::DroneAccessStore + crate::drone::versions::DroneVersionStore>(store: &S, drone_id: &str) -> (String, String) {
     use crate::drone::versions::Pin;
-    let owner = store.access_get(drone_id).map(|a| a.owner).unwrap_or_default();
-    let owner = if owner.trim().is_empty() { String::new() } else { format!("agent:{}", owner.trim().to_ascii_lowercase()) };
+    let owner = owner_label(&store.access_get(drone_id).map(|a| a.owner).unwrap_or_default());
     let saved_by = store.version_resolve(drone_id, Pin::Latest).ok().flatten().map(|v| v.saved_by).unwrap_or_default();
     let editor = saved_by.trim().to_ascii_lowercase();
     let editor = if editor == owner { String::new() } else { editor };
     (owner, editor)
+}
+
+/// A drone's owner as a message names them.
+pub(crate) fn owner_label(owner: &str) -> String {
+    let owner = owner.trim();
+    if owner.is_empty() { String::new() } else { format!("agent:{}", owner.to_ascii_lowercase()) }
 }
 
 /// The request the block sends, and its id. Pure, so the quoting is testable without a server.
@@ -179,15 +205,8 @@ pub(crate) fn build_request(node: &FlowNode, scope: &ExecutionScope) -> Result<(
         Some("ok") => "ok",
         _ => "none",
     };
-    let job_run_id = scope
-        .trigger
-        .get("run_id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
     let id = uuid::Uuid::new_v4().to_string();
-    let req = drone_request(to, body, reply, &id, job_run_id.unwrap_or_default(), scope);
+    let req = drone_request(to, body, reply, &id, job_run_id(scope).to_string(), scope);
     Ok((req, id))
 }
 
@@ -357,6 +376,22 @@ mod tests {
         }
         let err = outcome(&queued_answer("inj-2".into(), Some(false), vec![], Some(1800), 0), "agnty", "m8").unwrap_err();
         assert!(err.starts_with("message to agnty wasn't delivered: no agent of that name"), "{err}");
+    }
+
+    #[test]
+    fn a_jobs_message_only_held_or_queued_is_not_recorded_as_delivered() {
+        use crate::muxbus::relay_watch::queued_answer;
+        let queued = outcome(&queued_answer("inj-1".into(), Some(true), vec![], Some(1800), 0), "klon", "m9").unwrap();
+        let err = delivered_for_job(queued, "klon").unwrap_err();
+        assert!(err.starts_with("message to klon wasn't delivered yet: only the cloud relay has it"), "{err}");
+        // The relay may still deliver it, so the job must not send it again by itself.
+        use crate::backend::storage::job_runs::{infra, JobRun};
+        let run = JobRun { infra: infra::ERROR.to_string(), summary: err, ..Default::default() };
+        assert!(!crate::backend::jobs::policy::infra_retryable(&run));
+        let held = outcome(&json!({ "success": false, "held": true, "held_reason": "limited" }), "klon", "m10").unwrap();
+        assert_eq!(delivered_for_job(held, "klon").unwrap_err(), "message to klon wasn't delivered: held (limited)");
+        let delivered = outcome(&json!({ "success": true }), "klon", "m11").unwrap();
+        assert_eq!(delivered_for_job(delivered.clone(), "klon"), Ok(delivered));
     }
 
     #[test]

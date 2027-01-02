@@ -100,6 +100,14 @@ pub fn peer_key(pairing: &Pairing) -> Option<[u8; 32]> {
     check_offer(&key, &record.signer.seal_pub, &record.signer.seal_sig)
 }
 
+/// The person id the other machine knows this one by: what its signed record of the pairing names this machine as. `None` for a
+/// pairing with no record. It is the other machine's word: a caller uses it only when it is an id this machine has had.
+pub fn known_to_peer_as(pairing: &Pairing) -> Option<String> {
+    let signed: wire::Signed = serde_json::from_str(&pairing.seal).ok()?;
+    let (record, key) = wire::open_record(&signed).ok()?;
+    (BASE64.encode(key) == pairing.public_key && record.signer.install_id == pairing.install_id).then_some(record.other.person_id)
+}
+
 /// The person id the other machine signed in its record of this pairing: what it calls itself. This machine may keep the pairing under
 /// another one (`ops::finish`).
 pub fn announced_person(pairing: &Pairing) -> Option<String> {

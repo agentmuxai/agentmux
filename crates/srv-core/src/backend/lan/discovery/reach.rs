@@ -61,6 +61,7 @@ pub(super) fn expected_to_announce(name: &str) -> bool {
 
 /// The mDNS daemon, announcing nothing on a container or virtual bridge. Set before anything is registered.
 pub(super) fn daemon() -> Result<ServiceDaemon, String> {
+    crate::backend::lan::reachable::opening("mDNS");
     let daemon = ServiceDaemon::new().map_err(|e| format!("mDNS daemon failed: {e}"))?;
     let names: BTreeSet<String> = if_addrs::get_if_addrs().unwrap_or_default().into_iter().map(|i| i.name).collect();
     for name in switched_off(names) {

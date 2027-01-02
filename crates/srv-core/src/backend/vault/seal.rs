@@ -84,8 +84,9 @@ pub(super) fn random_key() -> Result<Key, String> {
 fn refuse_new_key(sealed_data: bool) -> Option<String> {
     sealed_data.then(|| {
         format!(
-            "the Vault key is missing from the {}, and agent data sealed with it exists: a new key is not made, because it could not open that data. Restore the Vault key from the keychain (on a headless host, from the backup of the same build)",
-            secret_store::backend_name()
+            "the Vault key is missing from the {}, and agent data sealed with it exists: a new key is not made, because it could not open that data. Restore the Vault key from the keychain (on a headless host, from the backup of the same build){}",
+            secret_store::backend_name(),
+            super::key_holder::where_it_is()
         )
     })
 }
@@ -114,8 +115,9 @@ pub fn key(create: bool) -> Result<Key, String> {
         }
         None => {
             return Err(format!(
-                "the Vault key is missing from the {}: the Vault's entries can't be opened",
-                secret_store::backend_name()
+                "the Vault key is missing from the {}: the Vault's entries can't be opened{}",
+                secret_store::backend_name(),
+                super::key_holder::where_it_is()
             ))
         }
     };
@@ -367,6 +369,7 @@ mod tests {
     /// refusal isn't kept, so the key reads as before once the keyring is unlocked.
     #[test]
     fn a_locked_keyring_is_not_read_for_the_vault_key_and_the_key_is_back_once_unlocked() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         crate::identity::secret_store::stand_in::keep_to_the_keychain();
         use crate::identity::linux_keyring::fake;
         forget_cached();
@@ -394,6 +397,7 @@ mod tests {
     /// The pane's list says nothing of its own about a locked keyring: the pane has its strip for that, with Unlock.
     #[test]
     fn the_panes_list_reports_no_problem_for_a_locked_keyring() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         use super::super::{create_in, list_for_pane, NewEntry, Store};
         use crate::backend::storage::vault::PERSONAL_VAULT;
         use crate::identity::linux_keyring::fake;
@@ -420,6 +424,7 @@ mod tests {
     /// The strip is shown for any lock, and says whether the Vault still opens: it does while its key is already read.
     #[test]
     fn the_pane_is_told_of_a_lock_after_the_vault_key_was_read() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         use super::super::keyring_state;
         use crate::identity::linux_keyring::fake;
         forget_cached();
@@ -443,6 +448,7 @@ mod tests {
     /// With the key already read a login's parts open, so a code that isn't there is missing and not locked away.
     #[test]
     fn a_missing_code_is_told_as_missing_while_the_vault_still_opens() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         use super::super::no_code_seed;
         use crate::identity::linux_keyring::fake;
         forget_cached();
@@ -455,6 +461,7 @@ mod tests {
 
     #[test]
     fn a_locked_keyring_is_not_told_as_a_login_without_a_code() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         use super::super::no_code_seed;
         use crate::identity::linux_keyring::fake;
         forget_cached();
@@ -467,6 +474,7 @@ mod tests {
     /// A locked keyring is never taken for an empty one: a provider may hide locked items, so no key is made.
     #[test]
     fn no_vault_key_is_made_while_the_keyring_is_locked() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         crate::identity::secret_store::stand_in::keep_to_the_keychain();
         secret_store::delete(KEY_ID).unwrap();
         use crate::identity::linux_keyring::fake;

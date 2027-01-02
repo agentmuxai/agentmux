@@ -86,6 +86,7 @@ impl AcpStdoutReader {
         let req = VaultRequest {
             id: uuid::Uuid::new_v4().to_string(),
             agent: name.to_string(),
+            agent_uid: String::new(),
             kind: "api-key".to_string(),
             label: crate::backend::dsh_balance::KEY_LABEL.to_string(),
             why: "This DeepSeek agent needs a DeepSeek API key for its model calls. Add it here and AgentMux puts it in the \

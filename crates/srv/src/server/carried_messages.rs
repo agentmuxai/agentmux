@@ -12,12 +12,16 @@ use std::time::{Duration, Instant};
 
 use super::agent_handlers::{run_agent_turn_joining, AgentTurnDeps, TurnRegistration};
 use super::app_api::agent_attach::{DESIRED_STOPPED, META_DESIRED};
+use super::lan_gate::jekt::may_message;
 use super::{jekt_held, AppState};
 use crate::backend::blockcontroller::waiting_others::{self, WaitingOther};
+use crate::backend::message_origin::OriginRelation;
 use crate::backend::obj::{meta_get_string, Block};
 use crate::backend::reactive::{held_notes, is_transient_delivery_error};
+use crate::backend::storage::StoreError;
 use crate::backend::supervisor::send_gate::NO_LONGER_WANTED;
 use crate::backend::worker_failure_note::as_held_try;
+use crate::backend::reactive::queued_copy::Undelivered;
 use crate::backend::worker_notes::HeldEnd;
 use agentmux_common::time::now_ms;
 
@@ -118,14 +122,49 @@ async fn give_in_order(state: &AppState, uid: &str, block_id: &str) {
     while !lock(&MOVING).contains_key(uid) {
         end_expired(state, uid).await;
         let Some(message) = waiting_others::next_for(uid) else { return };
+        match may_still_come(state, uid, block_id, &message) {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::info!(uid, block_id, "a message that went with the agent is from someone it is not shared with now; dropped");
+                message.origin.copy.discarded();
+                waiting_others::given(uid, &message);
+                drop(crate::backend::worker_failure_note::take_failed_note(&id_of(uid, &message)));
+                continue;
+            }
+            // It stays, for the next look.
+            Err(e) => return tracing::warn!(uid, error = %e, "can't read who the agent is shared with"),
+        }
         if !give(state, &deps, uid, block_id, &message).await {
             return;
         }
     }
 }
 
+/// Whether agent `uid` may be given `message` now: another person's only while they are paired and the agent is shared with them.
+fn may_still_come(state: &AppState, uid: &str, block_id: &str, message: &WaitingOther) -> Result<bool, StoreError> {
+    let Some(person) = message.origin.person.as_ref().filter(|p| p.relation == OriginRelation::Other) else { return Ok(true) };
+    if state.mstore.agent_def_get(uid)?.is_some() {
+        return may_message(state, &person.id, uid);
+    }
+    // An agent with no definition is shared by the name it goes by.
+    for name in state.reactive_handler.names_for_block(block_id) {
+        if may_message(state, &person.id, &name)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn id_of(uid: &str, message: &WaitingOther) -> String {
     message.origin.msg_id.clone().unwrap_or_else(|| format!("carried:{uid}"))
+}
+
+/// Tell the parties that `message`, carried for agent `uid`, was given up.
+fn say_undelivered(state: &AppState, uid: &str, message: &WaitingOther, why: Undelivered) {
+    let Some(from) = message.origin.from.as_deref() else { return };
+    // A name the sender only claimed starts with `?`.
+    let here = message.origin.delivery == Some(crate::backend::message_origin::OriginDelivery::Host) && !from.starts_with('?');
+    super::undelivered::say(state, from, here, uid, why);
 }
 
 /// Drop what is carried for agent `uid` and has run out of time, and tell whoever heard that a try had failed.
@@ -133,6 +172,7 @@ async fn end_expired(state: &AppState, uid: &str) {
     for message in waiting_others::take_expired(uid, now_ms()) {
         let id = id_of(uid, &message);
         tracing::warn!(uid, id, "a message that went with the agent was not delivered in its time; dropped");
+        say_undelivered(state, uid, &message, Undelivered::Expired);
         jekt_held::tell_end(state, &id, uid, false, HeldEnd::Expired).await;
     }
 }
@@ -155,6 +195,7 @@ async fn give(state: &AppState, deps: &AgentTurnDeps, uid: &str, block_id: &str,
     // Named, as a held message's try is: once the lead has been told why one failed, the next ones say nothing.
     let sent = std::future::poll_fn(|cx| as_held_try(&id, || turn.as_mut().poll(cx))).await;
     let Err(error) = sent else {
+        done_unless_it_reports(block_id, message);
         let failed_tries = waiting_others::given(uid, message).into();
         jekt_held::tell_end(state, &id, uid, false, HeldEnd::Delivered { failed_tries }).await;
         return true;
@@ -168,6 +209,13 @@ async fn give(state: &AppState, deps: &AgentTurnDeps, uid: &str, block_id: &str,
     }
     if jekt_held::no_try_changes(&error) || error == NO_LONGER_WANTED {
         tracing::warn!(uid, block_id, error, "a message that went with the agent is refused for good; dropped");
+        match end_of_refusal(&error) {
+            Some(_) => {
+                message.origin.copy.undelivered(Undelivered::Refused);
+                say_undelivered(state, uid, message, Undelivered::Refused);
+            }
+            None => message.origin.copy.discarded(),
+        }
         waiting_others::given(uid, message);
         match end_of_refusal(&error) {
             Some(end) => jekt_held::tell_end(state, &id, uid, false, end).await,
@@ -180,12 +228,23 @@ async fn give(state: &AppState, deps: &AgentTurnDeps, uid: &str, block_id: &str,
     let given_up = waiting_others::failed(uid, message, refusal, now_ms());
     if given_up {
         tracing::warn!(uid, block_id, error, "a message that went with the agent is given up after repeated failures");
+        say_undelivered(state, uid, message, Undelivered::Failed);
         let tries = waiting_others::MAX_TRIES.into();
         jekt_held::tell_end(state, &id, uid, false, HeldEnd::GivenUp { tries, last_error: error }).await;
     } else {
         tracing::info!(uid, block_id, error, "a message that went with the agent waits: it can't take it now");
     }
     given_up
+}
+
+/// A given message's copy on disk is done with when nothing will say that it wrote it: a terminal agent takes it as
+/// keystrokes. Every other kind says so itself (`reactive::queued_copy`).
+fn done_unless_it_reports(block_id: &str, message: &WaitingOther) {
+    use crate::backend::blockcontroller::{get_controller, BLOCK_CONTROLLER_ACP, BLOCK_CONTROLLER_APP_SERVER, BLOCK_CONTROLLER_MSP, BLOCK_CONTROLLER_PERSISTENT, BLOCK_CONTROLLER_SUBPROCESS};
+    const REPORT: [&str; 5] = [BLOCK_CONTROLLER_ACP, BLOCK_CONTROLLER_APP_SERVER, BLOCK_CONTROLLER_MSP, BLOCK_CONTROLLER_PERSISTENT, BLOCK_CONTROLLER_SUBPROCESS];
+    if !get_controller(block_id).is_some_and(|c| REPORT.contains(&c.controller_type())) {
+        message.origin.copy.written();
+    }
 }
 
 /// What whoever watches the agent is told when a message is dropped unsent: a refusal only for a set-up no try changes. A

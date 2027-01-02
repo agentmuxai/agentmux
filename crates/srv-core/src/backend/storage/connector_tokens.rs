@@ -305,6 +305,7 @@ mod tests {
 
     #[test]
     fn a_token_behind_a_locked_keyring_is_told_to_be_unlocked_not_restored() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         use crate::identity::linux_keyring::fake;
         seal::use_test_key();
         let store = store();

@@ -31,6 +31,7 @@ import { NodeModel } from "@/layout/index";
 import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { computeBgStyleFromMeta } from "@/util/muxutil";
 import { backdropSubmenuItem } from "@/app/backdrop/backdrop-menu";
+import { askSavedBackdrop } from "@/app/backdrop/saved-backdrop";
 import { supportsBackdrop } from "@/app/backdrop/meta";
 import { PaneBackdropContext } from "@/app/backdrop/pane-fit";
 import { getPaneScope, identityInPane } from "@/app/backdrop/scope";
@@ -137,15 +138,7 @@ export function computeMixedPaneHeaderBg(isLightTheme: boolean): string {
     return computeNonAgentHeaderBg(isLightTheme);
 }
 
-/**
- * Build the "Border Color" submenu — a native submenu (`type: "submenu"`). Looks and acts exactly like the rest of the context menu:
- * expands on hover, fully clickable, consistent with every other menu. Each
- * item carries an inline color swatch in its exact hue (the context menu is a
- * DOM overlay, so `swatchColor` renders a real colored square before the label
- * — see showJsContextMenu). The current color is marked with a checkmark;
- * "Default" clears it. The 12 hues come first, then Black and White in a
- * group of their own.
- */
+/** The "Border Color" submenu: the 12 hues with swatches, then Black and White; the current one is checked. */
 export function buildPaneColorSubmenu(blockData: Block, live?: () => Block | undefined): ContextMenuItem[] {
     // The pane's block as it is now: with `live`, the open menu follows a pick (it stays open); without, as it was built.
     const now = () => live?.() ?? blockData;
@@ -156,6 +149,8 @@ export function buildPaneColorSubmenu(blockData: Block, live?: () => Block | und
     // Only real agent panes have an identity color to persist into, and a backdrop
     // that may follow the border (setPaneColor's own doc comment).
     const agentId = blockData?.meta?.agentId as string | undefined;
+    // Asked as the menu opens, so that a pick in it moves a following backdrop at once.
+    if (agentId && blockData?.meta?.view === "agent") void askSavedBackdrop(agentId);
     const isLight = isLightThemeActive();
     // A colour pick leaves the menu open: the person tries one colour after another.
     // The swatch is the pane's selected tab pill as it will be drawn (fill and bar, theme/paint.ts), so what is picked is what is seen.

@@ -60,7 +60,8 @@ pub fn ensure_initial_data(store: &Store) -> Result<bool, StoreError> {
         oid: Uuid::new_v4().to_string(),
         windowids: vec![],
         tempoid: String::new(),
-        meta: MetaMapType::new(),
+        // A new install, and only it, opens on the first start (frontend `view/start`).
+        meta: MetaMapType::from_iter([("first_start:state".to_string(), serde_json::json!("pending"))]),
         ..Default::default()
     };
 
@@ -321,6 +322,7 @@ mod tests {
         let client = get_client(&store).unwrap();
         assert_eq!(client.windowids.len(), 1);
         assert!(!client.tempoid.is_empty());
+        assert_eq!(client.meta.get("first_start:state").and_then(|v| v.as_str()), Some("pending"));
 
         let windows = store.get_all::<Window>().unwrap();
         assert_eq!(windows.len(), 1);
@@ -420,6 +422,36 @@ mod tests {
         assert!(store.get::<Block>(&block.oid).unwrap().is_none());
         let tab = store.must_get::<Tab>(&tab.oid).unwrap();
         assert!(tab.blockids.is_empty());
+    }
+
+    /// Several agents of a tab shut down in the same instant: the tab lists no pane that is gone, and none is lost.
+    #[test]
+    fn panes_deleted_and_made_at_the_same_moment_leave_the_tab_listing_just_those_that_are_there() {
+        let store = make_store();
+        let ws = create_workspace(&store, "WS").unwrap();
+        for _ in 0..20 {
+            let tab_id = create_tab(&store, &ws.oid).unwrap().oid;
+            let old: Vec<String> = (0..8).map(|_| create_block(&store, &tab_id, MetaMapType::new()).unwrap().oid).collect();
+            let at_once = std::sync::Barrier::new(old.len());
+            let mut made: Vec<String> = std::thread::scope(|s| {
+                let (store, tab_id, at_once) = (&store, &tab_id, &at_once);
+                let threads: Vec<_> = old
+                    .iter()
+                    .map(|id| {
+                        s.spawn(move || {
+                            at_once.wait();
+                            delete_block(store, tab_id, id).unwrap();
+                            create_block(store, tab_id, MetaMapType::new()).unwrap().oid
+                        })
+                    })
+                    .collect();
+                threads.into_iter().map(|t| t.join().unwrap()).collect()
+            });
+            let mut listed = store.must_get::<Tab>(&tab_id).unwrap().blockids;
+            made.sort();
+            listed.sort();
+            assert_eq!(listed, made);
+        }
     }
 
     #[test]

@@ -5,8 +5,11 @@ import { describe, expect, it } from "vitest";
 import type { KanbanTask } from "../kanban/kanban-types";
 import type { AtlasAgent } from "./atlas-graph";
 import { NODE_H, nodeHeight } from "./atlas-layout";
-import { linesOf, nodeHeights, nodeTasksOf, showTaskLines, TASK_LINES_MIN_K } from "./atlas-node-tasks";
+import { linesOf, nodeHeights, nodeTasksOf as listsOf, showTaskLines, TASK_LINES_MIN_K } from "./atlas-node-tasks";
+import type { PeerTasks } from "./atlas-peer-tasks";
 import { MAX_NODE_TASKS } from "./atlas-work";
+
+const nodeTasksOf = (agents: readonly AtlasAgent[], tasks: readonly KanbanTask[], peers: PeerTasks = new Map()) => listsOf(agents, tasks, peers);
 
 function agent(name: string, over: Partial<AtlasAgent> = {}): AtlasAgent {
     return {
@@ -49,9 +52,18 @@ describe("what the nodes list", () => {
         expect(got.get("local/ann")!.shown.map((t) => t.num)).toEqual([2, 1]);
     });
 
-    it("lists none for an agent of another instance: its tasks are on its machine's board", () => {
+    it("lists none of this board's tasks for an agent of another instance, whose tasks are on its machine's board", () => {
         const remote = agent("ann", { remote: true, blockId: null });
         expect(nodeTasksOf([remote], [held(1, "b-ann")]).size).toBe(0);
+    });
+
+    it("lists what its own computer says for an agent of another one, capped as a local agent's, also with no task on this board", () => {
+        const task = (num: number) => ({ num, title: `T${num}`, pr: null, column: "progress" as const, held: true, elsewhere: true });
+        const peers: PeerTasks = new Map([["lab", new Map([["ann", { total: 9, tasks: [1, 2, 3, 4, 5, 6].map(task) }]])]]);
+        const got = nodeTasksOf([agent("Ann", { remote: true, blockId: null, machine: "lab" }), agent("ann")], [], peers);
+        expect([...got.keys()]).toEqual(["local/Ann"]);
+        const list = got.get("local/Ann")!;
+        expect([list.shown.map((t) => t.num), list.more, list.total]).toEqual([[1, 2, 3], 9 - MAX_NODE_TASKS, 9]);
     });
 
     it("lists none when the board has not come", () => {

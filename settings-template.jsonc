@@ -133,7 +133,7 @@
     // Blur the content behind the window.
     // "window:blur": false,
 
-    // Default window opacity (35 to 100 percent) for windows without one of their own; the menu
+    // Default window opacity (50 to 100 percent) for windows without one of their own; the menu
     // sets one window's.
     // "window:opacity": 0.8,
 
@@ -1308,7 +1308,7 @@
 
     // The size, in pixels, of a section's heading when the Kanban pane shows one list of
     // sections (a narrow pane).
-    // "kanban:headingsize": 18,
+    // "kanban:headingsize": 12,
 
     // How many tasks the board may hold in Review before its header says so. 0 means no limit.
     // "kanban:reviewlimit": 0,
@@ -1342,9 +1342,10 @@
     // "browser:askdownloadlocation": true,
 
     // Lets a download in an agent's own browser pane save into that agent's workspace without a
-    // dialog, in a downloads folder there. A pane in your Personal profile, or one you have
-    // taken over, still asks you. Turn it off to be asked for every download. Each download,
-    // saved or refused, is a row in the Audit view.
+    // dialog, in a downloads folder there. A pane in your Personal profile asks you, except for
+    // a download that follows the agent's own action there while you have not used the pane (on
+    // Linux it always asks). A pane you have taken over still asks you. Turn it off to be asked
+    // for every download. Each download, saved or refused, is a row in the Audit view.
     // "browser:downloadagentsave": true,
 
     // -- Jobs --

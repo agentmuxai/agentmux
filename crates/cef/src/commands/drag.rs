@@ -490,6 +490,8 @@ pub(crate) fn open_window_placed(
 
     let window_id = uuid::Uuid::new_v4();
     let label = format!("window-{}", window_id.simple());
+    // Built while a login start holds "main" (a session restore bringing a window back): held with it.
+    state.start_hidden.hold_also(&label);
 
     // Source-window-matching tear-off size. Frontend captures
     // window.outerWidth/Height of the dragged-from window and passes

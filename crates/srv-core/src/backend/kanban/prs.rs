@@ -501,6 +501,9 @@ fn merge_can_still_accept(
     if !identity.work_done_merge_closes(work_id, task.card.review_required).unwrap_or(false) {
         return false;
     }
+    if merged_before_the_holder_took_it(identity, task, merging, merged_ms) {
+        return false;
+    }
     if of_the_tasks_repo(&task.card.repo, &merging.repo) {
         return true;
     }
@@ -515,6 +518,20 @@ fn brought_back(identity: &Store, work_id: &str, merged_ms: i64) -> bool {
     identity
         .work_events(work_id, 200)
         .is_ok_and(|all| all.iter().any(|e| matches!(e.kind.as_str(), "reopened" | "sent_back") && e.at >= merged_ms))
+}
+
+/// Merged before the present holder took the task, by a pull request they did not link: not what they handed in, so it
+/// accepts nothing. A claim, a start and tracked work are when a holder takes a task.
+fn merged_before_the_holder_took_it(identity: &Store, task: &BoardTask, pr: &PrRef, merged_ms: i64) -> bool {
+    let id = task.item.id.as_str();
+    let taken = identity
+        .work_events(id, 200)
+        .ok()
+        .and_then(|all| all.iter().filter(|e| matches!(e.kind.as_str(), "claimed" | "started" | "tracked")).map(|e| e.at).max());
+    taken.is_some_and(|at| merged_ms < at)
+        && !identity.work_card_prs(id).is_ok_and(|prs| {
+            prs.iter().any(|row| row.repo.eq_ignore_ascii_case(&pr.repo) && row.number == pr.number && linked_by_the_hand_in(row, task))
+        })
 }
 
 /// Whether this pull request is in the repository the card names. A github.com address is that
@@ -574,7 +591,7 @@ fn close_merged_unseen(
     if !identity.work_done_merge_closes(work_id, task.card.review_required).unwrap_or(false) {
         return false;
     }
-    if !merge_counts(identity, &task, pr, unseen) {
+    if merged_before_the_holder_took_it(identity, &task, pr, merged_ms) || !merge_counts(identity, &task, pr, unseen) {
         return false;
     }
     match identity.work_accept(work_id, now_ms) {

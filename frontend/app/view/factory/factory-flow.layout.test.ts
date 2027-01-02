@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The chart's line as a browser lays it out: it runs from the box above to the box below, and stops at both, whatever the
- * thickness of a step's border.
+ * The chart's line as a browser lays it out: it runs from one box to the next along the row, and stops at both, whatever
+ * the thickness of a step's border.
  * Skips, rather than fails, on a machine with no usable browser (layout-browser.ts findBrowser).
  */
 
@@ -17,7 +17,7 @@ if (!BROWSER) console.info(NO_BROWSER_HINT);
 
 const css = sass.compile(join(__dirname, "factory-flow.scss")).css;
 
-const TOKENS = `:root{--space-1:4px;--space-2:8px;--space-3:12px;--radius-sm:0;--radius-full:9999px;
+const TOKENS = `:root{--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--radius-sm:0;--radius-full:9999px;
 --border-color:#888;--secondary-text-color:#777;--accent-color:#36f}
 body{margin:0;font:13px Arial,sans-serif}`;
 
@@ -28,8 +28,8 @@ const steps = [...document.querySelectorAll(".factory-flow__step")];
 const joins = steps.slice(1).map((step, i) => {
   const line = getComputedStyle(step, "::before");
   const box = step.getBoundingClientRect();
-  const bottom = box.bottom - parseFloat(getComputedStyle(step).borderBottomWidth) - parseFloat(line.bottom);
-  return { startsAt: bottom - parseFloat(line.height) - steps[i].getBoundingClientRect().bottom, endsAt: bottom - box.top };
+  const right = box.right - parseFloat(getComputedStyle(step).borderRightWidth) - parseFloat(line.right);
+  return { startsAt: right - parseFloat(line.width) - steps[i].getBoundingClientRect().right, endsAt: right - box.left };
 });
 const out = document.createElement("pre");
 out.id = "result";
@@ -46,7 +46,7 @@ if (BROWSER) beforeAll(async () => {
 }, 90_000);
 
 describe.skipIf(!BROWSER)("the chart's line", () => {
-    it("runs from the box above to the box below, into neither", () => {
+    it("runs from one box to the next, into neither", () => {
         expect(joins).toHaveLength(KINDS.length - 1);
         for (const join of joins) {
             expect(join.startsAt).toBeCloseTo(0, 1);

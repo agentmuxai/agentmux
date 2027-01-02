@@ -45,6 +45,7 @@ use crate::backend::jobs::admission::Admission;
 use crate::backend::jobs::{self, RunLedger};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::cron::{CronJob, FireProof, WRITER_OPERATOR};
+use crate::backend::storage::job_runs;
 use crate::backend::mps::Broker;
 use crate::backend::reactive::types::{InjectionRequest, SchedulerFire, SCHEDULER_SENDER};
 
@@ -91,11 +92,25 @@ pub(crate) enum MissReason {
     TargetMissing,
 }
 
+/// What the hold does with a message now ([`CronScheduler::held_send`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldSend {
+    Go,
+    /// Pause all is on.
+    Wait,
+    /// Its job was paused or deleted: it has been taken back.
+    Dropped,
+}
+
 /// What one fire's delivery decided, computed once in [`CronScheduler::fire`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FireOutcome {
     Delivered { block_id: Option<String> },
     Missed { reason: MissReason },
+    /// The message is kept for its agent and goes when the agent can take it (`jobs::held`).
+    Held,
+    /// The computer the agent is on holds the message: it went from here, and how it ends there isn't heard here.
+    PassedOn,
     Failed { error: String },
 }
 
@@ -104,13 +119,19 @@ impl FireOutcome {
         matches!(self, FireOutcome::Delivered { .. })
     }
 
-    /// The job's `last_miss_reason` for an undelivered fire; `None` when
-    /// delivered.
+    /// The message went from here, delivered or passed on: it counts as a fire of the job.
+    pub(crate) fn sent(&self) -> bool {
+        matches!(self, FireOutcome::Delivered { .. } | FireOutcome::PassedOn)
+    }
+
+    /// The job's `last_miss_reason` for a fire that reached no one; `None` when
+    /// the message went from here.
     pub(crate) fn miss_reason(&self) -> Option<String> {
         match self {
-            FireOutcome::Delivered { .. } => None,
+            FireOutcome::Delivered { .. } | FireOutcome::PassedOn => None,
             FireOutcome::Missed { reason: MissReason::TargetStopped } => Some("target_stopped".into()),
             FireOutcome::Missed { reason: MissReason::TargetMissing } => Some("target_missing".into()),
+            FireOutcome::Held => Some("held".into()),
             FireOutcome::Failed { error } => Some(format!("failed: {error}")),
         }
     }
@@ -544,7 +565,7 @@ impl CronScheduler {
         match admitted {
             Admission::Run(run_id) => {
                 let fired = self.start_run(job, Some(run_id), true, None).await;
-                if matches!(fired.outcome, Some(FireOutcome::Delivered { .. })) {
+                if fired.outcome.as_ref().is_some_and(FireOutcome::sent) {
                     self.stop_at_max_fires(&job.id);
                 }
                 fired
@@ -739,6 +760,10 @@ impl CronScheduler {
     /// a miss (`missed_count`, `last_missed_at`, `last_miss_reason`), which
     /// Swarm's Cron bucket and `Schedule list` show.
     fn record_result(&self, id: &str, outcome: &FireOutcome) {
+        // Counted when the message lands or is dropped.
+        if *outcome == FireOutcome::Held {
+            return;
+        }
         if let Some(store) = &self.jobs_store {
             let now = Utc::now().timestamp();
             let recorded = match outcome.miss_reason() {
@@ -773,7 +798,7 @@ impl CronScheduler {
 
     /// One pass over this channel's pending fires. Returns how many were
     /// delivered.
-    pub(crate) async fn deliver_pending(&self) -> usize {
+    pub async fn deliver_pending(&self) -> usize {
         let Some(runs) = self.runs().cloned() else { return 0 };
         let waiting = {
             let runs = runs.clone();
@@ -784,8 +809,20 @@ impl CronScheduler {
             let runs = runs.clone();
             tokio::task::spawn_blocking(move || runs.paused_all().is_some()).await.unwrap_or(false)
         };
+        self.end_unqueued(&runs);
         let mut delivered = 0;
         for run in waiting {
+            // Its message is in the hold, which delivers it: nothing to send or expire here, only its end to record.
+            if run.reason == job_runs::reason::HELD {
+                match runs.held_ended(&run) {
+                    Some(landed) => self.end_held(&runs, &run.id, landed.then_some(""), 0),
+                    // Still held: taken back if its job is no longer wanted.
+                    None => {
+                        self.held_send(&run.id);
+                    }
+                }
+                continue;
+            }
             let job = self.jobs_store.as_ref().and_then(|s| s.cron_get(&run.job_id).ok().flatten());
             let expired = match (&job, run.scheduled_for_ms) {
                 // No later slot ends a one-time job's fire, and being switched off once fired isn't a pause: a day does,
@@ -848,7 +885,7 @@ impl CronScheduler {
             // Only a delivery is recorded here: the slot already counted as one
             // miss when it first went undelivered, and a pending fire that
             // misses again stays pending (it is retried, not a new miss).
-            if outcome.delivered() {
+            if outcome.sent() {
                 self.record_result(&job.id, &outcome);
                 self.stop_at_max_fires(&job.id);
                 delivered += 1;
@@ -856,6 +893,104 @@ impl CronScheduler {
             }
         }
         delivered
+    }
+
+    /// Whether `fired`'s message went to its agent: delivered, or written or queued there and kept until acted on.
+    pub fn reached_its_agent(&self, fired: &Fired) -> bool {
+        match (&fired.outcome, &fired.run_id) {
+            (Some(FireOutcome::Delivered { .. }), _) => true,
+            (Some(FireOutcome::Held), Some(id)) => self.runs().is_some_and(|runs| runs.message_with_agent(id)),
+            _ => false,
+        }
+    }
+
+    /// Whether the held message with id `run_id` may be sent now. One that is a run's whose job was paused or deleted
+    /// is taken back here, so asking is enough to drop it. Any message that is not a job run's goes.
+    pub fn held_send(&self, run_id: &str) -> HeldSend {
+        let (Some(runs), Some(jobs_store)) = (self.runs(), &self.jobs_store) else { return HeldSend::Go };
+        let Ok(run) = runs.store().job_run_get(run_id) else { return HeldSend::Wait };
+        let Some(run) = run else { return HeldSend::Go };
+        let waits = run.state == job_runs::state::PENDING && run.reason == job_runs::reason::HELD && run.ended_at_ms.is_none();
+        // A pause ended it while it was held, or while it was being held.
+        let called_off = run.state == job_runs::state::PENDING && run.reason == job_runs::reason::PAUSED && run.ended_at_ms.is_some();
+        if !waits && !called_off {
+            if run.is_open() {
+                return HeldSend::Go;
+            }
+            // Over, and its copy not yet removed (AgentMux ended between the two, or the run was ended as the copy was
+            // made): nothing waits for it, and it is not sent.
+            runs.held_withdraw(run_id, &run.reason);
+            return HeldSend::Dropped;
+        }
+        let taken_back = match jobs_store.cron_get(&run.job_id) {
+            _ if called_off => Some(job_runs::reason::PAUSED),
+            Ok(None) if run.links["drone_deleted"] == true => Some(job_runs::reason::DRONE_CHANGED),
+            Ok(None) => Some(job_runs::reason::PAUSED),
+            // A one-time job given another time: this message was for the old one.
+            Ok(Some(job)) if jobs::policy::once_retimed(&job, run.scheduled_for_ms) => Some(job_runs::reason::EXPIRED),
+            // Run now is sent whatever the schedule says, and a one-time job is off once it has fired: its pause
+            // ends the run itself.
+            Ok(Some(job)) => (run.trigger != jobs::TRIGGER_MANUAL
+                && job.trigger_kind != crate::backend::jobs::definition::trigger_kind::ONCE
+                && !job.enabled
+                && !self.within_age_bound(&job, agentmux_common::time::now_ms()))
+            .then_some(job_runs::reason::PAUSED),
+            Err(_) => return HeldSend::Wait,
+        };
+        if let Some(why) = taken_back {
+            runs.held_withdraw(run_id, why);
+            self.publish_changed();
+            return HeldSend::Dropped;
+        }
+        if runs.paused_all().is_some() {
+            HeldSend::Wait
+        } else {
+            HeldSend::Go
+        }
+    }
+
+    /// The queue gave run `run_id`'s kept message back to the hold: the run waits, unless its job no longer wants it.
+    pub fn message_returned(&self, run_id: &str) {
+        if let Some(runs) = self.runs() {
+            runs.message_returned(run_id);
+        }
+        self.held_send(run_id);
+        self.publish_changed();
+    }
+
+    /// A run whose kept message was dropped or recorded delivered with no queue left to say so.
+    fn end_unqueued(&self, runs: &RunLedger) {
+        for run in runs.with_agent_here() {
+            if let Some(landed) = runs.held_ended(&run) {
+                self.end_held(runs, &run.id, landed.then_some(""), 0);
+            }
+        }
+    }
+
+    /// The held message of run `run_id` reached its agent on `block_id`, in a delivery begun at `delivery_started_ms`
+    /// (0 when not known). Nothing for a run that waits for no such message.
+    pub fn held_landed(&self, run_id: &str, block_id: &str, delivery_started_ms: i64) {
+        if let Some(runs) = self.runs() {
+            self.end_held(runs, run_id, Some(block_id), delivery_started_ms);
+        }
+    }
+
+    /// End a held run's wait: landed on the block named, or dropped. A Run now and a retry are none of the schedule's
+    /// fires or misses, held or not.
+    fn end_held(&self, runs: &RunLedger, run_id: &str, landed_on: Option<&str>, delivery_started_ms: i64) {
+        let Some(run) = runs.end_held(run_id, landed_on, delivery_started_ms) else { return };
+        if run.trigger != jobs::TRIGGER_MANUAL && run.trigger != jobs::TRIGGER_RETRY {
+            if landed_on.is_some() {
+                self.record_result(&run.job_id, &FireOutcome::Delivered { block_id: None });
+                self.stop_at_max_fires(&run.job_id);
+            } else if let Some(store) = &self.jobs_store {
+                // The agent may well have been running: what ran out is the hold.
+                if let Err(e) = store.cron_record_miss(&run.job_id, Utc::now().timestamp(), job_runs::reason::EXPIRED) {
+                    tracing::warn!(id = %run.job_id, error = %e, "cron: failed to record a dropped message as missed");
+                }
+            }
+        }
+        self.publish_changed();
     }
 
     /// The pre-M4c-3 fire: POST to the local inject route with the instance

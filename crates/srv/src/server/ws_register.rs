@@ -238,6 +238,10 @@ fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Resu
         crate::server::agent_handlers::window_only(ctx)?;
     }
     update_object_meta(&mstore, &oref_str, &rest)?;
+    // A failure taken off a pane ("Try again") ends its signed-out state: say so now, not at the next look.
+    if cmd.meta.contains_key("agent:last_failure") {
+        crate::server::agent_runtime::look_now();
+    }
     if let Some(block_id) = oref_str.strip_prefix("block:") {
         for (key, value) in theirs {
             let value = (!value.is_null()).then_some(value);

@@ -3,17 +3,17 @@
 
 import { commandRegistry } from "@/app/store/command-registry";
 import type { DemoLog } from "./transport/log";
-import { ASKER, DEMO } from "./transport/seed";
+import { appWidget, ASKER, DEMO } from "./transport/seed";
 
-const STEPS: { phase: string; label: string; command?: string }[] = [
-    { phase: "agent", label: "Agent", command: "open:agent" },
-    { phase: "swarm", label: "Fleet", command: "open:swarm" },
-    { phase: "kanban", label: "Kanban", command: "open:kanban" },
-    { phase: "atlas", label: "Atlas", command: "open:atlas" },
-    { phase: "drone", label: "Drone", command: "open:jobs" },
-    { phase: "memory", label: "Memory", command: "app:memory" },
-    { phase: "editor", label: "Editor" },
-    { phase: "terminal", label: "Terminal", command: "open:terminal" },
+export const STEPS: { phase: string; label: string; command?: string }[] = [
+    { phase: "agent", label: appWidget("defwidget@agent").label, command: "open:agent" },
+    { phase: "swarm", label: appWidget("defwidget@swarm").label, command: "open:swarm" },
+    { phase: "kanban", label: appWidget("defwidget@kanban").label, command: "open:kanban" },
+    { phase: "atlas", label: appWidget("defwidget@atlas").label, command: "open:atlas" },
+    { phase: "drone", label: appWidget("defwidget@drone").label, command: "open:jobs" },
+    { phase: "memory", label: appWidget("defwidget@memory").label, command: "app:memory" },
+    { phase: "editor", label: appWidget("defwidget@editor").label },
+    { phase: "terminal", label: appWidget("defwidget@terminal").label, command: "open:terminal" },
 ];
 
 /** The report is written only when asked: `?tour=1` plays the fixed tour, `?report=1` just dumps boot. */
@@ -137,9 +137,7 @@ async function answerQuestion(log: DemoLog, interactions: { questionOptions: str
     const radio = stripe?.querySelector("input") as HTMLInputElement | null;
     radio?.click();
     await waitFor(() => radio?.checked === true, 1000);
-    const submit = [...document.querySelectorAll(".agent-question-panel-actions button")].find((button) =>
-        (button.textContent ?? "").includes("Submit answer")
-    ) as HTMLButtonElement | undefined;
+    const submit = document.querySelector<HTMLButtonElement>(".agent-question-panel-btn--submit");
     if (radio?.checked && submit) submit.click();
     await waitFor(() => log.calls.some((call) => call.name === "agentanswer"), 2000);
     interactions.answered = log.calls.some((call) => call.name === "agentanswer");

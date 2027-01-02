@@ -14,6 +14,7 @@ use super::classify::{classify, Classified};
 use crate::backend::lan::gate::{verdict, PeerState, Surface, Verdict, NOT_PAIRED};
 use crate::backend::reactive::types::{InjectionRequest, LanOrigin};
 use crate::backend::storage::wan_identity::pairings::Relation;
+use crate::backend::storage::StoreError;
 use crate::server::AppState;
 use crate::server::ReactiveAuthVia;
 
@@ -49,10 +50,19 @@ pub(crate) async fn early(state: &AppState, auth_via: ReactiveAuthVia, req: &Inj
 /// conversation, its files): the pairing it came by, and what is shared over it, must still stand.
 pub(crate) fn still_stands(state: &AppState, req: &InjectionRequest) -> Result<(), Value> {
     let Some(person) = req.lan_person.as_ref().filter(|p| p.is_other()) else { return Ok(()) };
-    let wan = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global);
-    let pairings = wan.and_then(|w| w.lan_pairings_list().ok()).unwrap_or_default();
-    let stands = pairings.iter().any(|p| p.relation == Relation::Other && p.person_id == person.id && super::people::shared_with(state, p, &req.target_agent));
-    if stands { Ok(()) } else { Err(refusal("", NOT_PAIRED)) }
+    if may_message(state, &person.id, &req.target_agent).unwrap_or(false) { Ok(()) } else { Err(refusal("", NOT_PAIRED)) }
+}
+
+/// Whether the other person `person_id` is paired here and `target`, one of my agents, is shared with them; an error when that
+/// cannot be read now.
+pub(crate) fn may_message(state: &AppState, person_id: &str, target: &str) -> Result<bool, StoreError> {
+    let Some(wan) = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global) else { return Ok(false) };
+    for pairing in wan.lan_pairings_list()?.iter().filter(|p| p.relation == Relation::Other && p.person_id == person_id) {
+        if super::people::try_shared_with(state, pairing, target)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Another person's message goes to the very agent the share covers. Delivery reads a name from the running panes, where it
@@ -158,12 +168,18 @@ pub(crate) async fn late(state: &AppState, auth_via: ReactiveAuthVia, req: &mut 
     if let Verdict::Refuse(reason) = verdict(classified.state, surface) {
         return Err(refusal(id, &if classified.state == PeerState::Unpaired { why(&classified) } else { reason.to_string() }));
     }
+    // Who it came from, kept with the delivery so that acting on it later can look the sender up again.
+    let verified = req.lan_verified == Some(true);
+    if let (Some(install), Some(agent)) = (&install, &claimed) {
+        req.sender_proof = Some(Box::new(crate::server::jekt_standing::lan_proof(state, install, None, agent, verified)));
+    }
     if classified.state != PeerState::PairedPerson {
         return Ok(());
     }
     // Another person's agent. It must have signed, as an agent of the very install that sent the request, and the agent it
     // writes to must be one shared with that person.
     let Some(pairing) = classified.pairing else { return Err(refusal(id, NOT_PAIRED)) };
+    // TRUST-5: On the local network, a message from an agent of a person you paired with is refused unless that agent signed it.
     if req.lan_verified != Some(true) || signer_install.as_deref() != Some(id) {
         return Err(refusal(id, "another person's message must be signed by one of its own agents"));
     }
@@ -171,9 +187,11 @@ pub(crate) async fn late(state: &AppState, auth_via: ReactiveAuthVia, req: &mut 
         return Err(refusal(id, "that agent is not shared with you"));
     }
     let person = super::people::person_of(state, &pairing);
+    req.sender_proof = claimed.as_deref().map(|agent| Box::new(crate::server::jekt_standing::lan_proof(state, id, Some(person.id.clone()), agent, true)));
     super::address::note_from_person(state, &person.id, &person.handle, req.request_id.as_deref().unwrap_or(""));
     // Shown as `name@handle`, never by the bare name, so it cannot be taken for an agent of mine with the same name.
     req.source_agent = claimed.map(|name| format!("{name}@{}", person.handle));
+    // TRUST-4: A message from another person's agent is never labelled as coming from one of your own.
     req.lan_person = Some(person);
     // Nothing that needs my own fleet's proof reads this as proof: the label is `person-verified` and the tier is capped.
     req.lan_verified = None;

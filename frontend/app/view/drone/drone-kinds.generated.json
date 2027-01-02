@@ -241,6 +241,7 @@
           "choices": [
             "muxbus",
             "agents",
+            "peer_agents",
             "agents_selected",
             "agent",
             "tasks",
@@ -329,6 +330,14 @@
         },
         {
           "choices": [],
+          "description": "For query tasks: only this board's tasks, by name or slug. Without it the newest tasks of every board are listed, and the limit can cut an old one off.",
+          "fixed": false,
+          "name": "board",
+          "required": false,
+          "title": "Board"
+        },
+        {
+          "choices": [],
           "description": "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}); the longest untouched come first. Each task in the answer says its board, target_agent (who it is for), holder, branch, pr, pr_merged_at and pr_released_in (what srv knows of the PR), note (the head of the holder's last note, 300 characters), updated_at and idle_days.",
           "fixed": false,
           "name": "idle_days",
@@ -342,6 +351,14 @@
           "name": "after",
           "required": false,
           "title": "After"
+        },
+        {
+          "choices": [],
+          "description": "For query agents: how many minutes an agent holding a claimed task is idle before idle_holding lists it (default 120).",
+          "fixed": false,
+          "name": "idle_minutes",
+          "required": false,
+          "title": "Idle minutes"
         },
         {
           "choices": [],

@@ -52,7 +52,8 @@ data, and all were accepted.
 - **Claims:** released when the claiming agent is retired or deleted,
   and by a human action.
 - **Drift:** re-checks the claim before every capture.
-- **Reconcile:** has a 1 s budget and never blocks a spawn.
+- **Reconcile:** has a 1 s budget, 30 s for a folder that lacks notes, and
+  never refuses a spawn.
 - **History import:** runs per agent, at its first M3 spawn.
 
 **Trigger:** the repo owner, on 2026-09-24, after upgrading to 0.57.2 and
@@ -449,6 +450,34 @@ exclusive.
   - no projection, so the record's files aren't written into it;
   - no capture, so its files aren't attributed to either agent;
   - no deletion.
+- **Under a new account:** the same directory's folder there starts empty, so
+  at the agent's first start in it, if it holds no notes, those of the folder
+  the agent used before for that directory are copied in, never over a file.
+  A folder not proven shared in time is not copied into; a later pass decides.
+  The same holds for an agent that moves before the others of its working
+  directory: it is alone in the new folder, but the one it left was shared and
+  its notes are in no record. They are copied in and are the agent's own from
+  there on. At a start that may not wait, nothing from the record is written
+  there either until the copy is made, so the newer text takes the name.
+  A file already there with another text stays, and the copied text is kept
+  beside it as a conflict copy. The copied notes are recorded as this agent's
+  own, also where another record has the same text; notes already in the
+  folder are held as at any first sighting.
+  Known limit: if the new folder already holds notes (another agent of the
+  directory got there first), none are copied in. The notes of the folder used
+  before that are missing or differ stay there, and the log names them.
+  While a copy is due, notes the agent wrote in the new folder stay, and the
+  others are added beside them. A note handed over and then removed stays
+  removed.
+  A copy stays due while the folder used before, or a note there within the
+  size cap, can't be read.
+  Each agent's due copy is its own: agents of one shared folder can have come
+  from different folders, and none takes or removes another's.
+  Known limit: in a shared folder, another agent's due copy can bring back a
+  note removed since the first copy.
+- **What comes along:** the notes at the top of a folder, in a shared folder
+  and in the agent's own. Other files and folders stay, and the first start in
+  the new folder logs them.
 - **What it does get:** the Armory flags it as "Memory folder shared with
   <other agent>" (or "may be shared"), with a fix: give the agent its own
   working directory. The agents keep working exactly as today in the
@@ -488,14 +517,19 @@ in the folder used before").
 
 **Where it runs:** in `persistent/spawn.rs`, **before the provider process
 starts** (`cmd.spawn()`, `:165`), within a **1 s budget**, and it never
-blocks a spawn.
+refuses a spawn. A folder that lacks notes the record has, or that no pass has
+met (a new account's), gets **30 s**: the spawn waits, rather than start the
+agent without its notes. A start that a message delivery is waiting on keeps
+the 1 s budget, since every other delivery waits with it. It writes the index
+first, copies no shared folder, and what is left is brought over beside the
+starting agent.
 - `spawn_process` is synchronous, and runs inline from `queue.rs:577`,
   `eager_resume.rs:234` and `resume_retry.rs:432`, while holding the
   resume-stripe mutex (`spawn.rs:111-121`).
 - The filestore's busy timeout is 5 s (`core.rs:74`).
 
 **If the budget runs out**, the spawn proceeds without projecting, and
-records "reconcile deferred". The drift sweep finishes the work later. A
+logs "reconcile deferred". The next start goes on with the rest. A
 partial pass never writes tombstones. `config.env_vars` and
 `config.working_dir` are already known there. It runs once per process
 spawn, before Claude reads MEMORY.md, so a new account or a new working
@@ -590,6 +624,49 @@ that has since become a repository's with worktrees, another agent's, or
 overridden by a settings file gives nothing. A folder no segment names is
 read only for a deletion, on its claim. A folder that can't be listed is
 passed over.
+
+**The rules of a pass** (`backend/memory/reconcile.rs`). Per file, comparing disk, the record's head, and the version last
+projected into this directory:
+- disk equals the head → record the projection, nothing else (rule 0:
+  covers a crash between a write and its record);
+- the record changed, disk didn't → write the head to disk (or, for a
+  deletion, remove the file — only if it still holds what was projected);
+- disk changed, the record didn't → capture it as a new version;
+- both changed → conflict: disk's version becomes the head, marked
+  `conflicts_with` the record's, which is written beside it as
+  `<stem>__conflict_<short>.md` and recorded, so it follows the agent;
+- the first time the record meets an exclusive directory, its files are
+  adopted together as the baseline.
+
+Safety rules, each from a data-loss review of the first version:
+- A file that can't be read is left alone — never taken for deleted, and
+  never overwritten. A folder that can't be listed skips the pass. A
+  folder that doesn't exist, or holds none of the files projected into
+  it, has its projections forgotten first and is refilled — never
+  tombstoned, even if the refill stops part-way.
+- MEMORY.md is reconciled first, and every file is decided against a
+  fresh read of the record, never a snapshot from the start of the pass.
+- MEMORY.md is edited (to index a conflict file) only when disk, the
+  head and this directory's projection all agree on it; otherwise a
+  later pass adds the line.
+- What the agent wrote or deleted in a folder it used before is recorded
+  first (`earlier`), so it follows the agent to another account's folder.
+- A deletion re-reads the file and removes it only if it still holds the
+  projected content, and only in a pass that finished everything else.
+- The pass has a time budget; exclusivity that can't be proven in time
+  counts as shared. A folder that lacks notes the record has gets a longer
+  one (`CATCH_UP_BUDGET`): the agent would otherwise start without them.
+  Not a start that may not wait (`reconcile_without_waiting`), which copies
+  no shared folder either: `reconcile_beside_start` does what it left.
+- The folder is the one the CLI really uses: keyed by the repository's
+  main checkout, not the working directory
+  (`crate::backend::claude_layout::memory_project_root`). A folder the
+  spawn or a settings file may redirect is left alone.
+- Each file is read again when its turn comes, and again right before
+  it is overwritten; a provider write in between wins, and is captured
+  next pass.
+- One pass per agent at a time, across AgentMux processes (a lease in
+  the global store); a second one skips.
 
 #### 2.1.4 Adopting memory from earlier accounts
 

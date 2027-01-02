@@ -16,8 +16,9 @@
 //! stops at the cap instead of making room (`start_agent_without_eviction`), so a long list does not stop the
 //! agents it just resumed. Left stopped, and started by their first message or by being opened: an agent
 //! with no session to resume (it starts lazily anyway), one the user stopped, one that was idle past its
-//! window, one signed out, and one a terminal view starts. One out of quota is left stopped until its limit
-//! is over, and started then ([`start_after_limit`]).
+//! window, and one a terminal view starts. One whose account is signed out or out of quota is left stopped
+//! and remembered: it is started when that sign-in works again ([`sign_in_returned`]) or the limit is over
+//! ([`start_after_limit`]).
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -51,13 +52,19 @@ const SLOW_START: Duration = Duration::from_secs(60);
 /// ([`record_running_at_exit`]).
 const RUNNING_FILE: &str = "agentmux-running-at-exit.json";
 
+/// Beside it, the handed-over agents ([`start_extra`]'s) that the last exit left unstarted: those waiting for the
+/// keyring's unlock, and those that start had not come to.
+const EXTRA_FILE: &str = "agentmux-extra-at-exit.json";
+
 /// The agents the last exit left running that this start has not resumed yet: a second exit before
 /// the resume ran carries them into its own list.
 static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// [`PENDING`], for [`EXTRA_FILE`].
+static PENDING_EXTRA: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// An agent that start-up would have started, had its account not been out of quota.
+/// An agent that start-up would have started, had its account not been out of quota or its sign-in refused.
 #[derive(Clone, Debug)]
-struct LeftForLimit {
+struct LeftForAccount {
     uid: String,
     /// It has no pane; otherwise it is in a tab no window showed.
     parked: bool,
@@ -65,17 +72,17 @@ struct LeftForLimit {
     was_running: bool,
 }
 
-/// Those agents, by block, until their limit is over ([`start_after_limit`]).
-static LEFT_FOR_LIMIT: std::sync::LazyLock<Mutex<std::collections::HashMap<String, LeftForLimit>>> = std::sync::LazyLock::new(Default::default);
+/// Those agents, by block, until their limit is over ([`start_after_limit`]) or their sign-in works ([`sign_in_returned`]).
+static LEFT_FOR_ACCOUNT: std::sync::LazyLock<Mutex<std::collections::HashMap<String, LeftForAccount>>> = std::sync::LazyLock::new(Default::default);
 
-fn left_for_limit() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, LeftForLimit>> {
-    LEFT_FOR_LIMIT.lock().unwrap_or_else(|e| e.into_inner())
+fn left_for_account() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, LeftForAccount>> {
+    LEFT_FOR_ACCOUNT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The startup backstop left the agent of `block`, in a tab, stopped for its account's limit alone.
-pub(super) fn leave_for_limit(state: &AppState, block: &obj::Block) {
+/// The startup backstop left the agent of `block`, in a tab, stopped for its account alone.
+pub(super) fn leave_for_account(state: &AppState, block: &obj::Block) {
     if let Some(agent) = crate::sagas::park_agents::agent_of_block(state, &block.oid, block) {
-        left_for_limit().insert(block.oid.clone(), LeftForLimit { uid: agent.id, parked: false, was_running: false });
+        left_for_account().insert(block.oid.clone(), LeftForAccount { uid: agent.id, parked: false, was_running: false });
     }
 }
 
@@ -89,9 +96,10 @@ pub(crate) async fn record_running_at_exit(state: &AppState, ids: &[String]) {
     let st = state.clone();
     let ids: HashSet<String> = ids.iter().cloned().collect();
     let pending = PENDING.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let running = tokio::task::spawn_blocking(move || to_record(&st, &ids, pending)).await.unwrap_or_default();
+    let pending_extra = PENDING_EXTRA.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (running, extra) = tokio::task::spawn_blocking(move || (to_record(&st, &ids, pending), extra_to_record(&st, pending_extra))).await.unwrap_or_default();
     if let Some(paths) = agentmux_common::DataPaths::from_env() {
-        save_exit_snapshot(&EXIT_SNAPSHOT, &paths.instance_dir, &running);
+        save_exit_snapshot(&EXIT_SNAPSHOT, &paths.instance_dir, &running, &extra);
         // And every agent that is up, with or without a pane, for a server of another channel with no windows to take over (the desktop quits, Headless starts).
         let up: Vec<String> = super::agent_lifecycle::live_agents(state).into_iter().map(|l| l.uid).collect();
         handover::record_exit(&paths.state_dir, &crate::backend::reactive::registry::local_channel_id(), agentmux_common::server_kind::server_kind().name(), agentmux_common::time::now_ms_u64(), &up);
@@ -134,7 +142,7 @@ fn to_record(state: &AppState, ids: &HashSet<String>, pending: Vec<String>) -> V
         return Vec::new();
     };
     let waiting = waiting_for_the_person();
-    let limited: Vec<String> = left_for_limit().values().filter(|left| left.parked).map(|left| left.uid.clone()).collect();
+    let limited: Vec<String> = left_for_account().values().filter(|left| left.parked).map(|left| left.uid.clone()).collect();
     let pending = without_stopped(state, pending.into_iter().chain(waiting).chain(limited).chain(lock_wait::parked_uids()).collect());
     let uids: Vec<String> = blocks
         .into_iter()
@@ -192,7 +200,12 @@ fn with_pending(mut running: Vec<String>, pending: &[String]) -> Vec<String> {
 }
 
 fn write_running(dir: &Path, uids: &[String]) {
-    let path = dir.join(RUNNING_FILE);
+    write_list(dir, RUNNING_FILE, uids);
+}
+
+/// The list in the file `name`; none removes it.
+fn write_list(dir: &Path, name: &str, uids: &[String]) {
+    let path = dir.join(name);
     if uids.is_empty() {
         let _ = std::fs::remove_file(&path);
         return;
@@ -203,30 +216,47 @@ fn write_running(dir: &Path, uids: &[String]) {
         .and_then(|bytes| std::fs::write(&tmp, bytes).map_err(|e| e.to_string()))
         .and_then(|()| std::fs::rename(&tmp, &path).map_err(|e| e.to_string()));
     if let Err(e) = written {
-        tracing::warn!(path = %path.display(), error = %e, "restart resume: could not save the agents running at exit");
+        tracing::warn!(path = %path.display(), error = %e, "restart resume: could not save the agents an exit leaves to the next start");
     }
 }
 
 /// The agents the last exit left running. The file stays until the resume has run ([`clear_running`]),
 /// so a crash during the wait does not lose them.
 fn read_running(dir: &Path) -> Vec<String> {
-    std::fs::read(dir.join(RUNNING_FILE)).ok().and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default()
+    read_list(dir, RUNNING_FILE)
 }
 
-/// The resume has run: the list is spent.
+fn read_list(dir: &Path, name: &str) -> Vec<String> {
+    std::fs::read(dir.join(name)).ok().and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default()
+}
+
+/// The resume has run: the lists are spent.
 fn clear_running(dir: &Path) {
     let _ = std::fs::remove_file(dir.join(RUNNING_FILE));
+    let _ = std::fs::remove_file(dir.join(EXTRA_FILE));
+}
+
+/// [`EXTRA_FILE`]'s list at an exit: the `pending` agents and the handed-over ones waiting for the unlock. BLOCKING (store reads).
+fn extra_to_record(state: &AppState, pending: Vec<String>) -> Vec<String> {
+    without_stopped(state, with_pending(pending, &lock_wait::handed_over_uids()))
+}
+
+/// The agents this start's [`start_extra`] is given: the ones `handed_over` to it now, and the ones the last exit left
+/// ([`EXTRA_FILE`]), which no handover names again.
+fn extra_at_start(dir: Option<&Path>, handed_over: Vec<String>) -> Vec<String> {
+    with_pending(dir.map(|d| read_list(d, EXTRA_FILE)).unwrap_or_default(), &handed_over)
 }
 
 /// Whether this run's exit has already written its own list. Held while the file is written or
 /// removed, so the resume's cleanup and an exit's write never interleave.
 static EXIT_SNAPSHOT: Mutex<bool> = Mutex::new(false);
 
-/// An exit's list: written, and from now on the resume's cleanup leaves the file alone (an exit that
-/// overlaps the delayed resume would otherwise lose the list it just saved).
-fn save_exit_snapshot(recorded: &Mutex<bool>, dir: &Path, uids: &[String]) {
+/// An exit's lists: written, and from now on the resume's cleanup leaves the file alone (an exit that
+/// overlaps the delayed resume would otherwise lose what it just saved).
+fn save_exit_snapshot(recorded: &Mutex<bool>, dir: &Path, uids: &[String], extra: &[String]) {
     let mut recorded = recorded.lock().unwrap_or_else(|e| e.into_inner());
     write_running(dir, uids);
+    write_list(dir, EXTRA_FILE, extra);
     *recorded = true;
 }
 
@@ -262,16 +292,20 @@ pub(crate) fn install(state: &AppState) {
     } else {
         Vec::new()
     };
+    let handed_over = extra_at_start(dir.as_deref(), handed_over);
+    *PENDING_EXTRA.lock().unwrap_or_else(|e| e.into_inner()) = handed_over.clone();
     tokio::spawn(async move {
         tokio::time::sleep(DELAY).await;
         let n = run_once_with(&state, &running_at_exit).await;
         let extra = start_extra(&state, &handed_over).await;
         PENDING.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        // The ones the lock held back are in its list by now.
+        PENDING_EXTRA.lock().unwrap_or_else(|e| e.into_inner()).clear();
         if let Some(dir) = &dir {
             spend_start_snapshot(&EXIT_SNAPSHOT, dir);
         }
         // Always one line: a start that logs nothing cannot be told from a resume that never ran.
-        tracing::info!(resumed = n, on_exit_list = running_at_exit.len(), handed_over = handed_over.len(), started_by_handover_or_auto_start = extra, "restart resume: started the parked agents that were running");
+        tracing::info!(resumed = n, on_exit_list = running_at_exit.len(), handed_over_or_left_unstarted = handed_over.len(), started_by_handover_or_auto_start = extra, "restart resume: started the parked agents that were running");
     });
 }
 
@@ -397,10 +431,6 @@ fn candidates_with(state: &AppState, running_at_exit: &HashSet<String>) -> Vec<C
                 skip(why);
                 return None;
             }
-            if super::controller_backstop::signed_out(&block) {
-                skip("its account is signed out");
-                return None;
-            }
             if !is_the_agents_block(state, &uid, &block.oid) {
                 skip("it is not the block its agent starts");
                 return None;
@@ -414,9 +444,12 @@ fn candidates_with(state: &AppState, running_at_exit: &HashSet<String>) -> Vec<C
             if !kept && !active_within(last_active_ms, now, window) {
                 return None;
             }
-            if super::controller_backstop::out_of_quota(&block) {
-                skip("its account is out of quota; it is started when the limit is over");
-                left_for_limit().insert(block.oid.clone(), LeftForLimit { uid, parked: true, was_running });
+            if super::controller_backstop::failed_on_its_account(&block) {
+                skip(match super::controller_backstop::signed_out(&block) {
+                    true => "its account is signed out; it is started when that sign-in works",
+                    false => "its account is out of quota; it is started when the limit is over",
+                });
+                left_for_account().insert(block.oid.clone(), LeftForAccount { uid, parked: true, was_running });
                 return None;
             }
             Some(Candidate { uid, block_id: block.oid, last_active_ms, was_running })
@@ -473,8 +506,13 @@ fn extra_still_wanted(state: &AppState, uid: &str) -> bool {
     !stopped_in_this_run(state, uid) && !super::agent_lifecycle::live_agents(state).into_iter().any(|l| l.uid == uid)
 }
 
+/// How [`start_extra`]'s agent `uid` waits for the unlock: which of its two lists it came from decides whether a quit names it.
+fn waiting_extra(uid: &str, handed_over: &[String]) -> lock_wait::Waiting {
+    lock_wait::Waiting::Extra { uid: uid.to_string(), handed_over: handed_over.iter().any(|h| h == uid) }
+}
+
 /// Starts, with no pane, the agents that no block of this channel brings back: the `handed_over` ones (running when the desktop of
-/// another channel quit) and the `auto_start` ones, each once, after the parked agents that were running here. An agent that
+/// another channel quit, or left unstarted by the last exit: [`extra_at_start`]) and the `auto_start` ones, each once, after the parked agents that were running here. An agent that
 /// already runs, one stopped in this run and one another AgentMux on this computer holds (the start's own lease check refuses it)
 /// are left. A stop recorded in an earlier run does not hold an `auto_start` agent back: the person asked for it to start with
 /// AgentMux. With the setting that keeps agents without a pane off (`agents:always_available`) nothing is started, as for the parked
@@ -511,7 +549,7 @@ async fn start_extra(state: &AppState, handed_over: &[String]) -> usize {
             }
             Err(e) => {
                 tracing::warn!(agent = %uid, "restart resume: could not start it (handed over or auto start): {e}");
-                lock_wait::note_if_locked(lock_wait::Waiting::Extra { uid: uid.clone() });
+                lock_wait::note_if_locked(waiting_extra(uid, handed_over));
             }
         }
         if i < last {
@@ -555,7 +593,25 @@ async fn start_extra_one(state: &AppState, uid: &str) {
 /// The usage limit of the agent in `block_id` is over. When start-up left it stopped for that limit alone it comes back now, as
 /// start-up would have started it, unless something started or stopped it since. Any other pane is left as it is.
 pub(crate) async fn start_after_limit(state: &AppState, block_id: &str) {
-    let Some(left) = left_for_limit().remove(block_id) else { return };
+    start_left(state, block_id, "its account's limit is over").await;
+}
+
+/// A sign-in cleared panes' refused state: the agents start-up left stopped for that are started, as start-up would have.
+pub(crate) fn sign_in_returned(state: &AppState) {
+    // Blocks of this server's store: the list is one per process.
+    let blocks: Vec<String> = left_for_account().keys().filter(|b| matches!(state.mstore.get::<obj::Block>(b), Ok(Some(_)))).cloned().collect();
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+    let state = state.clone();
+    runtime.spawn(async move {
+        for block in blocks {
+            start_left(&state, &block, "its account signed in again").await;
+        }
+    });
+}
+
+/// Starts the agent start-up left in `block_id`, once what held it back is over (`after`).
+async fn start_left(state: &AppState, block_id: &str, after: &str) {
+    let Some(left) = left_for_account().remove(block_id) else { return };
     let uid = left.uid.clone();
     let after_lock = if left.parked {
         lock_wait::Waiting::Parked { uid: uid.clone(), block_id: block_id.to_string(), was_running: left.was_running }
@@ -563,27 +619,29 @@ pub(crate) async fn start_after_limit(state: &AppState, block_id: &str) {
         lock_wait::Waiting::InTab { block_id: block_id.to_string() }
     };
     let (st, block) = (state.clone(), block_id.to_string());
-    if !tokio::task::spawn_blocking(move || still_left_for_limit(&st, &block, left)).await.unwrap_or(false) {
+    if !tokio::task::spawn_blocking(move || still_left(&st, &block, left)).await.unwrap_or(false) {
         return;
     }
     match super::app_api::agent_attach::start_agent_without_eviction(state, &uid).await {
-        Ok(_) => tracing::info!(agent = %uid, "restart resume: started, its account's limit is over"),
-        Err(e) if e.starts_with("capacity:") => tracing::info!(agent = %uid, "restart resume: its account's limit is over, but {e}; it starts on its first message"),
+        Ok(_) => tracing::info!(agent = %uid, "restart resume: started, {after}"),
+        Err(e) if e.starts_with("capacity:") => tracing::info!(agent = %uid, "restart resume: {after}, but {e}; it starts on its first message"),
         Err(e) if e.contains(crate::backend::folder_overlap::OPEN_REFUSAL_CODE) => {
             tracing::warn!(agent = %uid, "restart resume: left stopped, it waits for the person's go-ahead for a shared folder");
             super::app_api::folder_overlap::ask_for_resumed(state, &uid, block_id);
         }
         Err(e) => {
-            tracing::warn!(agent = %uid, "restart resume: could not start it after its account's limit: {e}");
+            tracing::warn!(agent = %uid, "restart resume: could not start it although {after}: {e}");
             lock_wait::note_if_locked(after_lock);
         }
     }
 }
 
 /// Whether the agent start-up left in `block_id` is still to be started. BLOCKING (store reads).
-fn still_left_for_limit(state: &AppState, block_id: &str, left: LeftForLimit) -> bool {
+fn still_left(state: &AppState, block_id: &str, left: LeftForAccount) -> bool {
     let Ok(Some(block)) = state.mstore.get::<obj::Block>(block_id) else { return false };
     if super::controller_backstop::failed_on_its_account(&block) {
+        // Another account's reason still holds it, or this one again: it waits for the next.
+        left_for_account().insert(block_id.to_string(), left);
         return false;
     }
     if left.parked {

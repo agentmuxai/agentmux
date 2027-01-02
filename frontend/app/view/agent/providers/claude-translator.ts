@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { PermissionRequestEvent, SessionStats, StreamEvent } from "../../../agent-model/types";
+import { DrawnWords } from "./drawn-words";
 import { deviceOrigin, originFields, type OutputTranslator } from "./translator";
 
 /** The text of a non-empty content-block array made only of `{type:"text",
@@ -235,6 +236,7 @@ export class ClaudeTranslator implements OutputTranslator {
     /** The message the fragments drawn are of, where that is known. */
     private textOwner: string | null = null;
     private thinkingOwner: string | null = null;
+    private readonly drawnWords = new DrawnWords();
 
     translate(rawEvent: any): StreamEvent[] {
         if (!rawEvent || typeof rawEvent !== "object") return [];
@@ -392,6 +394,7 @@ export class ClaudeTranslator implements OutputTranslator {
         this.currentToolName = null;
         this.toolInputBuffer = "";
         this.toolNameById.clear();
+        this.drawnWords.clear();
     }
 
     /**
@@ -447,7 +450,10 @@ export class ClaudeTranslator implements OutputTranslator {
         const kind: "text" | "thinking" = block.type;
         const whole: unknown = block[kind];
         const drawn = kind === "text" ? this.textFragments : this.thinkingFragments;
-        if (!this.isOfAnotherMessage(kind, line.id) && this.isShort(content, kind, whole, drawn)) return [{ type: kind, content: whole, replaces: drawn.join("") }];
+        if (!this.isOfAnotherMessage(kind, line.id) && this.isShort(content, kind, whole, drawn)) {
+            this.drawnWords.drawn(line.id, kind, whole, true);
+            return [{ type: kind, content: whole, replaces: drawn.join("") }];
+        }
         const makesWay = line.older && drawn.length > 0;
         if (line.streamed && !makesWay) return [];
         if (typeof whole !== "string") {
@@ -455,7 +461,10 @@ export class ClaudeTranslator implements OutputTranslator {
             return [];
         }
         if (whole.length === 0) return [];
-        if (!makesWay) return [{ type: kind, content: whole, ...(line.ownRow ? { ownRow: true } : {}) }];
+        if (!makesWay) {
+            if (!line.older) this.drawnWords.drawn(line.id, kind, whole);
+            return [{ type: kind, content: whole, ...(line.ownRow ? { ownRow: true } : {}) }];
+        }
         const newer = drawn.join("");
         // Drawn already from its own fragments: only the part of them the open row still holds is to be put right.
         const seen = line.id !== null && (kind === "text" ? this.streamedText : this.streamedThinking).has(line.id);
@@ -601,34 +610,11 @@ export class ClaudeTranslator implements OutputTranslator {
             this.textPending = false;
             this.thinkingPending = false;
         }
-        // In persistent/interactive mode the process never exits between turns,
-        // so "result" is only emitted at session teardown. Detect per-turn
-        // completion here instead. A message only counts as the real final
-        // response of a turn once it contains actual explanation text — not
-        // merely "no tool_use". A thinking-only or empty message is a
-        // transitional state (e.g. the model is still assembling its
-        // response, or a message boundary landed between a tool result and
-        // the model's real reply); firing session_end there settles the UI
-        // to "Worked" a beat before the real explanation streams in, then
-        // immediately reopens it — see
-        // SPEC_PERSISTENT_TURN_END_TEXT_GATE_2026_07_30.md. In subprocess
-        // (--print) mode the "result" event fires a duplicate TurnEnd, which
-        // is a no-op (first-done-wins in the reducer).
-        //
-        // stop_reason check (2026-08-08 recurrence of the same symptom the
-        // text gate was built for): the CLI splits each API message into ONE
-        // assistant frame PER content block — a real session showed zero
-        // combined [text, tool_use] frames across 1,790 assistant frames.
-        // Narration text preceding a tool call therefore arrives as its own
-        // text-only frame (hasText, no tool_use) and passed the gate, ending
-        // the turn mid-work — 377 of 409 text-only frames in that session
-        // were this mid-turn kind, all stamped stop_reason "tool_use", while
-        // genuine finals carry "end_turn"/"stop_sequence". Only suppress on
-        // an AFFIRMATIVE "tool_use" — null/undefined (an older CLI that
-        // doesn't stamp it) and every terminal reason still end the turn, so
-        // this cannot reintroduce #1757's stuck-forever failure; the 180s
-        // liveness watchdog remains the backstop either way.
-        if (!hasToolUse && hasText && message.stop_reason !== "tool_use" && !apiError) {
+        // A persistent CLI sends `result` only at teardown, so a turn ends on the main thread's own final reply: one with
+        // text (SPEC_PERSISTENT_TURN_END_TEXT_GATE_2026_07_30) whose stop_reason is not "tool_use" (narration before a tool
+        // call is its own text-only frame). A missing stop_reason still ends it, or older CLIs stick at Working. A helper's
+        // reply never does: the parent may still be in a tool call. A second end from `result` is a no-op.
+        if (mainThread && !hasToolUse && hasText && message.stop_reason !== "tool_use" && !apiError) {
             events.push({ type: "session_end", stats: {} });
         }
         return events;
@@ -713,6 +699,7 @@ export class ClaudeTranslator implements OutputTranslator {
         if (message.role === "assistant") {
             this.forgetFragments();
             this.openMessageId = typeof message.id === "string" ? message.id : null;
+            this.drawnWords.messageStarted(this.openMessageId);
         }
         if (message.role === "assistant" && typeof message.id === "string") this.streamingMessageId = message.id;
 
@@ -847,6 +834,11 @@ export class ClaudeTranslator implements OutputTranslator {
     private handleContentBlockDelta(event: any): StreamEvent[] {
         const delta = event.delta;
         if (!delta) return [];
+        const piece: unknown = delta.type === "text_delta" ? delta.text : delta.type === "thinking_delta" ? delta.thinking : null;
+        // Drawn already from the complete line, which was read before this arrived.
+        const kind = delta.type === "text_delta" ? "text" : "thinking";
+        const index: number | null = typeof event.index === "number" ? event.index : null;
+        if (typeof piece === "string" && piece && this.drawnWords.repeats(kind, piece, index)) return [];
 
         if (delta.type === "text_delta") {
             this.textPending = true;

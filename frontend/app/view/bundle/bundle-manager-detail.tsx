@@ -11,6 +11,7 @@ import { Rich } from "@/app/i18n/rich";
 import { showTextInputContextMenu } from "@/app/store/contextmenu";
 import { Button, TextArea, TextInput } from "@/app/element/ui";
 import { PROVIDERS } from "@/app/view/agent/providers/catalog";
+import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
 import { focusOnOpen } from "@/util/focusutil";
 import type { BundleActions } from "./bundle-manager-actions";
 import type { BundleDraft, BundleViewModel } from "./bundle-model";
@@ -228,6 +229,7 @@ function BundleForm(props: DetailProps & { draft: Accessor<BundleDraft> }): JSX.
     const { model, act, draft } = props;
     return (
         <form
+            ref={holdUnsaved(() => (model.unsaved() ? t("unsaved.bundle") : null))}
             class="bundle-view-form"
             onSubmit={(e) => {
                 e.preventDefault();

@@ -8,6 +8,9 @@
 //! the state of the install they came from, and names and status the same way. A jekt itself is gated by
 //! [`super::jekt`], once its signature is known.
 
+use std::net::IpAddr;
+
+use agentmux_common::update_manifest::version_core;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, State};
 use axum::http::{Method, Request, StatusCode};
@@ -17,6 +20,7 @@ use axum::Json;
 use serde_json::json;
 
 use super::classify::{classify_from, known_old_host, note_excused, old_host, Classified};
+use crate::backend::lan::discovery::LanInstance;
 use crate::backend::lan::gate::{verdict, PeerState, Surface, Verdict, NOT_PAIRED};
 use crate::backend::reactive::types::LanOrigin;
 use crate::server::{AppState, ReactiveAuthVia};
@@ -97,10 +101,25 @@ fn route_of(method: &Method, path: &str) -> Option<Route> {
     }
 }
 
-/// What a request with no envelope is told: its AgentMux is older than the gate. The sentence a person on the sending machine reads.
-fn no_envelope_why() -> String {
+/// The first release whose requests to a peer carry the install envelope.
+const FIRST_WITH_ENVELOPE: (u64, u64, u64) = (0, 60, 63);
+
+/// What a request with no envelope is told, by what is announced from the address it came from (`peers`, `ip`). The sentence a person
+/// on the sending machine reads. An AgentMux that signs its requests can't while it can't open its install key (a locked keyring),
+/// and announces no install id then: only the version it announces says whether it is old.
+fn no_envelope_why(peers: &[LanInstance], ip: Option<IpAddr>) -> String {
     let v = env!("CARGO_PKG_VERSION");
-    format!("its AgentMux sends no install envelope (it is older than {v}): update it to AgentMux {v} or newer, or pair it")
+    let ip = ip.map(|i| i.to_canonical().to_string());
+    let here: Vec<&LanInstance> = peers.iter().filter(|p| ip.as_deref() == Some(p.address.as_str())).collect();
+    let all_sign = |signs: bool| !here.is_empty() && here.iter().all(|p| version_core(&p.version).map(|it| it >= FIRST_WITH_ENVELOPE) == Some(signs));
+    if all_sign(true) {
+        let fix = if here.iter().all(|p| p.os == "linux") { "unlock its keyring" } else { "see that AgentMux can open its keys there" };
+        return format!("it sent no install envelope, though its AgentMux is new enough to: it could not open its own install key. On that computer, {fix}");
+    }
+    if all_sign(false) {
+        return format!("its AgentMux sends no install envelope (it is older than 0.60.63): update it to AgentMux {v} or newer, or pair it");
+    }
+    format!("it sent no install envelope: update it to AgentMux {v} or newer if it is older, or pair it; if it is not older, see that it can open its own keys")
 }
 
 /// The answer to a refused remote operation. A sender older than the gate reads a body only on a 2xx and shows any other status as
@@ -121,11 +140,11 @@ pub(crate) fn forbidden(install_id: &str, reason: &str) -> Response {
 }
 
 /// What a request is to the gate when no install is proven: a host from before envelopes within its grace, a refused envelope, or nothing.
-fn unproven(origin: &LanOrigin) -> Classified {
+fn unproven(origin: &LanOrigin, state: &AppState, ip: Option<IpAddr>) -> Classified {
     match origin {
         LanOrigin::OldHost => Classified { state: PeerState::Legacy, why: String::new(), pairing: None },
         LanOrigin::Refused(why) => Classified { state: PeerState::Unpaired, why: (*why).to_string(), pairing: None },
-        LanOrigin::NoEnvelope => Classified { state: PeerState::Unpaired, why: no_envelope_why(), pairing: None },
+        LanOrigin::NoEnvelope => Classified { state: PeerState::Unpaired, why: no_envelope_why(&state.lan_discovery.get_all_instances(), ip), pairing: None },
         _ => Classified { state: PeerState::Unpaired, why: String::new(), pairing: None },
     }
 }
@@ -168,7 +187,7 @@ pub(crate) async fn gate(State(state): State<AppState>, req: Request<Body>, next
         _ => None,
     };
     let id = if let LanOrigin::Install(id) = &origin { id.clone() } else { String::new() };
-    let classified = proven.clone().unwrap_or_else(|| unproven(&origin));
+    let classified = proven.clone().unwrap_or_else(|| unproven(&origin, &state, peer_ip));
     if let Some(surface) = route.surface {
         if let Verdict::Refuse(reason) = verdict(classified.state, surface) {
             let reason = if classified.state == PeerState::Unpaired && !classified.why.is_empty() { format!("{NOT_PAIRED}: {}", classified.why) } else { reason.to_string() };

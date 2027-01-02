@@ -24,4 +24,9 @@ in_draft: boolean,
 /**
  * When the last of them was put there, in Unix ms: a message box that read a draft stored before this has not all of them.
  */
-draft_saved_at?: number, };
+draft_saved_at?: number, 
+/**
+ * Held messages `from_block` was sending just then that had no room there, by their id in its held list: that send is
+ * over, and they are still held.
+ */
+still_held?: Array<string>, };

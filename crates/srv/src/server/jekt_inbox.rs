@@ -31,7 +31,7 @@ use serde_json::{json, Value};
 
 use super::caller::Caller;
 use super::AppState;
-use crate::backend::reactive::held_request::{held_marker, held_requires_stop, request_from_held};
+use crate::backend::reactive::held_request::{held_marker_of, held_requires_stop, request_from_held};
 use crate::backend::storage::jekt_held::HELD_PER_TARGET;
 use crate::backend::worker_notes::HeldEnd;
 
@@ -78,6 +78,23 @@ pub(crate) async fn inbox(state: &AppState, uid: &str, peek: bool) -> Result<Inb
 
     let mut messages = Vec::with_capacity(rows.len());
     for row in &rows {
+        // A job's message is handed out only when the replay would send it, and as the replay would.
+        let mut proven = request_from_held(row);
+        if !peek {
+            super::job_actions::given_back(state, row);
+        }
+        let go = match super::job_actions::held_send(state, row) {
+            crate::backend::cron::HeldSend::Go => super::job_actions::prove_from_schedule(state, row, &mut proven),
+            crate::backend::cron::HeldSend::Wait => false,
+            crate::backend::cron::HeldSend::Dropped => continue,
+        };
+        if !go {
+            if !peek {
+                let (mstore, id) = (state.mstore.clone(), row.request_id.clone());
+                let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_release_claim(&id)).await;
+            }
+            continue;
+        }
         // A withheld message releases nothing, not even its file list, so its files are not prepared.
         let withheld = held_requires_stop(row);
         if withheld && !peek {
@@ -93,12 +110,12 @@ pub(crate) async fn inbox(state: &AppState, uid: &str, peek: bool) -> Result<Inb
             // The file list is prepared as the replay prepares it, then given back: reading a message
             // must not charge the agent's next turn for files it has not been sent yet. A pull gets no
             // inline content (the marker is text only), so the list never says it was shown.
-            let mut req = request_from_held(row);
+            let mut req = proven.clone();
             super::jekt_files::prepare_for_pull(&mut req).await;
             super::jekt_files::settle(&req, false);
             req.files_delivery
         };
-        let held = held_marker(row, files.as_ref());
+        let held = held_marker_of(proven, row, files.as_ref());
         let status = if held.requires_stop { "waiting for the person" } else { "unread" };
         messages.push(InboxMessage { msgid: row.request_id.clone(), status, marker: held.marker });
     }
@@ -119,12 +136,13 @@ pub(crate) async fn mark_read(state: &AppState, uid: &str, msgids: Vec<String>) 
         let rows: Vec<_> = msgids
             .into_iter()
             .filter_map(|id| mstore.jekt_held_unread_get(&uid, &id).ok().flatten())
+            // TRUST-36: Reading the inbox does not mark a stopped message as read.
             .filter(|row| !held_requires_stop(row))
             .collect();
         let released: Vec<String> = rows.iter().map(|row| row.request_id.clone()).collect();
         let marked = mstore.jekt_held_mark_read(&uid, &released, now)?;
         // Read through the inbox is received: the sender is told `delivered`, as for a message the replay delivers.
-        for owed in rows.iter().filter_map(|row| row.owed()) {
+        for owed in rows.iter().flat_map(|row| row.all_owed()) {
             owed.send(crate::backend::jekt_receipts::State::Delivered);
         }
         // A held urgent resend that was read: the copies it replaced are told too.

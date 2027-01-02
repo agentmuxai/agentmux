@@ -36,7 +36,7 @@ describe("dronePaneTab", () => {
         expect(dronePaneTab.view).toBe("drone");
         expect(dronePaneTab.aliases).toEqual(["workflows", "warden"]);
         expect(dronePaneTab.create).toBeTypeOf("function");
-        expect(dronePaneTab.capabilities).toEqual({ noPadding: true, paneZoom: { baseFontSize: 13 } });
+        expect(dronePaneTab.capabilities).toEqual({ holdsDrafts: true, noPadding: true, paneZoom: { baseFontSize: 13 } });
     });
 
     it("declares its two sections, Drones (default) and Runs, and titles itself from the selected one", () => {

@@ -19,7 +19,7 @@ export const memoryPaneTab = lazyPaneTab({
     icon: "brain",
     defaultColor: "jade",
     // Applies `term:zoom` as CSS zoom.
-    capabilities: { paneZoom: {} },
+    capabilities: { holdsDrafts: true, paneZoom: {} },
     sections: MEMORY_SECTIONS,
     members: ["liveTitle"],
     load: () => import("./memory-instance"),

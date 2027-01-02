@@ -63,6 +63,11 @@ fn ids_of(me: &str, pairing: &Pairing) -> Ids {
     Ids { me: me.to_string(), peer: pairing.person_id.clone(), peer_says, peer_is_me: pairing.relation == Relation::Own, held: Vec::new() }
 }
 
+/// [`ids_of`] with this computer named as that one knows it (`lan_pairing::known_as`), else by `me`.
+fn ids_toward(state: &AppState, me: &str, pairing: &Pairing) -> Ids {
+    ids_of(&crate::server::lan_pairing::known_as(state, pairing).unwrap_or_else(|| me.to_string()), pairing)
+}
+
 /// The ids this machine's person has had. A failed read is an error: what a peer sent is then not applied, so a copy is
 /// never removed because an earlier id of mine could not be read.
 fn held_ids(state: &AppState) -> Result<Vec<String>, ChatError> {
@@ -70,6 +75,19 @@ fn held_ids(state: &AppState) -> Result<Vec<String>, ChatError> {
         Some(wan) => wan.lan_person_held().map_err(|e| ChatError::Forbidden(format!("this machine's person ids could not be read: {e}"))),
         None => Ok(Vec::new()),
     }
+}
+
+/// [`held_ids`] as they count in what `peer` says. To a computer of another person, an id this computer no longer goes by is not me
+/// when it took it from another of its own or replaced it with a new one. The id that computer knows this one by is `Ids::me`.
+fn held_toward(state: &AppState, peer: &Pairing) -> Result<Vec<String>, ChatError> {
+    let mut held = held_ids(state)?;
+    let Some(wan) = wan(state).filter(|_| peer.relation == Relation::Other) else { return Ok(held) };
+    let unread = |e: crate::backend::storage::error::StoreError| ChatError::Forbidden(format!("this machine's person ids could not be read: {e}"));
+    let current = wan.lan_person_get().map_err(unread)?.map(|(id, _)| id);
+    let mut left = wan.lan_person_taken().map_err(unread)?;
+    left.extend(wan.lan_person_given_up().map_err(unread)?);
+    held.retain(|id| Some(id) == current.as_ref() || !left.contains(id));
+    Ok(held)
 }
 
 /// A person of another machine, by the LAN id a member's principal id stands for.
@@ -165,7 +183,7 @@ async fn fan_out_change(state: &AppState, me: &str, conversation: &str, by: &Cha
             continue;
         }
         // An agent's words are not on the other machines, so a change to them is not either.
-        let Some(by_wire) = ids_of(me, &peer).to_wire(by) else { continue };
+        let Some(by_wire) = ids_toward(state, me, &peer).to_wire(by) else { continue };
         let op = if conv.kind == ChatConversationKind::Dm {
             WireOp::DmChange { v: WIRE_VERSION, message: message.to_string(), change: change.wire() }
         } else {
@@ -208,7 +226,7 @@ pub(crate) async fn members_in_copy(state: &AppState, handle: &crate::server::ch
         keeper_is_in(&here, &peer)?;
     }
     let my_id = my_person(state).await.ok_or_else(|| ChatError::Forbidden("this machine has no person yet".to_string()))?;
-    let ids = ids_of(&my_id, &peer);
+    let ids = ids_toward(state, &my_id, &peer);
     let named = |who: &ChatPrincipal| ids.to_wire(who).ok_or_else(|| ChatError::Forbidden("only people are in a conversation shared with other machines".to_string()));
     let wire = match &change {
         MemberChange::Add(member) => {
@@ -396,7 +414,7 @@ pub(crate) fn conversation_changed(state: &AppState, conversation: &str, also: V
             }
         }
         for peer in targets {
-            queue(&state, &peer.install_id, &conversation_op(&conv, &ids_of(&me, &peer)), None);
+            queue(&state, &peer.install_id, &conversation_op(&conv, &ids_toward(&state, &me, &peer)), None);
             deliver(&state, &peer.install_id).await;
         }
     });
@@ -418,7 +436,7 @@ pub(crate) fn message_stored(state: &AppState, message: &ChatMessage) {
             (Ok(Some(home)), me) => {
                 // A message that cannot be sent to its home at all (no person here, the home no longer paired, nothing to say) is failed now,
                 // not left `sending`: nothing would ever settle it.
-                let wire = me.zip(pairing_of(&state, &home)).and_then(|(me, peer)| message_of(&message, &ids_of(&me, &peer)));
+                let wire = me.zip(pairing_of(&state, &home)).and_then(|(me, peer)| message_of(&message, &ids_toward(&state, &me, &peer)));
                 match wire {
                     Some(wire) => {
                         queue(&state, &home, &WireOp::Post { v: WIRE_VERSION, message: wire }, Some(&message.id));
@@ -441,7 +459,7 @@ async fn fan_out(state: &AppState, me: &str, message: &ChatMessage, except: Opti
         if except == Some(peer.install_id.as_str()) {
             continue;
         }
-        if let Some(wire) = message_of(message, &ids_of(me, &peer)) {
+        if let Some(wire) = message_of(message, &ids_toward(state, me, &peer)) {
             told += 1;
             // A direct message goes to the other person's machine as theirs to keep; the sender's state follows what that machine answers.
             let (op, waiting) = if conv.kind == ChatConversationKind::Dm { (WireOp::Dm { v: WIRE_VERSION, message: wire }, Some(message.id.as_str())) } else { (WireOp::Msg { v: WIRE_VERSION, message: wire }, None) };
@@ -642,7 +660,7 @@ pub(crate) async fn handle_chat_lan(State(state): State<AppState>, via: Option<E
         return sealed_answer(&install, &WireAnswer::no("another version of chat"));
     }
     let Some(me) = my_person(&state).await else { return sealed_answer(&install, &WireAnswer::later("this machine has no person yet")) };
-    let ids = ids_of(&me, &peer);
+    let ids = ids_toward(&state, &me, &peer);
     let answer = match &op {
         WireOp::Sync { conversation, after, .. } => serve_sync(&state, &peer, &ids, conversation, after.as_deref()),
         WireOp::File { sha256, offset, .. } => serve_file(&state, &peer, &ids, sha256, *offset).await,
@@ -692,7 +710,7 @@ pub(crate) async fn sync_copies(state: &AppState) {
     let Some(me) = my_person(state).await else { return };
     for (conversation, home) in state.mstore.chat_copies().unwrap_or_default() {
         let Some(peer) = pairing_of(state, &home) else { continue };
-        let ids = ids_of(&me, &peer);
+        let ids = ids_toward(state, &me, &peer);
         // A copy that was long away is caught up page by page, in this pass.
         for _ in 0..SYNC_ROUNDS {
             let after = state.mstore.chat_sync_after(&conversation).ok().flatten();
@@ -740,9 +758,9 @@ pub(crate) fn apply_sync_answer(state: &AppState, peer: &Pairing, ids: &Ids, con
     state.mstore.chat_sync_reached(conversation, &reached).is_ok() && all && answer.more
 }
 
-fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), ChatError> {
+pub(crate) fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), ChatError> {
     let handle = crate::server::chat_handlers::ChatHandle::new(state);
-    let ids = &Ids { held: held_ids(state)?, ..ids.clone() };
+    let ids = &Ids { held: held_toward(state, peer)?, ..ids.clone() };
     match op {
         WireOp::Sync { .. } => Err(ChatError::Invalid("a sync is asked of a home, it is not told to a copy".to_string())),
         WireOp::Change { conversation, message, change, .. } => {
@@ -1042,7 +1060,7 @@ async fn serve_file(state: &AppState, peer: &Pairing, ids: &Ids, sha256: &str, o
     if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
         return WireAnswer::no("not a file");
     }
-    match state.mstore.chat_file_visible(sha256, &author) {
+    match state.mstore.chat_file_visible(sha256, &author, &peer.install_id) {
         Ok(true) => {}
         Ok(false) => return WireAnswer::no("that file is not one you may read here"),
         Err(e) => return WireAnswer::later(e.to_string()),

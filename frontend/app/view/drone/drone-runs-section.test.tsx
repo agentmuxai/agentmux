@@ -90,6 +90,21 @@ describe("a run's details", () => {
         expect(text).not.toContain("Waiting for the agent");
     });
 
+    it("say a message held and then delivered was delivered, not that its step failed", () => {
+        shown.steps = { block_states: { act: { status: "error", error: "message to x wasn't delivered: held (not_running)" } } };
+        const text = detailOf({ result: "done", ended_at_ms: 2_000, links: { sent_from_hold: true } });
+        expect(text).toContain("Held for the agent, then delivered.");
+        expect(text).not.toContain("wasn't delivered");
+        expect(text).not.toContain("error");
+    });
+
+    it("say a run still waiting on a held message waits on that, not on a stopped agent", () => {
+        shown.steps = { block_states: { act: { status: "error", error: "message to x wasn't delivered: held (needs_login)" } } };
+        const text = detailOf({ result: "pending", reason: "held", ended_at_ms: null });
+        expect(text).toContain("it is held for the agent");
+        expect(text).not.toContain("isn't running");
+    });
+
     it("say a held message was not delivered, and a delivered one is done", () => {
         const held = { delivered: false, held: true, held_reason: "not_running", to: "x", id: "m1" };
         const sent = { delivered: true, held: false, to: "y", id: "m2" };
@@ -102,6 +117,17 @@ describe("a run's details", () => {
         expect(kept).not.toContain("held_reason");
         expect(delivered).toContain("done");
         expect(delivered).toContain(JSON.stringify(sent));
+    });
+
+    it("offer the run's Kanban task on another board, where the run carries no number for it", () => {
+        const text = detailOf({ links: { kanban_task: { id: "w1", num: null } } });
+        expect(text).toContain("Kanban task");
+        expect(text).not.toContain("null");
+    });
+
+    it("offer the Kanban task a task job filed, which its run carries as a bare number", () => {
+        const text = detailOf({ links: { kanban_task: 17, work_id: "w1" } });
+        expect(text).toMatch(/Kanban task.*17/);
     });
 
     it("count a run that waited from when it first started", () => {

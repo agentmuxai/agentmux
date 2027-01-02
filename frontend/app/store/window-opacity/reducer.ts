@@ -6,7 +6,7 @@
  * See docs/specs/frontend-reducer-conventions-2026-05-03.md.
  *
  * Invariants:
- *   1. Opacity is clamped to [0.35, 1.0] at the reducer boundary.
+ *   1. Opacity is clamped to [OPACITY_MIN, 1.0] (steps.ts) at the reducer boundary.
  *      Values ≥ 1.0 remove the entry (fully opaque = absent).
  *   2. No I/O inside the reducer. IPC calls live in window-opacity-store.ts.
  *   3. WindowClosed removes the entry without emitting an IPC event —
@@ -16,13 +16,12 @@
  * (instance-panel-floating-panes.md §3.2).
  */
 
+import { clampOpacity } from "./steps";
 import type {
     ReducerResult,
     WindowOpacityCommand,
     WindowOpacityState,
 } from "./types";
-
-const OPACITY_MIN = 0.35;
 
 export function update(
     state: WindowOpacityState,
@@ -30,7 +29,7 @@ export function update(
 ): ReducerResult {
     switch (command.type) {
         case "SetWindowOpacity": {
-            const opacity = Math.max(OPACITY_MIN, Math.min(1.0, command.opacity));
+            const opacity = clampOpacity(command.opacity);
             if (opacity >= 1.0) {
                 const { [command.label]: _, ...rest } = state.opacities;
                 return {

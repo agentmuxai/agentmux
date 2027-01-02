@@ -21,6 +21,7 @@
  * while a pane is waited for.
  */
 
+import { mayMoveTabs } from "@/app/element/pane-tab-move-guard";
 import { atoms } from "@/app/store/global";
 import { closeBlockInStack, getLayoutModelForTabById, moveBlockInStack, tabOfBlock } from "@/layout/index";
 import { effectiveStack } from "@/layout/lib/stackMembers";
@@ -116,20 +117,24 @@ const depsForTab = (tabId: string): MoveHereDeps => ({
 
 /**
  * Moves the open pane of `view` to the pane `ownBlockId`, then runs `closeOwn` (this pane's own tab). False, with
- * nothing changed, when there is no open pane to move here, or the move could not be made.
+ * nothing changed, when there is no open pane to move here, or the move could not be made. "kept" when the person keeps
+ * typed text that the move would lose: nothing changed, and there is nothing else to do.
  */
 export async function moveOpenPaneHere(
     ownBlockId: string,
     view: string,
     closeOwn: () => Promise<void>,
     deps: MoveHereDeps = depsForTab(tabHolding(ownBlockId))
-): Promise<boolean> {
+): Promise<boolean | "kept"> {
     const openBlockId = await deps.findOpen(view);
     if (openBlockId == null || openBlockId === ownBlockId) return false;
     const ownNodeId = deps.loneNodeId(ownBlockId);
     const openNodeId = deps.loneNodeId(openBlockId);
     if (ownNodeId != null && openNodeId != null) {
         deps.swap(ownNodeId, openNodeId);
+    } else if (!(await mayMoveTabs([openBlockId]))) {
+        // It would be built again here, and the person keeps what is typed in it: it stays where it is.
+        return "kept";
     } else if (deps.inThisTab(openBlockId)) {
         if (!deps.joinHere(openBlockId, ownBlockId)) return false;
     } else if (!(await deps.fromOtherTab(openBlockId, ownBlockId))) {

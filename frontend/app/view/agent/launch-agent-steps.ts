@@ -15,7 +15,7 @@ import { Logger } from "@/util/logger";
 import type { AgentRuntimeConfig } from "../../agent-model/types";
 import { ENV_CONTENT_TYPE, parseEnvText } from "./agent-env";
 import { isValidAgentColor, pickAgentColor } from "./agent-color";
-import { AGENT_BACKDROP_CONTENT, agentBackdrop, FOLLOW_BORDER } from "@/app/backdrop/agent-backdrop";
+import { AGENT_BACKDROP_CONTENT, agentBackdrop, FOLLOW_BORDER, followsBorder } from "@/app/backdrop/agent-backdrop";
 import type { BackdropMeta } from "@/app/backdrop/meta";
 import { slotOf } from "@/app/theme/palette";
 import { agentmuxHome, ensureProviderAuthDir } from "./agent-launch-env";
@@ -193,9 +193,9 @@ export async function launchAgentColor(agent: AgentDefinition, saved: Record<str
 /**
  * The backdrop the pane is born with: the agent's saved one, else one that follows the border. That default is not saved
  * here: a content write rewrites the agent's shared definition from this data folder, which may be older, and may not
- * show a choice the definition already has. Templates get none. Undefined leaves the pane as it is: this agent's own pane, launched
- * again, keeps the backdrop it has, or its None. A pane only named for the agent (a quick fork, an open by
- * link) has had no launch yet: a launch is what writes `controller`.
+ * show a choice the definition already has. Templates get none. Relaunches keep the backdrop or None, except that a
+ * border-following backdrop moves to the new agent colour when the pane has no colour of its own. A pane only named
+ * for the agent (a quick fork, an open by link) has had no launch yet: a launch is what writes `controller`.
  */
 export function launchAgentBackdrop(
     agent: AgentDefinition,
@@ -204,8 +204,16 @@ export function launchAgentBackdrop(
     paneMeta: MetaType | undefined,
 ): BackdropMeta | null | undefined {
     if (agent.is_seeded === 1) return null;
-    if (paneMeta?.agentId === agent.id && paneMeta.controller) return undefined;
     const stored = contentMap[AGENT_BACKDROP_CONTENT]?.trim() || FOLLOW_BORDER;
+    if (paneMeta?.agentId === agent.id && paneMeta.controller) {
+        if (stored !== FOLLOW_BORDER) return undefined;
+        const ownColor = paneMeta["frame:color"] ?? paneMeta["frame:hue"];
+        if (ownColor != null) return undefined;
+        const oldBorder = paneMeta["frame:activebordercolor"] as string | number | undefined;
+        return (Object.hasOwn(paneMeta, "backdrop") || Boolean(slotOf(oldBorder)?.neutral)) && followsBorder(paneMeta.backdrop, oldBorder)
+            ? agentBackdrop(FOLLOW_BORDER, agentColor)
+            : undefined;
+    }
     // The hue of the border the pane shows: its own pick, which a launch leaves in place, else the agent's color.
     const picked = slotOf((paneMeta?.["frame:color"] ?? paneMeta?.["frame:hue"]) as string | number | undefined);
     return agentBackdrop(stored, picked?.hex ?? agentColor);

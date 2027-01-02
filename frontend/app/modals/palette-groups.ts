@@ -26,7 +26,8 @@ export function sortCommands(cmds: CommandEntry[]): CommandEntry[] {
         const rank = categoryRank(a.category) - categoryRank(b.category);
         if (rank !== 0) return rank;
         const category = collator.compare(a.category, b.category);
-        return category !== 0 ? category : collator.compare(a.label, b.label);
+        if (category !== 0) return category;
+        return Number(a.elsewhere ?? false) - Number(b.elsewhere ?? false) || collator.compare(a.label, b.label);
     });
 }
 

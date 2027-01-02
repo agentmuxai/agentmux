@@ -79,8 +79,16 @@ pub fn update_object_meta(
             }
             Ok(())
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // A pane's program or its settings changed: what waits after a failed try is tried again.
+    if oref.otype == OTYPE_BLOCK && LAUNCH_KEYS.iter().any(|key| meta_update.contains_key(*key)) {
+        crate::backend::reactive::start_wait::end(&oref.oid);
+    }
+    Ok(())
 }
+
+/// The pane's keys a start of its agent reads.
+const LAUNCH_KEYS: [&str; 6] = ["cmd", "cmd:args", "cmd:env", "cmd:cwd", "controller", "agentProvider"];
 
 /// One change to a pane's block, made to what is stored at that moment: read and written in one step, like
 /// [`update_object_meta`], for the links to its sub-blocks that a meta merge can't make. `change` says whether it changed

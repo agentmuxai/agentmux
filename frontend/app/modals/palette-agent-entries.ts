@@ -9,7 +9,8 @@
  */
 
 import type { CommandEntry } from "@/app/store/command-registry";
-import { seatBadgeText } from "@/app/agent-model/seat-format";
+import { readSeatMeta, SEAT_META_KEY, seatBadgeText } from "@/app/agent-model/seat-format";
+import type { RemoteRow } from "@/app/view/swarm/swarm-remote";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import type { AgentRuntimeState } from "@/types/rpc/AgentRuntimeState";
 import type { AgentSeat } from "@/types/rpc/AgentSeat";
@@ -72,6 +73,27 @@ export function agentEntries(
             detail: agentDetail(row, seat),
             keywords: [seatText(seat), row.provider, stateText(row.state)].filter(Boolean).join(" "),
             execute: () => go({ agent_id: row.agent_id, name: row.name }),
+        };
+    });
+}
+
+/** Another computer's agents, the computer first in the detail line so it is never the part cut off. */
+export function remoteAgentEntries(rows: readonly RemoteRow[], go: (row: RemoteRow) => void | Promise<unknown>): CommandEntry[] {
+    return rows.map((row) => {
+        const { agent, section } = row;
+        const seat = seatText(readSeatMeta({ [SEAT_META_KEY]: agent.seat }) ?? undefined);
+        // The state is that computer's own word: one this build does not know is left out.
+        const state = agent.status && STATE_TEXT[agent.status === "waiting" ? "waiting_on_user" : agent.status];
+        return {
+            id: `agent:remote:${section.key}/${agent.name}`,
+            label: agent.name,
+            category: AGENT_CATEGORY,
+            elsewhere: true,
+            icon: agent.provider ? undefined : "robot",
+            provider: agent.provider || undefined,
+            detail: [section.title, seat, state].filter(Boolean).join(" · "),
+            keywords: [section.title, seat, agent.provider, state].filter(Boolean).join(" "),
+            execute: () => go(row),
         };
     });
 }
