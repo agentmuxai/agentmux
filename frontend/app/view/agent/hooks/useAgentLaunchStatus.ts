@@ -80,6 +80,7 @@ export function useAgentLaunchStatus(p: {
             if (!refusedSendOf(p.blockId) && srvRunsIt) return;
             p.retryLastTurn();
         },
+        onSignedInIdle: () => clearFailure(p.paneModel, { reason: "recovered", system: true }),
         onSignedInUnsent: () => {
             if (status.loginWaiting()) return;
             clearFailure(p.paneModel, { reason: "recovered", system: true });

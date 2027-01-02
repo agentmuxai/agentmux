@@ -361,6 +361,58 @@ pub(crate) async fn prestart(deps: &super::input::AgentTurnDeps, block_id: Strin
     Ok(())
 }
 
+/// A container a sign-in can run in.
+pub(crate) struct SignInTarget {
+    pub cm: ContainerManager,
+    pub container: String,
+    /// The CLI as the container names it.
+    pub command: String,
+}
+
+/// The container of the pane's agent, up, with its CLI and its account's login folder mounted, as a turn would have it:
+/// what a sign-in needs. Being signed out is not a failure here.
+pub(crate) async fn ready_for_sign_in(deps: &super::input::AgentTurnDeps, block_id: &str) -> Result<SignInTarget, String> {
+    let block = deps.mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten().ok_or("the agent's pane is gone")?;
+    let cm = deps.container_manager.get_or_explain().await?;
+    let working_dir = crate::backend::obj::meta_get_string(&block.meta, "cmd:cwd", "");
+    let mut env_vars = crate::backend::spawn_env::build::build_persistent_spawn_env(
+        deps.mstore.clone(),
+        deps.id_store.clone(),
+        deps.identity_store.clone(),
+        Some(deps.broker.clone()),
+        &block.meta,
+        block_id,
+        &deps.auth_key,
+        crate::backend::blockcontroller::cmd_env_of(&block.meta),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let startup = ContainerStartup::for_block(
+        cm.clone(),
+        block_id,
+        &block.meta,
+        &mut env_vars,
+        &working_dir,
+        deps.broker.clone(),
+        deps.filestore_gate.clone(),
+        deps.mstore.clone(),
+    );
+    match cm.running_with_login(&startup.container_name, &startup.mount_spec).await {
+        Ok(Some(true)) => {}
+        Ok(Some(false)) => return Err("This agent's container doesn't have this account's login folder. Send it a message when it is idle, then sign in.".to_string()),
+        // Not running, so there is no turn in it to lose.
+        Ok(None) => match startup.run_reporting(false).await {
+            Ok(()) | Err(Refused::SignIn(_)) => {}
+            Err(refused) => return Err(refused.message()),
+        },
+        Err(e) => {
+            tracing::warn!(container = %startup.container_name, error = %e, "container sign-in: could not look at the container");
+            return Err("Couldn't check the agent's container, so the sign-in didn't start. Try again.".to_string());
+        }
+    }
+    Ok(SignInTarget { cm, container: startup.container_name.clone(), command: startup.container_command.clone() })
+}
+
 /// The `result` frame that ends a turn with an error and carries `message`.
 pub(crate) fn error_result_frame(message: &str) -> Value {
     json!({

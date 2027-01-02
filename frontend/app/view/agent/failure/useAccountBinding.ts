@@ -20,6 +20,8 @@ import { openPaneModal } from "@/app/store/pane-requests";
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import { resolveProviderAlias } from "../providers";
 import { accountsCanAddAnother, providerHasAccounts } from "../providers/add-another-account";
+import { getBlockMetaKeyAtom } from "@/app/store/global";
+import { isContainerAgentMode } from "@/util/runtime-kind";
 import { lastLinkedAccountId } from "../providers/provider-id-aliases";
 import { accountPickerItems, planBind, type BindMode } from "./account-picker";
 import { AnotherAccountLogin } from "./AnotherAccountLogin";
@@ -224,6 +226,11 @@ function showAccountMenu(rows: ContextMenuItem[], actions: ContextMenuItem[], sh
     if (items.length > 0) show(items, e);
 }
 
+/** Whether the pane can sign in another account: that sign-in is this computer's, which never reaches a container. */
+function canAddFromPane(opts: AccountBindingOptions): boolean {
+    return accountsCanAddAnother(opts.providerId()) && !isContainerAgentMode(getBlockMetaKeyAtom(opts.blockId, "agentMode")());
+}
+
 export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
     const deps = { ...defaultDeps, ...opts.deps };
     // Quota notes come from srv's account episodes, the same source as the Swarm strip.
@@ -323,7 +330,7 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
         return providerId ? menuChoices(accountCache(), providerId) : [];
     });
     // Signing in a new account is the in-app login panel of the providers that have one (providers/add-another-account.ts).
-    const canSignInAnother = createMemo(() => accountsCanAddAnother(opts.providerId()));
+    const canSignInAnother = createMemo(() => canAddFromPane(opts));
     const canLogIn = () => !!opts.signedOut?.() && !!opts.onLogin;
     const canSignInAgain = () => !canLogIn() && !!opts.onLogin && providerHasAccounts(opts.providerId());
     const canSwitchAccount = createMemo(

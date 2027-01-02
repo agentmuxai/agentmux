@@ -156,7 +156,7 @@ async fn an_identity_switch_does_not_pick_an_account_for_a_container_agent_but_a
     let moved = switch::switch(&state, "lead", &switch_req("ctr", "b", switch::AccountSwitchWhen::AfterTurn)).unwrap();
     assert_eq!(linked_account(&state, "ctr"), ["b"], "a named move is allowed: {:?}", moved.status);
     let notes = held_for(&ctr);
-    assert!(notes.iter().any(|n| n.contains("claude auth login") && n.contains("signs in on its own")), "the agent is told: {notes:?}");
+    assert!(notes.iter().any(|n| n.contains("sign in from your pane") && n.contains("signs in on its own")), "the agent is told: {notes:?}");
     cleanup(&[&host, &ctr]);
 }
 
@@ -216,4 +216,29 @@ async fn a_container_agent_is_found_when_parked_and_when_it_has_two_panes() {
         assert_eq!(switch::runs_in_container(&state, agent), expected, "{agent}");
     }
     cleanup(&[&shown, &twin1, &twin2, &host]);
+}
+
+/// One sign-in serves every container agent of the account: they all stop saying they are signed out. A host agent's
+/// sign-in is this computer's, and another account's container is not signed in by it.
+#[tokio::test]
+async fn a_container_sign_in_clears_the_other_container_panes_of_its_account_only() {
+    let _serial = serial();
+    let state = test_state();
+    accounts_and_agents(&state, "valid");
+    agent_def(&state, "ctr2");
+    state.identity_store.agent_identity_link("ctr2", "b", "claude").unwrap();
+    agent_def(&state, "signer");
+    state.identity_store.agent_identity_link("signer", "a", "claude").unwrap();
+    let tab = new_tab(&state).await;
+    let refused = || Some(failure("auth", None, None));
+    let host = pane(&state, &tab, "host", "Host", "a", refused(), false).await;
+    let ctr = container_pane(&state, &tab, "ctr", "Ctr", "a", refused()).await;
+    let other = container_pane(&state, &tab, "ctr2", "Ctr2", "b", refused()).await;
+    let signer = container_pane(&state, &tab, "signer", "Signer", "a", refused()).await;
+
+    assert_eq!(clear_signed_out_containers(&state.mstore, &state.identity_store, &state.event_bus, &signer), 2);
+
+    assert!(stored_failure(&state, &ctr).is_none() && stored_failure(&state, &signer).is_none());
+    assert!(stored_failure(&state, &host).is_some() && stored_failure(&state, &other).is_some());
+    cleanup(&[&host, &ctr, &other, &signer]);
 }

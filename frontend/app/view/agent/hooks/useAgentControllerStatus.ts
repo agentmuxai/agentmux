@@ -39,7 +39,8 @@ import { RpcApi } from "@/app/store/rpc-api";
 import * as MOS from "@/app/store/mos";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { boundAccountDir, prestartContainerAgent, runLaunchFlow } from "../flows/launch-flow";
-import { shellSignInCommand, signInInShell } from "../flows/shell-sign-in";
+import { hostSignInCannotReach, shellSignInCommand, signInInShell } from "../flows/shell-sign-in";
+import { signInToContainer } from "../flows/container-sign-in";
 import {
     checkCliAuth,
     logInAndConfirm,
@@ -102,6 +103,8 @@ export interface UseAgentControllerStatusOptions {
     onRecovered?: (srvRunsIt?: boolean) => void;
     /** A sign-in made here, before any turn, with a message held while signed out: it is to be sent now. */
     onSignedInUnsent?: () => void;
+    /** A sign-in that leaves nothing for the pane to resend: its signed-out state is over. */
+    onSignedInIdle?: () => void;
     /**
      * Returns the pane's current `{rows, cols}` (or undefined if not laid out
      * yet). Forwarded to the launch flow to seed the PTY size at spawn.
@@ -511,9 +514,12 @@ async function recoveryAuthEnv(blockId: string, prov: ProviderDefinition): Promi
 type ReportLoginStep = (s: LoginStep) => void;
 
 /** Whether this pane's sign-in is run in its agent's container (a container agent of a harness that signs in there). */
-function runsInContainer(blockId: string, prov: ProviderDefinition): boolean {
+function runsInContainer(blockId: string, prov: ProviderDefinition, noAccount: boolean): boolean {
+    // A Claude agent with no account yet has no container to sign in: this computer's sign-in is what links it one.
+    if (noAccount && prov.containerShellSignIn) return false;
     return prov.signInInContainer === true && isContainerAgentMode(getBlockMetaKeyAtom(blockId, "agentMode")());
 }
+
 
 /** The CLI path for a login: block meta's once the agent has launched, else resolved now.
  *  Null when it can't be found (the failure is already reported). */
@@ -523,9 +529,10 @@ async function loginCliPath(
     via: LoginVia,
     id: number,
     step: ReportLoginStep,
+    inContainer: boolean,
 ): Promise<string | null> {
     // A container agent's sign-in runs in its container: this computer's copy of the CLI is not asked for (or installed).
-    if (via !== "terminal" && runsInContainer(c.opts.blockId, prov)) return prov.cliCommand;
+    if (inContainer) return prov.cliCommand;
     // The CLI path and auth env are in block meta once the agent has
     // launched; reuse them.
     const known = getBlockMetaKeyAtom(c.opts.blockId, "cmd")() as string | undefined;
@@ -547,9 +554,21 @@ async function runLoginAndConfirm(
     via: LoginVia,
     harnessCliPath: string,
     step: ReportLoginStep,
+    inContainer: boolean,
     choice?: LoginChoice,
 ): Promise<LoginConfirmation> {
     const { opts } = c;
+    if (inContainer && harness.containerShellSignIn) {
+        step({ step: "provider-login", linkCapture: true });
+        return signInToContainer({
+            provider: harness,
+            blockId: opts.blockId,
+            setAuthUrl: (url) => setAuthUrl(c, url),
+            log: opts.log,
+            isCancelled: () => isCancelled(c),
+            onWaiting: (deadlineMs) => step({ step: "awaiting-completion", deadlineMs }),
+        });
+    }
     const { provider: prov, cliPath } = choice ? choiceTarget(harness, harnessCliPath, choice) : { provider: harness, cliPath: harnessCliPath };
     const authEnv = await recoveryAuthEnv(opts.blockId, prov);
     const agentDefinitionId = getBlockMetaKeyAtom(opts.blockId, "agentId")() as string | undefined;
@@ -575,7 +594,7 @@ async function runLoginAndConfirm(
         existingAccountId: agentDefinitionId ? await accountToReconnect(agentDefinitionId, prov) : undefined,
         skipTier1,
         allowTerminalFallback: via === "terminal" || prov.headlessLoginUrlUnsupported === true,
-        containerBlockId: via !== "terminal" && runsInContainer(opts.blockId, prov) ? opts.blockId : undefined,
+        containerBlockId: inContainer ? opts.blockId : undefined,
         // Relogin keeps the in-app session open in runProviderLogin
         // (SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.1).
         ...(via === "relogin" ? { awaitTier1Completion: true } : {}),
@@ -611,6 +630,21 @@ async function onLoginSignedIn(c: ControllerCtx, id: number, retryAfterLogin: bo
     }
 }
 
+/** A container's Claude sign-in: nothing is restarted, as each turn is its own process and a restart would drop the message
+ *  srv keeps. srv sends that one by itself once its next look at the container finds it signed in. */
+function onContainerSignedIn(c: ControllerCtx, id: number, retryAfterLogin: boolean, srvRunsIt: () => boolean, email: string | null) {
+    const { opts } = c;
+    opts.log("auth", "Signed in inside the agent's container");
+    c.dispatch({ type: "LoginSucceeded", id });
+    if (c.store.snapshot().recoveryFlows <= 1) opts.onRefusalAnswered?.();
+    opts.onLoginSuccess?.(email);
+    c.dispatch({ type: "LoginRecoveryReleased", id });
+    setAuthNotice(c, email ? t("containerSignIn.doneAs", { email }) : t("containerSignIn.done"));
+    if (retryAfterLogin) opts.onRecovered?.(srvRunsIt());
+    else if (opts.onSignedInUnsent && refusedSendOf(opts.blockId)) opts.onSignedInUnsent();
+    else opts.onSignedInIdle?.();
+}
+
 function onLoginNotSignedIn(c: ControllerCtx, via: LoginVia, id: number, result: Exclude<LoginConfirmation, { kind: "signed-in" }>) {
     const failed = c.dispatch({ type: "LoginFailed", id, failure: result }).find((e) => e.type === "login-failed");
     if (via === "terminal" && result.kind === "not-detected" && failed?.type === "login-failed" && failed.notice) {
@@ -623,9 +657,15 @@ function onLoginNotSignedIn(c: ControllerCtx, via: LoginVia, id: number, result:
 async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: boolean, choice?: LoginChoice) {
     const { opts, store, dispatch } = c;
     if (store.snapshot().login) return;
+    const noAccount = store.snapshot().canRetry; // Read before the request, which clears it.
     const prov = opts.provider();
     if (!prov) {
         opts.log("auth", `${via === "relogin" ? "re-login" : "login via terminal"}: no active provider`, "warn");
+        return;
+    }
+    // Every sign-in of the pane passes here, the terminal's too.
+    if (hostSignInCannotReach(opts.blockId, prov, noAccount)) {
+        setAuthNotice(c, t("containerSignIn.notReached"));
         return;
     }
     const startedEvent = dispatch({ type: "LoginRequested", via, retryAfterLogin }, "user")
@@ -646,11 +686,15 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
             keyWaits.delete(opts.blockId);
             return;
         }
-        const cliPath = await loginCliPath(c, prov, via, id, step);
+        const inContainer = via !== "terminal" && runsInContainer(opts.blockId, prov, noAccount);
+        const cliPath = await loginCliPath(c, prov, via, id, step, inContainer);
         if (cliPath === null) return;
         step({ step: "cli-ready" });
-        const result = await runLoginAndConfirm(c, prov, via, cliPath, step, choice);
-        if (result.kind === "signed-in") await onLoginSignedIn(c, id, retryAfterLogin, result.email, result.unconfirmed);
+        // Asked before the sign-in: srv can send what it holds before this pane hears that the sign-in worked (own-send.ts).
+        const heldBySrv = srvHoldBeforeRestart(opts.blockId);
+        const result = await runLoginAndConfirm(c, prov, via, cliPath, step, inContainer, choice);
+        if (result.kind === "signed-in" && inContainer && prov.containerShellSignIn) onContainerSignedIn(c, id, retryAfterLogin, heldBySrv, result.email);
+        else if (result.kind === "signed-in") await onLoginSignedIn(c, id, retryAfterLogin, result.email, result.unconfirmed);
         else onLoginNotSignedIn(c, via, id, result);
     } catch (err: any) {
         const msg = `${via === "relogin" ? "Re-login failed" : "Terminal login failed"}: ${err?.message ?? String(err)}`;
@@ -667,9 +711,6 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
 function relogin(c: ControllerCtx, reloginOpts: ReloginOpts = {}) {
     if (c.store.snapshot().login) return Promise.resolve();
     const prov = c.opts.provider();
-    // A container agent that signs in from its own shell (Claude) never runs this computer's login.
-    const shellCommand = shellSignInCommand(c.opts.blockId, prov, c.store.snapshot().canRetry);
-    if (shellCommand) return signInInShell(c.opts.blockId, shellCommand, (n) => setAuthNotice(c, n));
     // A harness that fronts several sign-ins (Pi) asks which one, at the click that asked for the login.
     if (prov?.loginChoices && prov.loginChoices.length > 1 && !reloginOpts.choice && reloginOpts.event) {
         chooseLogin(c, prov.loginChoices, reloginOpts, reloginOpts.event);
@@ -692,11 +733,13 @@ function chooseLogin(c: ControllerCtx, choices: LoginChoice[], reloginOpts: Relo
 // A real visible terminal, so the browser OAuth works: runProviderLogin's
 // tier 3, with tier 1 skipped since the user asked for a terminal.
 function loginViaTerminal(c: ControllerCtx, terminalOpts: { retryAfterLogin?: boolean } = {}) {
-    // A terminal of this computer signs in this computer's copy of the CLI, which a container agent never reads: its sign-in is the
-    // one run in its container, as "Log in" does.
+    // A terminal of this computer signs in this computer's copy of the CLI, which a container agent never reads: Claude's is
+    // its Shell drawer, which runs in the container, and any other is the one "Log in" runs.
     const prov = c.opts.provider();
-    const inContainer = shellSignInCommand(c.opts.blockId, prov, c.store.snapshot().canRetry) !== undefined || (prov !== undefined && runsInContainer(c.opts.blockId, prov));
-    if (inContainer) return relogin(c, { retryAfterLogin: terminalOpts.retryAfterLogin });
+    const noAccount = c.store.snapshot().canRetry;
+    const shellCommand = shellSignInCommand(c.opts.blockId, prov, noAccount);
+    if (shellCommand) return signInInShell(c.opts.blockId, shellCommand, (n) => setAuthNotice(c, n));
+    if (prov !== undefined && runsInContainer(c.opts.blockId, prov, noAccount)) return relogin(c, { retryAfterLogin: terminalOpts.retryAfterLogin });
     return runPaneLogin(c, "terminal", terminalOpts.retryAfterLogin ?? true);
 }
 

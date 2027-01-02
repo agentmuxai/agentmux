@@ -30,6 +30,7 @@ const hub = vi.hoisted(() => ({
     boundAccountDir: vi.fn(async (_agentId?: string, _provId?: string) => ({})),
     getIdentityAccount: vi.fn(),
     logInAndConfirm: vi.fn(),
+    signInToContainer: vi.fn(),
     registerController: vi.fn(),
     ensureProviderAuthDir: vi.fn(),
     cancel: vi.fn(),
@@ -77,6 +78,7 @@ vi.mock("../flows/launch-flow", () => ({
     prestartContainerAgent: (...a: unknown[]) => hub.prestartContainerAgent(...a),
     boundAccountDir: (a: string, b: string) => hub.boundAccountDir(a, b),
 }));
+vi.mock("../flows/container-sign-in", () => ({ signInToContainer: (...a: unknown[]) => hub.signInToContainer(...a) }));
 vi.mock("../flows/login-and-confirm", () => ({
     resolveProviderCli: (...a: unknown[]) => hub.resolveProviderCli(...a),
     checkCliAuth: (...a: unknown[]) => hub.checkCliAuth(...a),
@@ -572,35 +574,36 @@ describe("the pane's own login", () => {
         });
     });
 
-    it("a container Claude agent's buttons type `claude auth login` into its Shell drawer, never running this computer's login", async () => {
-        hub.provider = claude({ containerShellSignIn: "claude auth login" });
+    it("a container Claude agent's button signs in its container from the pane, never this computer", async () => {
+        hub.provider = claude({ containerShellSignIn: "claude auth login", signInInContainer: true });
         setMeta("agentMode", "container");
         const typed: string[] = [];
-        let screen: "prompt" | "busy" = "prompt";
-        const unregister = registerShellDrawer(BLOCK, {
-            screen: () => screen,
-            type: (text) => {
-                typed.push(text);
-                screen = "busy";
-                return true;
-            },
-        });
+        const unregister = registerShellDrawer(BLOCK, { screen: () => "prompt", type: (text) => typed.push(text) > 0 });
+        const signedIn = vi.fn();
         try {
+            // The container's sign-in fails: "signed in" is not said, and the pane says why.
+            hub.signInToContainer.mockResolvedValueOnce({ kind: "error", message: "That code wasn't accepted." });
             await inRoot(async () => {
-                const { status } = mk();
+                const { status } = mk({ onLoginSuccess: signedIn });
                 await status.relogin();
-                screen = "prompt";
+                expect(signedIn).not.toHaveBeenCalled();
+            });
+            hub.signInToContainer.mockResolvedValueOnce({ kind: "signed-in", email: null });
+            await inRoot(async () => {
+                const { status } = mk({ onLoginSuccess: signedIn });
+                await status.relogin();
+                expect(signedIn).toHaveBeenCalledTimes(1);
+                // "Sign in with terminal" is still the container's Shell drawer.
                 await status.loginViaTerminal({ retryAfterLogin: false });
-                expect(hub.logInAndConfirm).not.toHaveBeenCalled();
-                expect(hub.resolveProviderCli).not.toHaveBeenCalled();
-                expect(hub.windowCalls).toBe(0);
-                expect(typed).toEqual(["claude auth login\r", "claude auth login\r"]);
-                expect(status.authNotice()).toContain("Finish the sign-in in the Shell drawer");
-                expect(status.signInPending()).toBe(false);
             });
         } finally {
             unregister();
         }
+        expect(hub.signInToContainer).toHaveBeenCalledTimes(2);
+        expect(hub.signInToContainer.mock.calls[0][0]).toMatchObject({ blockId: BLOCK });
+        expect(typed).toEqual(["claude auth login\r"]);
+        expect(hub.logInAndConfirm).not.toHaveBeenCalled();
+        expect(hub.resolveProviderCli).not.toHaveBeenCalled();
         // The same harness on this computer signs in as before.
         setMeta("agentMode", "host");
         await inRoot(async () => {

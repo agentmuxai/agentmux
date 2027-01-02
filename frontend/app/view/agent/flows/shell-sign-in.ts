@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A container agent whose harness signs in from its own shell (Claude: `claude auth login`) never takes this
- * computer's login, so the pane's sign-in buttons and `/login` don't run it. They open the agent's Shell drawer, whose
- * shell runs in the container, and type the command there.
+ * A container agent whose harness signs in inside its container (Claude: `claude auth login`) never takes this
+ * computer's login. The pane's "Sign in" and `/login` run the container's from the pane (`container-sign-in.ts`); "Sign
+ * in with terminal" opens the agent's Shell drawer, whose shell runs in the container, and types the command there.
  *
  * Nothing here sends a message. One the server refused is kept there and runs once the container is signed in
  * (`subprocess/unsent.rs`); one the pane refused comes back to the box (`failure/useKeptSendReturn.ts`), so the
@@ -20,6 +20,7 @@ import { getBlockMetaKeyAtom } from "@/app/store/global";
 import { t } from "@/app/i18n/i18n";
 import { isContainerAgentMode } from "@/util/runtime-kind";
 import type { ProviderDefinition } from "../providers";
+import { providerHasAccounts } from "../providers/add-another-account";
 
 /** What the drawer's screen shows: an empty shell prompt, nothing yet, or anything else. */
 export type ShellScreen = "prompt" | "blank" | "busy";
@@ -74,6 +75,12 @@ export function shellSignInCommand(blockId: string, provider: ProviderDefinition
     if (!provider?.containerShellSignIn || noAccount) return undefined;
     const mode = getBlockMetaKeyAtom(blockId, "agentMode")();
     return isContainerAgentMode(mode) ? provider.containerShellSignIn : undefined;
+}
+
+/** A container agent whose harness signs in only on this computer: a login here never reaches its container. */
+export function hostSignInCannotReach(blockId: string, provider: ProviderDefinition | undefined, noAccount: boolean): boolean {
+    if (!provider || noAccount || provider.signInInContainer || !providerHasAccounts(provider.id)) return false;
+    return isContainerAgentMode(getBlockMetaKeyAtom(blockId, "agentMode")());
 }
 
 const POLL_MS = 200;

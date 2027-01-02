@@ -62,6 +62,7 @@ export type UnavailableActionId =
     | "try_key"
     | "sign_in"
     | "sign_in_again"
+    | "sign_in_claude"
     | "sign_in_terminal"
     | "use_account"
     | "switch_to"
@@ -146,6 +147,8 @@ export interface UnavailableFacts {
     dismissed: { kind?: string; at?: number } | null;
     /** A container or headless agent: the sign-in opens in a browser, with no display of its own. */
     containerOrHeadless: boolean;
+    /** A Claude agent in a container: its sign-in is the container's own, run from this pane. */
+    containerClaude?: boolean;
     /** An Antigravity agent signed in with a Google Workspace (or other managed-domain) account: its default plan is a starter quota. */
     workspaceAccount?: boolean;
     /** A turn of this agent is currently running (`workingFromPhase(turnPhase)`). */
@@ -241,6 +244,7 @@ export const ACTION_LABEL_KEY: Record<UnavailableActionId, string> = {
     try_key: "unavailable.action.tryAgain",
     sign_in: "unavailable.action.signIn",
     sign_in_again: "unavailable.action.signInAgain",
+    sign_in_claude: "unavailable.action.signInToClaude",
     sign_in_terminal: "unavailable.action.signInWithTerminal",
     use_account: "unavailable.action.useAccount",
     switch_to: "unavailable.action.switchTo",
@@ -339,6 +343,12 @@ export function rejectedKeyOf(f: UnavailableFacts): { name: string; service: str
 
 function containerSuffix(f: UnavailableFacts): string | undefined {
     return f.containerOrHeadless ? t("unavailable.sentence.containerSignIn") : undefined;
+}
+
+/** A container Claude agent that needs a sign-in, whichever way srv names it; undefined for every other state. */
+function containerSentence(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): { sentence: string; suffix?: string } | undefined {
+    if (!f.containerClaude || (kind !== "signed_out" && kind !== "sign_in_expired") || keyRejected(kind, f)) return undefined;
+    return { sentence: t("unavailable.sentence.containerNotSignedIn") };
 }
 
 /** The one sentence for a state, with every placeholder filled. */
@@ -507,13 +517,16 @@ function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", 
             ...(failure?.detail ? { rawDetail: failure.detail } : {}),
         };
     }
-    const signedOut = kind === "signed_out";
-    const signedOutDetail = notStarted(f) ? "unavailable.detail.notSignedIn" : "unavailable.detail.signedOut";
+    // A container Claude agent is "not signed in" either way: its container may never have had a sign-in to expire.
+    const signedOut = kind === "signed_out" || !!f.containerClaude;
+    const signedOutDetail = f.containerClaude
+        ? "unavailable.detail.containerSignedOut"
+        : notStarted(f) ? "unavailable.detail.notSignedIn" : "unavailable.detail.signedOut";
     return {
         tone: signedOut ? "error" : "warning",
         sigil: "🔑",
         title: t(signedOut ? "unavailable.title.signedOut" : "unavailable.title.signInExpired"),
-        primary: "sign_in_again",
+        primary: f.containerClaude ? "sign_in_claude" : "sign_in_again",
         secondaries: [
             ...useAccount,
             ...(signedOut ? (["sign_in_terminal", "copy_details"] as UnavailableActionId[]) : []),
@@ -761,7 +774,7 @@ function describeKeyring(): DescribedState {
 }
 
 function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): UnavailableDescriptor {
-    const { sentence, suffix } = sentenceFor(kind, f);
+    const { sentence, suffix } = containerSentence(kind, f) ?? sentenceFor(kind, f);
     const base = {
         kind,
         sentence,

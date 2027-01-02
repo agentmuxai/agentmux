@@ -516,7 +516,7 @@ pub(super) fn switch(state: &AppState, caller: &str, req: &AgentAccountSwitchReq
 /// its own, so on the new account it has a sign-in only if someone made one there.
 fn say_container_needs_sign_in(state: &AppState, def_id: &str, label: &str) {
     let to = crate::backend::reactive::sanitize::quote_in_system_note(label);
-    let text = format!("[AgentMux] You were moved to {to}. A container agent signs in on its own: if your container has no Claude sign-in on that account yet, your turn stops and asks for one; open your Shell drawer and run `claude auth login`.");
+    let text = format!("[AgentMux] You were moved to {to}. A container agent signs in on its own: if your container has no Claude sign-in on that account yet, your turn stops and asks the person to sign in from your pane.");
     for block in open_panes(state, def_id) {
         crate::backend::blockcontroller::system_note_into_turn_or_hold(&block.oid, "container:sign-in", &text);
     }

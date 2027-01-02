@@ -58,6 +58,7 @@ export function useSending(p: {
         canRetry: status.canRetry,
         loginWaiting: status.loginWaiting,
         setAuthNotice: status.setAuthNotice,
+        signInInPane: () => void status.relogin({ retryAfterLogin: false }),
         notifyControllerHealthy: status.notifyControllerHealthy,
         forceControllerRefresh: status.forceControllerRefresh,
         beginRecoveryFlow: status.beginRecoveryFlow,

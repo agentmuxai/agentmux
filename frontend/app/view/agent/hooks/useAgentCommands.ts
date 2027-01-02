@@ -100,6 +100,8 @@ export interface UseAgentCommandsOptions {
      *  `useAgentControllerStatus`'s recovery notices, so the fast-fail
      *  reads like every other auth-recovery message. */
     setAuthNotice: (notice: string | null) => void;
+    /** The pane's "Sign in", for `/login` in a container agent. */
+    signInInPane?: () => void;
     /** For /login to clear a stale `canRetry` on success — see
      *  `SlashCommandContext.notifyControllerHealthy`. */
     notifyControllerHealthy: (provesAuth?: boolean) => void;
@@ -644,6 +646,7 @@ function buildCommandContext(opts: UseAgentCommandsOptions, s: CommandsState, wa
         showLog: () => opts.model.dispatchPane({ type: "DetailsExpand" }, "user"),
         setAuthUrl: opts.setAuthUrl,
         setAuthNotice: opts.setAuthNotice,
+        signInInPane: opts.signInInPane,
         canRetry: opts.canRetry,
         notifyControllerHealthy: opts.notifyControllerHealthy,
         // Auth failures only — see flushPendingControllerRefresh above.

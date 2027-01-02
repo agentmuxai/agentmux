@@ -8,8 +8,8 @@
 //! with a token the provider had already replaced, so the host's CLI was refused and blanked its own file
 //! (`token_warmup`'s note on a second CLI that "presents the token the first just spent").
 //!
-//! A container signs in with Claude's own flow instead (`claude auth login` in the agent's Shell drawer, which runs in the
-//! container). The login lives in one folder per account on this computer, under [`LOGIN_ROOT`] in the channel's state folder
+//! A container signs in with Claude's own flow instead (`claude auth login` in the container, from the pane or the agent's
+//! Shell drawer). The login lives in one folder per account on this computer, under [`LOGIN_ROOT`] in the channel's state folder
 //! ([`logins_home`]), which every version of the channel shares, so it outlives an upgrade. That folder is bind-mounted
 //! at [`CONTAINER_LOGIN_DIR`] in every container of the account, and [`STORAGE_DIR_ENV`] points the CLI's secure storage
 //! there. Claude Code keeps both its credentials file and its refresh lock (`.oauth_refresh.lock`) in that storage folder, so
@@ -128,10 +128,9 @@ fn remove_old_staging_under(root: &Path) {
 
 /// What the pane says when a container agent has no Claude sign-in: what to do, in plain words.
 pub fn sign_in_message() -> String {
-    "This agent's container is not signed in to Claude. Open this agent's Shell drawer (it runs inside the container), run \
-     `claude auth login` and finish the sign-in in your browser. Your message is kept and is sent once you are signed in. \
-     One sign-in serves every \
-     container agent on this Claude account on this computer, including ones made later; the host's own sign-in is separate."
+    "This agent's container is not signed in to Claude. Press Sign in to Claude in this agent's pane and finish in your \
+     browser. Your message is kept and is sent once you are signed in. One sign-in serves every container agent on this \
+     Claude account on this computer, including ones made later; this computer's own sign-in is separate."
         .to_string()
 }
 

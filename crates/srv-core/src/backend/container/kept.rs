@@ -8,11 +8,12 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
 use bollard::container::{ListContainersOptions, RenameContainerOptions};
+use bollard::models::MountPoint;
 
 use super::mount_source::fold_mount_source;
 use super::mounts::RETIRED_CREDENTIALS_TARGET;
 use super::own_login::CONTAINER_LOGIN_DIR;
-use super::{ContainerManager, ContainerMountSpec};
+use super::{ContainerError, ContainerManager, ContainerMountSpec};
 
 /// A kept container's name begins so: not with `container_status::NAME_PREFIX`, so no list or event of agent containers takes it for one.
 fn kept_prefix(container_name: &str) -> String {
@@ -56,10 +57,20 @@ impl ContainerManager {
     pub(super) async fn holds_an_unbound_login(&self, container_name: &str, spec: &ContainerMountSpec) -> bool {
         let Ok(details) = self.inner.docker.inspect_container(container_name, None).await else { return true };
         let wanted = Self::desired_owned_mounts(container_name, spec);
-        details.mounts.unwrap_or_default().into_iter().any(|m| {
-            let Some(target) = m.destination.filter(|d| d == CONTAINER_LOGIN_DIR || d == RETIRED_CREDENTIALS_TARGET) else { return false };
-            wanted.get(&target).map(|s| fold_mount_source(s)) != m.name.or(m.source).map(|s| fold_mount_source(&s))
-        })
+        unbound_login(&details.mounts.unwrap_or_default(), &wanted)
+    }
+
+    /// For a sign-in, which must not stop or replace a container a turn may be in: `None` when `container_name` is not
+    /// running, else whether it mounts the login folder `spec` asks for, and no other. An error when Docker didn't say.
+    pub async fn running_with_login(&self, container_name: &str, spec: &ContainerMountSpec) -> Result<Option<bool>, ContainerError> {
+        if self.find_container(container_name).await?.as_deref() != Some("running") {
+            return Ok(None);
+        }
+        let mounts = self.inner.docker.inspect_container(container_name, None).await?.mounts.unwrap_or_default();
+        let wanted = Self::desired_owned_mounts(container_name, spec);
+        // A container made without the folder has nowhere to keep the login.
+        let has_folder = mounts.iter().any(|m| m.destination.as_deref() == Some(CONTAINER_LOGIN_DIR));
+        Ok(Some(!unbound_login(&mounts, &wanted) && (has_folder || !wanted.contains_key(CONTAINER_LOGIN_DIR))))
     }
 
     /// Removes the kept containers of `container_name`, all but `except`.
@@ -76,6 +87,14 @@ impl ContainerManager {
             }
         }
     }
+}
+
+/// Whether one of `mounts` is a login that `wanted`, the folders the spec asks for by their place in the container, does not.
+fn unbound_login(mounts: &[MountPoint], wanted: &HashMap<String, String>) -> bool {
+    mounts.iter().any(|m| {
+        let Some(target) = m.destination.as_deref().filter(|d| *d == CONTAINER_LOGIN_DIR || *d == RETIRED_CREDENTIALS_TARGET) else { return false };
+        wanted.get(target).map(|s| fold_mount_source(s)) != m.name.as_deref().or(m.source.as_deref()).map(fold_mount_source)
+    })
 }
 
 /// What the agent is told: what is where.
