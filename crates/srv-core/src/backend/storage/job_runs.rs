@@ -819,7 +819,7 @@ impl Store {
                     "UPDATE db_job_runs
                         SET links = json_set(CASE WHEN json_valid(links) THEN links ELSE '{{}}' END, '$.by_person', json('true')),
                             reason = CASE WHEN state = 'running' THEN ?2 ELSE reason END
-                      WHERE {which} = ?1 AND ?1 <> '' AND state IN ('pending','running') AND ended_at_ms IS NULL"
+                      WHERE {which} = ?1 AND ?1 <> '' AND {OPEN_NOT_ENDED}"
                 ),
                 params![key, reason::STOPPED],
             )

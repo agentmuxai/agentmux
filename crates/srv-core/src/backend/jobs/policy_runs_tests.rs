@@ -473,6 +473,23 @@ async fn a_pending_fire_being_delivered_holds_its_place() {
     assert!(rig.ledger.pending_may_start(&a, &pending), "released once the delivery is over");
 }
 
+/// Stop while the message is with the controller and its delivery not recorded yet: still the person's stop.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_before_a_delivery_is_recorded_is_still_the_persons() {
+    let rig = rig();
+    let job = make(&rig, "j-early-stop", |_| {});
+    let Begin::Run(id) = rig.ledger.begin_cron(&job, TRIGGER_SCHEDULE, Some(*SLOT0), BY_SCHEDULER) else {
+        panic!("a run")
+    };
+    rig.ledger.person_stopped("", std::slice::from_ref(&id));
+    assert!(rig.ledger.message_kept(&id, None));
+    rig.ledger.message_stopped(&id);
+
+    let run = rig.store.job_run_get(&id).unwrap().unwrap();
+    assert_eq!((run.state.as_str(), run.reason.as_str()), (state::MISSED, reason::STOPPED));
+    assert!(!crate::backend::jobs::verdict::run_failed(&run), "{run:?}");
+}
+
 /// A person's Stop: the run is no failure and is not tried again, though its turn ends as interrupted.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_a_person_stopped_is_neither_retried_nor_counted() {
