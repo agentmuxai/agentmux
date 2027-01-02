@@ -229,6 +229,31 @@
       }
     },
     {
+      "id": "wave",
+      "name": "Wave Terminal",
+      "adapter": "wave",
+      "client": "desktop",
+      "kind": "desktop",
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "include": "measure",
+      "pin": "0.14.5",
+      "publish": false,
+      "terms": {
+        "status": "allowed",
+        "reviewedOn": "2026-12-31",
+        "sources": [
+          "https://github.com/wavetermdev/waveterm/blob/v0.14.5/LICENSE",
+          "https://www.waveterm.dev/tos",
+          "https://www.waveterm.dev/privacy"
+        ]
+      },
+      "reason": "Open source (Apache-2.0); no clause on benchmarking or publishing results was found."
+    },
+    {
       "id": "factory-desktop",
       "name": "Factory desktop app",
       "adapter": "factory-desktop",
