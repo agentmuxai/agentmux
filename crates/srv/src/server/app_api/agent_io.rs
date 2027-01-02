@@ -738,6 +738,9 @@ fn register_agent_stop(engine: &Arc<WshRpcEngine>, state: &AppState) {
             if let Some(pending) = override_window_for(&state, &ctx.agent_id, &cmd).await {
                 return Ok(pending);
             }
+            if ctx.agent_id.trim().is_empty() {
+                crate::server::job_actions::person_stopped(&state, &cmd.block_id);
+            }
             stop_one_agent_block(&state, &cmd.block_id, cmd.signal.as_deref(), cmd.stop_background).await
         }
     });

@@ -251,19 +251,24 @@ impl SentPrompts {
     /// The person pressed Stop: what was taken up is in the conversation, and is not given again.
     pub fn stopped(&self) {
         let mut g = self.sent();
-        // Ends as stopped: all of it during the start, or the hold would start the program again; later a job's message
-        // that waits behind the turn, whose run would stay open. Said first: a program not yet heard to report its turns
-        // is otherwise taken to have had all it was written.
-        let began = g.began;
-        g.owed.retain(|o| {
-            let ends = !began || (!o.begun && o.copy.is_of_a_job());
+        // Stopped during its start: what it was given for that ends as stopped, or the hold would start it again. Said
+        // first: a program not yet heard to report its turns is otherwise taken to have had all it was written.
+        if !g.began {
+            g.owed.drain(..).for_each(|o| o.copy.undelivered(Undelivered::Stopped));
+        }
+        g.end_taken(QueuedCopy::written);
+        g.turn_over();
+    }
+
+    /// A person stopped the agent: a job's message waiting behind the turn ends as stopped.
+    pub fn stop_waiting_jobs(&self) {
+        self.sent().owed.retain(|o| {
+            let ends = !o.begun && o.copy.is_of_a_job();
             if ends {
                 o.copy.undelivered(Undelivered::Stopped);
             }
             !ends
         });
-        g.end_taken(QueuedCopy::written);
-        g.turn_over();
     }
 
     /// The process is being ended because somebody, or AgentMux, asked: that is no failed try of what it has.
@@ -557,11 +562,9 @@ mod tests {
         assert!(next.call_back(), "the turn ahead ended: the next is its own");
     }
 
-    /// A written turn keeps its message's copy until the model acts on it, or the turn ends; refused, or cut off with the
-    /// process, it is given again.
-    /// Behind a working turn, a person's Stop ends a job's message and leaves another sender's waiting.
+    /// The signal alone (a job's time limit sends it too) leaves a waiting message; a person's stop ends a job's, no other.
     #[test]
-    fn a_stop_ends_a_jobs_waiting_message_and_no_other() {
+    fn only_a_persons_stop_ends_a_jobs_waiting_message() {
         use crate::backend::reactive::queued_copy::{QueuedEnd, Undelivered};
         let sent = SentPrompts::default();
         sent.wrote();
@@ -579,10 +582,14 @@ mod tests {
             (ticket, record)
         });
         sent.stopped();
+        assert_eq!((job.0.end(), other.0.end()), (None, None));
+        sent.stop_waiting_jobs();
         assert_eq!(job.0.end(), Some(QueuedEnd::Undelivered(Undelivered::Stopped)));
         assert_eq!(other.0.end(), None);
     }
 
+    /// A written turn keeps its message's copy until the model acts on it, or the turn ends; refused, or cut off with the
+    /// process, it is given again.
     #[test]
     fn a_disk_copy_ends_by_what_became_of_the_turn() {
         use crate::backend::reactive::queued_copy::{CopyTicket, QueuedEnd};

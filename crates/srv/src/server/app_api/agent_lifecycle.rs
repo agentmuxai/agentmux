@@ -281,7 +281,9 @@ pub(super) async fn stop(state: &AppState, actor: &Actor, req: &LifecycleRequest
             return Err(refuse(StatusCode::CONFLICT, format!("Agents stop {}: {}", target.name, failed.error)));
         }
     } else {
-        if !actor.person {
+        if actor.person {
+            crate::server::job_actions::person_stopped(state, &block_id);
+        } else {
             crate::backend::user_stop::note_agent_stop(&block_id, &actor.slug);
         }
         crate::sagas::agent_teardown::stop(state, &block_id, true, None)

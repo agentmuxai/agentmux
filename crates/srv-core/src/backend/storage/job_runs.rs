@@ -808,9 +808,6 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// Close a still-open run that something stopped (the timeout, a
-    /// `cancel_other` overlap): `finished` with `infra`, `why` as its reason
-    /// and `summary`. `false` when it was already closed.
     /// A person stopped the agent in `block_id`: its running runs say so, however their turns then end.
     pub fn job_runs_note_stopped(&self, block_id: &str) -> Result<usize, StoreError> {
         let conn = self.conn().lock().unwrap();
@@ -820,6 +817,9 @@ impl Store {
         )?)
     }
 
+    /// Close a still-open run that something stopped (the timeout, a
+    /// `cancel_other` overlap): `finished` with `infra`, `why` as its reason
+    /// and `summary`. `false` when it was already closed.
     pub fn job_run_stop(&self, id: &str, infra_status: &str, why: &str, summary: &str, now_ms: i64) -> Result<bool, StoreError> {
         let conn = self.conn().lock().unwrap();
         let n = conn.execute(

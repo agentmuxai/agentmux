@@ -473,8 +473,6 @@ async fn a_pending_fire_being_delivered_holds_its_place() {
     assert!(rig.ledger.pending_may_start(&a, &pending), "released once the delivery is over");
 }
 
-/// A retry re-delivers a fire that was already counted: it doesn't count again,
-/// so a job with `max_fires` and retries isn't stopped early.
 /// A person's Stop: the run is no failure and is not tried again, though its turn ends as interrupted.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_a_person_stopped_is_neither_retried_nor_counted() {
@@ -488,6 +486,8 @@ async fn a_run_a_person_stopped_is_neither_retried_nor_counted() {
     assert!(rig.store.job_run_last_decisive("j-person-stop").unwrap().is_none());
 }
 
+/// A retry re-delivers a fire that was already counted: it doesn't count again,
+/// so a job with `max_fires` and retries isn't stopped early.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_retry_does_not_count_as_another_fire() {
     let rig = rig();

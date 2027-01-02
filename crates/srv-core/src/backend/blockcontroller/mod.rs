@@ -354,6 +354,9 @@ pub trait Controller: Send + Sync {
     /// `graceful` waits for process to exit; `new_status` is the target state.
     fn stop(&self, graceful: bool, new_status: &str) -> Result<(), String>;
 
+    /// A person stopped the agent: job messages still waiting for it end as stopped. Before the stop itself.
+    fn end_waiting_jobs(&self) {}
+
     /// Somebody is stopping the agent: what the turn in flight was started with is not to be started again. Called before
     /// [`Self::stop`]. Not for a stop AgentMux makes by itself, a replace or a close.
     fn end_turn_for_stop(&self) {}

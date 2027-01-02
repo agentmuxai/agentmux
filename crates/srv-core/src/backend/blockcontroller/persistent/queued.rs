@@ -127,14 +127,24 @@ pub(super) fn mark_behind(written: &[Deferred], was_active: bool) {
 }
 
 impl PersistentInner {
-    /// The person pressed Stop. A job's waiting message ends as stopped; while the program starts, all that waits does.
+    /// The person pressed Stop. While the program starts, what waits for that start ends as stopped too.
     pub(super) fn stopped_by_signal(&mut self) {
-        let starting = self.spawning_in_progress || !self.sent.has_begun_a_turn();
+        if self.spawning_in_progress || !self.sent.has_begun_a_turn() {
+            let queued = self.pending_send_messages.iter().filter_map(|m| m.record.as_ref());
+            let all = queued.chain(self.deferred_deliveries.iter().map(|d| &d.record));
+            all.for_each(|record| record.origin.copy.undelivered(Undelivered::Stopped));
+        }
+        self.sent.stopped();
+    }
+
+    /// A person stopped the agent: a job's waiting message ends as stopped, or its run stays open until a later start.
+    /// Apart from `stopped_by_signal`, which a job's own interrupt reaches too.
+    pub(super) fn end_waiting_jobs(&mut self) {
         let queued = self.pending_send_messages.iter().filter_map(|m| m.record.as_ref());
         let all = queued.chain(self.deferred_deliveries.iter().map(|d| &d.record));
-        all.filter(|record| starting || record.origin.copy.is_of_a_job())
+        all.filter(|record| record.origin.copy.is_of_a_job())
             .for_each(|record| record.origin.copy.undelivered(Undelivered::Stopped));
-        self.sent.stopped();
+        self.sent.stop_waiting_jobs();
     }
 
     /// Whether anything waits in the deferred queue. What does, says when it is written (`reactive::queued_copy`).

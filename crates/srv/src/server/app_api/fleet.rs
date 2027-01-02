@@ -454,6 +454,7 @@ fn register_fleet_bulk_stop(engine: &Arc<WshRpcEngine>, state: &AppState) {
                 if !ctx.agent_id.trim().is_empty() {
                     return super::agent_io::agent_bulk_stop(&state, &ctx.agent_id, cmd.targets, cmd.signal.as_deref(), cmd.staged).await;
                 }
+                cmd.targets.iter().for_each(|block| crate::server::job_actions::person_stopped(&state, block));
                 let result = fleet_bulk_stop_impl(&state, cmd.targets, cmd.signal.as_deref(), cmd.staged).await;
                 Ok(result)
             }
