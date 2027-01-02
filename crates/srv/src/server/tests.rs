@@ -6277,6 +6277,12 @@ fn m4a2_actor_requests(actor: &str) -> Vec<(&'static str, Method, String, serde_
             json!(null),
         ),
         (
+            "memory_score",
+            Method::GET,
+            q("/api/v1/agent/memory/score", ""),
+            json!(null),
+        ),
+        (
             "memory_diff",
             Method::GET,
             q(

@@ -11,7 +11,7 @@ use super::family::public_params;
 use super::*;
 
 pub(super) const ACTIONS: &[&str] =
-    &["list", "read", "write", "remove", "reach", "history", "history_search", "diff", "revert", "dream_all"];
+    &["list", "read", "write", "remove", "reach", "history", "history_search", "diff", "revert", "dream_all", "score"];
 
 /// The handler for `action` at `scope`, and the parameters it calls
 /// differently. Personal Memory has no `remove`; its revert names the version
@@ -26,6 +26,7 @@ pub(super) fn handler(action: &str, scope: &str) -> Result<(&'static str, &'stat
         ("personal", "diff") => ("MemoryDiff", &[]),
         ("personal", "revert") => ("MemoryRevert", &[("version_id", "target_version_id")]),
         ("personal", "dream_all") => ("MemoryDreamAll", &[]),
+        ("personal", "score") => ("MemoryScore", &[]),
         ("personal", "reach") => anyhow::bail!(
             "Memory: reach is for scope \"global\" (whether an entry goes to the other machines); Personal Memory stays \
              with you"
@@ -47,6 +48,9 @@ pub(super) fn handler(action: &str, scope: &str) -> Result<(&'static str, &'stat
         ("global", "revert") => ("GlobalMemoryRevert", &[]),
         ("global", "dream_all") => anyhow::bail!(
             "Memory: dream_all is for scope \"personal\" (it dreams every agent's own memory, not Global Memory)"
+        ),
+        ("global", "score") => anyhow::bail!(
+            "Memory: score is for scope \"personal\" (it scores your own memory); Global Memory has no score"
         ),
         ("personal" | "global", "") => {
             anyhow::bail!("Memory: missing required parameter: action (one of {})", ACTIONS.join(", "))
@@ -100,7 +104,7 @@ mod tests {
         assert_eq!(handler("revert", "personal").unwrap(), ("MemoryRevert", &[("version_id", "target_version_id")][..]));
         assert_eq!(handler("revert", "global").unwrap().0, "GlobalMemoryRevert");
         for a in ACTIONS {
-            assert_eq!(handler(a, "global").is_ok(), !["history_search", "dream_all"].contains(a), "{a}");
+            assert_eq!(handler(a, "global").is_ok(), !["history_search", "dream_all", "score"].contains(a), "{a}");
         }
         assert!(handler("remove", "personal").unwrap_err().to_string().contains("scope \"global\""));
         assert_eq!(handler("reach", "global").unwrap().0, "GlobalMemoryReach");

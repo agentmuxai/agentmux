@@ -11,6 +11,7 @@
 use rusqlite::params;
 
 use super::dreams::{state as dstate, verdict};
+use super::pollination_offers::state as ostate;
 use super::store::Store;
 use super::StoreError;
 
@@ -40,9 +41,24 @@ pub(crate) const SCHEMA: &str = "
     );
     CREATE INDEX IF NOT EXISTS idx_ids_dream_snapshots_day ON db_dream_snapshots(day);";
 
+/// The score's columns (SPEC_MEMORY_SCORE §9): a day taken before them reads as zero characters, which is no score.
+const COLUMNS: [&str; 11] = [
+    "ALTER TABLE db_dream_snapshots ADD COLUMN score_chars INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE db_dream_snapshots ADD COLUMN lost_replaced INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE db_dream_snapshots ADD COLUMN lost_repeated INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE db_dream_snapshots ADD COLUMN lost_too_long INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE db_dream_snapshots ADD COLUMN lost_unlisted INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE db_dream_snapshots ADD COLUMN held_twice INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE db_dream_snapshots ADD COLUMN offers_made INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE db_dream_snapshots ADD COLUMN offers_accepted INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE db_dream_snapshots ADD COLUMN offers_merged INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE db_dream_snapshots ADD COLUMN offers_declined INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE db_dream_snapshots ADD COLUMN offers_expired INTEGER NOT NULL DEFAULT 0",
+];
+
 pub(crate) fn apply_schema(conn: &rusqlite::Connection) -> Result<(), StoreError> {
     conn.execute_batch(SCHEMA)?;
-    Ok(())
+    super::migrations::apply_additive_columns(conn, COLUMNS)
 }
 
 /// One agent's day.
@@ -66,6 +82,30 @@ pub struct Snapshot {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub taken_at_ms: i64,
+    /// The characters of the notes, and what of them can't be used, by reason (`memory::dream_score`).
+    pub score_chars: i64,
+    pub lost_replaced: i64,
+    pub lost_repeated: i64,
+    pub lost_too_long: i64,
+    pub lost_unlisted: i64,
+    /// Characters another agent's memory has too.
+    pub held_twice: i64,
+    /// Offers this agent made that day, and what became of its offers that day.
+    pub offers_made: i64,
+    pub offers_accepted: i64,
+    pub offers_merged: i64,
+    pub offers_declined: i64,
+    pub offers_expired: i64,
+}
+
+/// What one agent's offers came to in a span of time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OfferStats {
+    pub made: i64,
+    pub accepted: i64,
+    pub merged: i64,
+    pub declined: i64,
+    pub expired: i64,
 }
 
 /// What the passes queued in a span of time came to, for one agent.
@@ -88,12 +128,17 @@ impl Store {
         conn.execute(
             "INSERT OR REPLACE INTO db_dream_snapshots
                (agent_id, day, notes, bytes, est_tokens, dup_within, dup_across, stale, refused_ops,
-                passes_applied, passes_partly, passes_refused, passes_held, passes_failed, input_tokens, output_tokens, taken_at_ms)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+                passes_applied, passes_partly, passes_refused, passes_held, passes_failed, input_tokens, output_tokens, taken_at_ms,
+                score_chars, lost_replaced, lost_repeated, lost_too_long, lost_unlisted, held_twice,
+                offers_made, offers_accepted, offers_merged, offers_declined, offers_expired)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,
+                     ?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)",
             params![
                 s.agent_id, s.day, s.notes, s.bytes, s.est_tokens, s.dup_within, s.dup_across, s.stale, s.refused_ops,
                 s.passes_applied, s.passes_partly, s.passes_refused, s.passes_held, s.passes_failed, s.input_tokens,
-                s.output_tokens, s.taken_at_ms,
+                s.output_tokens, s.taken_at_ms, s.score_chars, s.lost_replaced, s.lost_repeated, s.lost_too_long,
+                s.lost_unlisted, s.held_twice, s.offers_made, s.offers_accepted, s.offers_merged, s.offers_declined,
+                s.offers_expired,
             ],
         )?;
         Ok(())
@@ -110,7 +155,9 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT agent_id, day, notes, bytes, est_tokens, dup_within, dup_across, stale, refused_ops,
-                    passes_applied, passes_partly, passes_refused, passes_held, passes_failed, input_tokens, output_tokens, taken_at_ms
+                    passes_applied, passes_partly, passes_refused, passes_held, passes_failed, input_tokens, output_tokens, taken_at_ms,
+                    score_chars, lost_replaced, lost_repeated, lost_too_long, lost_unlisted, held_twice,
+                    offers_made, offers_accepted, offers_merged, offers_declined, offers_expired
              FROM db_dream_snapshots WHERE day >= ?1 ORDER BY day, agent_id",
         )?;
         let rows = stmt
@@ -133,6 +180,17 @@ impl Store {
                     input_tokens: r.get(14)?,
                     output_tokens: r.get(15)?,
                     taken_at_ms: r.get(16)?,
+                    score_chars: r.get(17)?,
+                    lost_replaced: r.get(18)?,
+                    lost_repeated: r.get(19)?,
+                    lost_too_long: r.get(20)?,
+                    lost_unlisted: r.get(21)?,
+                    held_twice: r.get(22)?,
+                    offers_made: r.get(23)?,
+                    offers_accepted: r.get(24)?,
+                    offers_merged: r.get(25)?,
+                    offers_declined: r.get(26)?,
+                    offers_expired: r.get(27)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -143,6 +201,38 @@ impl Store {
     pub fn snapshots_prune_before(&self, day: i64) -> Result<usize, StoreError> {
         let conn = self.conn.lock().unwrap();
         Ok(conn.execute("DELETE FROM db_dream_snapshots WHERE day < ?1", params![day])?)
+    }
+
+    /// What each agent's offers came to in `[from_ms, to_ms)`: made by when they were placed, the rest by when they
+    /// were decided. Agents with neither are not listed.
+    pub fn offer_stats(&self, from_ms: i64, to_ms: i64) -> Result<Vec<(String, OfferStats)>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stats: std::collections::BTreeMap<String, OfferStats> = std::collections::BTreeMap::new();
+        let mut made = conn.prepare(
+            "SELECT source_agent, COUNT(*) FROM db_pollination_offers WHERE created_at_ms >= ?1 AND created_at_ms < ?2
+             GROUP BY source_agent",
+        )?;
+        for row in made.query_map(params![from_ms, to_ms], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+            let (agent, n) = row?;
+            stats.entry(agent).or_default().made += n;
+        }
+        let mut decided = conn.prepare(
+            "SELECT source_agent, state, COUNT(*) FROM db_pollination_offers WHERE decided_at_ms >= ?1 AND decided_at_ms < ?2
+             GROUP BY source_agent, state",
+        )?;
+        let rows = decided.query_map(params![from_ms, to_ms], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
+        for row in rows {
+            let (agent, st, n) = row?;
+            let s = stats.entry(agent).or_default();
+            match st.as_str() {
+                ostate::ACCEPTED => s.accepted += n,
+                ostate::MERGED => s.merged += n,
+                ostate::DECLINED => s.declined += n,
+                ostate::EXPIRED => s.expired += n,
+                _ => {}
+            }
+        }
+        Ok(stats.into_iter().collect())
     }
 
     /// What each agent's personal passes queued in `[from_ms, to_ms)` came to: by how they ended, the operations a check

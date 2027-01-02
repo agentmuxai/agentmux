@@ -53,6 +53,23 @@ pub(super) async fn handle_agent_memory_list(
 }
 
 #[derive(serde::Deserialize)]
+pub(super) struct AgentMemoryScoreQuery {
+    pub(super) agent_id: String,
+}
+
+/// `GET /api/v1/agent/memory/score?agent_id=<slug>` — the caller's own memory score. The token proves the caller.
+pub(super) async fn handle_agent_memory_score(
+    State(state): State<AppState>,
+    caller: Option<Extension<caller::Caller>>,
+    Query(q): Query<AgentMemoryScoreQuery>,
+) -> impl IntoResponse {
+    if let Err(e) = actor::require_token(&state, caller.as_deref(), actor::ActorSite::MemoryScore, &q.agent_id) {
+        return app_api_response::<()>(Err(e));
+    }
+    app_api_response(app_api::memory_score_impl(&state, app_api::SelfOwner::of(caller.as_deref(), &q.agent_id, "m4c.memory_owner_by_name")))
+}
+
+#[derive(serde::Deserialize)]
 pub(super) struct AgentMemoryReadQuery {
     pub(super) agent_id: String,
     pub(super) filename: String,
