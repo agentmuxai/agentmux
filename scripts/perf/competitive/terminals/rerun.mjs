@@ -4,8 +4,9 @@
 // One command per computer for the repeat after a release: the like-for-like rows (first typed letter, memory with 1 and 5
 // terminals, idle processor use, printing), then one line per row with the change since the last time.
 //
-//   node rerun.mjs --out <new folder> --last <folder of the last time> --host <name> --agentmux P [--wave P] [--warp P]
+//   node rerun.mjs --out <new folder> [--last <folder of the last time>] --host <name> --agentmux P [--wave P] [--warp P]
 //
+// Give each app as a copy of its own, never the one somebody works in.
 // Only the apps given are run; each takes about 25 minutes. A run already in <out>/runs is kept, so a stopped command can be
 // started again. The options of compare.mjs can be added and win over the defaults here.
 
@@ -69,8 +70,8 @@ const readRuns = (folder) => {
 
 function main(args) {
     const value = (name) => args[args.indexOf(name) + 1];
-    for (const needed of ["--out", "--last"]) if (!args.includes(needed)) throw new Error(`${needed} is required`);
-    const last = readRuns(value("--last")); // before the long part: a wrong folder must not cost an hour
+    if (!args.includes("--out")) throw new Error("--out is required");
+    const last = args.includes("--last") ? readRuns(value("--last")) : []; // before the long part: a wrong folder must not cost an hour
     const lean = ["--warm", "5", "--print", "3", "--memory", "3", "--idle-seconds", "60", "--rows", "like"];
     const compare = fileURLToPath(new URL("./compare.mjs", import.meta.url));
     execFileSync(process.execPath, [compare, "all", ...lean, ...args], { stdio: "inherit" });

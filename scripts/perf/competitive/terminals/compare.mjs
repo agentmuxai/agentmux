@@ -92,12 +92,22 @@ async function quiet(limit = 12) {
     return b;
 }
 
+const norm = (x) => String(x ?? "").replace(/\\/g, "/").toLowerCase();
+const runningFrom = async (folder) => (await driver.processSnapshot()).filter((m) => norm(m.exe).startsWith(`${norm(folder)}/`));
+
+/** A copy running before the first run may be the one a person works in: `start` would end it as a leftover of our own. */
+async function refuseRunning() {
+    if (OS === "linux") return;
+    for (const p of products) {
+        if ((await runningFrom(p.folder)).length) throw new Error(`${p.name} is already running from ${p.folder}: give a copy of its own, or close it`);
+    }
+}
+
 /** Starts a product, watched from before the start. `port` opens its page for setting the scene, never in a measured start. */
 async function start(p, { port = null, picture = true } = {}) {
     for (const d of p.folders ?? p.data) if (p.id !== "warp") mkdirSync(d, { recursive: true });
     // A copy left from before would lend this start its window.
-    const norm = (x) => String(x ?? "").replace(/\\/g, "/").toLowerCase();
-    const old = OS === "linux" ? [] : (await driver.processSnapshot()).filter((m) => norm(m.exe).startsWith(`${norm(p.folder)}/`));
+    const old = OS === "linux" ? [] : await runningFrom(p.folder);
     if (old.length) { log(`${p.id}: ${old.length} process(es) left from before were ended`); await driver.terminate(old.map((m) => m.pid)); await sleep(3000); }
     const watch = picture ? new Watch(OS) : null;
     if (watch) {
@@ -397,6 +407,7 @@ function tables() {
 }
 
 const what = process.argv[2];
+if (what !== "tables") await refuseRunning();
 if (what === "first") await first();
 else if (what === "all") await all();
 else if (what === "scene") await scene(Number(opts.n));
