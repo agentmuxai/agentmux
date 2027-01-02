@@ -193,8 +193,10 @@ function registerOpenCommands(): void {
         icon: "users",
         execute: (opts) => openPane({ meta: { view: "people" } }, opts?.forceNew),
     });
+    // Open Tower makes a new pane every time, so this one is only for a key binding saved against it.
     commandRegistry.register({
         id: "new:tower",
+        hidden: true,
         get label() { return t(towerLabelKey("cmd.new.tower")); },
         category: "Open",
         icon: "tower-observation",

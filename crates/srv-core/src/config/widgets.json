@@ -91,7 +91,6 @@
         }
     },
     "defwidget@tower": {
-        "singleton": true,
         "display:order": 18,
         "display:pinned": false,
         "icon": "tower-observation",

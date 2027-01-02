@@ -29,7 +29,6 @@ export const BUILTIN_SINGLETON_VIEWS: ReadonlySet<string> = new Set([
     "settings",
     "swarm",
     "toolchain",
-    "tower",
     "vault",
 ]);
 

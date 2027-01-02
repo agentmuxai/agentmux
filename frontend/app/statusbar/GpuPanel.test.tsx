@@ -105,9 +105,11 @@ describe("the GPU panel", () => {
         expect(container.querySelectorAll("button.gpu-process").length).toBe(1);
         fireEvent.click(container.querySelector(".gpu-process-own")!);
         expect(onClose).toHaveBeenCalled();
-        expect(h.openPane).toHaveBeenCalledWith({
-            meta: { view: "tower", "tower:view": "processes", "tower:only": "agentmux" },
-        });
+        expect(h.openPane).toHaveBeenCalledWith(
+            { meta: { view: "tower", "tower:view": "processes", "tower:only": "agentmux" } },
+            false,
+            { reuseOpen: true }
+        );
     });
 
     it("says what the counters said when there is no adapter to show", async () => {

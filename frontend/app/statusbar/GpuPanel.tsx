@@ -28,7 +28,8 @@ interface GpuPanelProps {
 function openTower(): void {
     // Tower's own keys are not in the typed meta: it reads them as it does a restored pane's.
     const meta: Record<string, unknown> = { view: "tower", "tower:view": "processes", "tower:only": "agentmux" };
-    void openPane({ meta: meta as BlockDef["meta"] });
+    // Tower opens a new pane from the bar, but this click brings back an open one.
+    void openPane({ meta: meta as BlockDef["meta"] }, false, { reuseOpen: true });
 }
 
 export const GpuPanel = (props: GpuPanelProps): JSX.Element => {
