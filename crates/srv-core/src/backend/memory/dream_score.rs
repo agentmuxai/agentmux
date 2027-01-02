@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use serde::Serialize;
 
 use super::dream_index::{is_conflict_copy, is_index, named};
-use super::dream_metrics::{shingles_of, Note};
+use super::dream_metrics::{runs_of, Note};
 use super::dream_prompt::INDEX_NAME;
 use super::fit::FILE_CAP_CHARS;
 
@@ -122,7 +122,7 @@ pub fn score_notes(notes: &[Note]) -> Vec<NoteScore> {
                 // Not added to `older`: a copy must not make the note it copies count as repeated.
                 lost.replaced = chars;
             } else {
-                if let Some(mine) = shingles_of(&n.text) {
+                if let Some(mine) = runs_of(&n.text) {
                     let had = mine.iter().filter(|s| older.contains(s)).count() as u64;
                     lost.repeated = chars * had / mine.len() as u64;
                     older.extend(mine);
@@ -149,10 +149,10 @@ pub fn tally(notes: &[NoteScore]) -> Tally {
 
 /// For each memory, how many of its characters another memory has too, by five-word runs.
 pub fn held_twice(memories: &[Vec<Note>]) -> Vec<u64> {
-    let prints: Vec<Vec<(u64, HashSet<u64>)>> = memories
+    let prints: Vec<Vec<(u64, Vec<u64>)>> = memories
         .iter()
         .map(|notes| {
-            notes.iter().filter(|n| !is_index(&n.name)).filter_map(|n| Some((n.text.chars().count() as u64, shingles_of(&n.text)?))).collect()
+            notes.iter().filter(|n| !is_index(&n.name)).filter_map(|n| Some((n.text.chars().count() as u64, runs_of(&n.text)?))).collect()
         })
         .collect();
     // The one memory that has a shingle, or `None` once a second one has it.

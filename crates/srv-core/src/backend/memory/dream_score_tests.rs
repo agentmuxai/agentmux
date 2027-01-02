@@ -120,3 +120,14 @@ fn a_report_names_the_notes_behind_each_reason_the_costliest_first() {
     let names: Vec<&str> = r.reasons[0].notes.iter().map(|n| n.name.as_str()).collect();
     assert_eq!((r.reasons[0].reason, names), ("too_long", vec!["big.md", "mid.md"]));
 }
+
+#[test]
+fn a_passage_written_over_and_over_counts_as_often_as_it_is_written() {
+    let passage = "alpha beta gamma delta epsilon ";
+    let own: String = (0..30).map(|i| format!("own{i} ")).collect();
+    let log = format!("{}{own}", passage.repeat(100));
+    let scores = score_notes(&[note("old.md", passage.repeat(20), 1), note("log.md", log.clone(), 2)]);
+    let lost = scores.iter().find(|n| n.name == "log.md").expect("log.md").lost;
+    // 496 of its 526 runs are in the older note; by distinct runs it would be a small share.
+    assert_eq!(lost.repeated, log.len() as u64 * 496 / 526);
+}

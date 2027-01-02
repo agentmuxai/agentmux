@@ -83,22 +83,32 @@ pub struct Print {
 
 /// The print of a note's text, or `None` for a note with no words after its frontmatter (an empty note is nobody's twin).
 pub fn print_of(text: &str) -> Option<Print> {
-    let words: Vec<String> = body_of(text).split_whitespace().map(str::to_lowercase).collect();
+    let words = folded(text);
     if words.is_empty() {
         return None;
     }
     let exact = hash_of(&words.join(" "));
-    let shingles = if words.len() < SHINGLE_WORDS {
-        HashSet::from([exact])
-    } else {
-        words.windows(SHINGLE_WORDS).map(|w| hash_of(&w.join(" "))).collect()
-    };
-    Some(Print { exact, shingles })
+    Some(Print { exact, shingles: runs(&words).into_iter().collect() })
 }
 
-/// The five-word runs of a note's text, or `None` for a note with no words.
-pub(super) fn shingles_of(text: &str) -> Option<HashSet<u64>> {
-    print_of(text).map(|p| p.shingles)
+/// The words of a note's body, lower case.
+fn folded(text: &str) -> Vec<String> {
+    body_of(text).split_whitespace().map(str::to_lowercase).collect()
+}
+
+/// Every five-word run, in order and as often as it occurs; fewer words than that are one run.
+fn runs(words: &[String]) -> Vec<u64> {
+    if words.len() < SHINGLE_WORDS {
+        vec![hash_of(&words.join(" "))]
+    } else {
+        words.windows(SHINGLE_WORDS).map(|w| hash_of(&w.join(" "))).collect()
+    }
+}
+
+/// The runs of a note's text, or `None` for a note with no words: for a share of its text, which distinct runs can't give.
+pub(super) fn runs_of(text: &str) -> Option<Vec<u64>> {
+    let words = folded(text);
+    (!words.is_empty()).then(|| runs(&words))
 }
 
 /// Whether a note has a twin in its own memory, and whether it has one in another's.
