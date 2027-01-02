@@ -14,6 +14,18 @@ import { evaluate, findPage } from "./page.mjs";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const isApp = (p) => /\.app\/?$/.test(p);
 
+/** Warp runs extra shells for a while after a start or a split: the number that counts is one that has held for a few counts. */
+async function settled(run, shells) {
+    let n = await shells(run);
+    for (let i = 0, held = 0; i < 60 && held < 5; i++) {
+        await sleep(1000);
+        const now = await shells(run);
+        held = now === n ? held + 1 : 0;
+        n = now;
+    }
+    return n;
+}
+
 /** Runs in Wave's page: answers the welcome with its defaults, then leaves `n` terminals and nothing else (`n` 0 leaves the layout alone). */
 const waveScene = (n) => `(async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -120,16 +132,20 @@ export function productsOn(os, where, work, env = process.env) {
             async scene(n, start, shells) {
                 const run = await start({});
                 await sleep(12000);
-                if (n === 5) for (let i = 0; i < 8 && (await shells(run)) < 5; i++) {
-                    if (!(await run.watch.ask("front", "front"))?.ok) continue;
-                    await run.watch.ask(`combo ${os === "macos" ? "cmd+d" : "ctrl+shift+d"}`, "combo");
-                    await sleep(2500);
-                }
-                if (n === 1) for (let i = 0; i < 8 && (await shells(run)) > 1; i++) {
-                    if (!(await run.watch.ask("front", "front"))?.ok) continue;
-                    await run.watch.ask("key exit", "typed");
-                    await run.watch.ask("enter", "entered");
-                    await sleep(2500);
+                if (n) {
+                    const have = await settled(run, shells);
+                    // one press for each terminal missing or to spare; one that could not be sent is tried again
+                    for (let left = Math.abs(n - have), tries = 0; left > 0 && tries < 8; tries++) {
+                        if (!(await run.watch.ask("front", "front"))?.ok) continue;
+                        if (have < n) await run.watch.ask(`combo ${os === "macos" ? "cmd+d" : "ctrl+shift+d"}`, "combo");
+                        else {
+                            await run.watch.ask("key exit", "typed");
+                            await run.watch.ask("enter", "entered");
+                        }
+                        left--;
+                        await sleep(2500);
+                    }
+                    await settled(run, shells);
                 }
                 await sleep(4000);
                 return { run, blocks: null };
