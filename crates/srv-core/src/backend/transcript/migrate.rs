@@ -509,10 +509,17 @@ impl Build<'_> {
                 let r = run.get_or_insert(Run { old_line: self.old_lines + i as u64, dropped: 0, synthesized: 0 });
                 r.dropped += 1;
             }
+            let mut written = 0;
             while let Some(s) = synth.next_if(|s| s.after == i) {
                 cursor += s.line.len() as i64 + 1;
-                if let Some(r) = run.as_mut() {
-                    r.synthesized += 1;
+                written += 1;
+            }
+            // The run ends with the line written for it. Left open, a thought and the reply right behind it were one
+            // run, and a place in the reply was sent to before the thought.
+            if written > 0 {
+                if let Some(mut r) = run.take() {
+                    r.synthesized += written;
+                    self.runs.push(r);
                 }
             }
         }

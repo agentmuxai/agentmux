@@ -27,7 +27,7 @@ vi.mock("@/app/store/domain-store", () => ({
 }));
 
 import type { AgentPaneModel } from "@/app/store/agent-pane-model";
-import { catchUpOnReconnect, createToolOutputNoter, startSharedZonePoll } from "./stream-side-channels";
+import { catchUpOnReconnect, createToolOutputNoter, readTranscriptToEnd, startSharedZonePoll } from "./stream-side-channels";
 
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
@@ -171,5 +171,26 @@ describe("catchUpOnReconnect", () => {
         expect(order).toEqual(["handed on", "count used"]);
         stop();
         expect(reconnects).toEqual([]);
+    });
+});
+
+describe("readTranscriptToEnd", () => {
+    it("reads up to the end, waits a few seconds at most, and does nothing for a pane that is gone", async () => {
+        let done = () => {};
+        const catchUp = vi.fn(() => new Promise<void>((resolve) => (done = resolve)));
+        const stop = catchUpOnReconnect("blk", "output", { catchUp }, () => {});
+        let ended = 0;
+        void readTranscriptToEnd("blk").then(() => ended++);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(ended).toBe(0);
+        done();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(ended).toBe(1);
+        void readTranscriptToEnd("blk").then(() => ended++);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(ended).toBe(2);
+        stop();
+        await readTranscriptToEnd("blk");
+        expect(catchUp).toHaveBeenCalledTimes(2);
     });
 });

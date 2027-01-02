@@ -47,10 +47,11 @@ vi.mock("@/app/store/rpc-api", () => ({
             const lines = req.archive_zone ? (disk.zones[req.archive_zone] ?? []) : disk.lines;
             return { count: lines.length, stream: disk.stream, gen: disk.gen };
         }),
-        BlockfileReadRangeCommand: vi.fn(async (_c: unknown, req: { offset: number; limit: number; archive_zone?: string }, opts: { timeout: number }) => {
+        BlockfileReadRangeCommand: vi.fn(async (_c: unknown, req: { offset: number; limit: number; archive_zone?: string; expect_gen?: string }, opts: { timeout: number }) => {
             log(`range(${fmt({ offset: req.offset, limit: req.limit, archive_zone: req.archive_zone })}, timeout ${opts.timeout})`);
             await held("range");
             if (fail.range) throw new Error("range failed");
+            if (req.expect_gen && req.expect_gen !== disk.gen) return { lines: [], total: 0, stream: disk.stream, gen: disk.gen, gen_mismatch: true };
             const lines = req.archive_zone ? (disk.zones[req.archive_zone] ?? []) : disk.lines;
             return { lines: lines.slice(req.offset, req.offset + req.limit), total: lines.length, stream: disk.stream, gen: disk.gen };
         }),
@@ -579,6 +580,7 @@ describe("AgentHistoryView races", () => {
         const r = mount({ startAt: at, onStartAtApplied: () => log("onStartAtApplied()") });
         await flush();
         log("> an append from another generation");
+        Object.assign(disk, { gen: "g2", lines: [text("from g2")] });
         subject.next({
             fileop: "append",
             data64: btoa(text("from g2") + "\n"),

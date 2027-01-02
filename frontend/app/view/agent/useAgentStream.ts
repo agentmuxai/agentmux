@@ -221,7 +221,7 @@ function transcriptRangeReader(blockId: string, remote: RemotePaneSource | undef
             { block_id: blockId, filename: OutputFileName, offset, limit, expect_gen: expectGen },
             { timeout: 15_000 },
         );
-        return { lines: resp?.lines ?? [], stream: resp?.stream, gen: resp?.gen, genMismatch: resp?.gen_mismatch };
+        return { lines: resp?.lines ?? [], stream: resp?.stream, gen: resp?.gen, genMismatch: resp?.gen_mismatch, offset: resp?.offset };
     };
 }
 

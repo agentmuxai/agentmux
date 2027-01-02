@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const moveHere = vi.hoisted(() => vi.fn());
 const closeHolderPane = vi.hoisted(() => vi.fn());
 const sendRefused = vi.hoisted(() => vi.fn());
+const readToEnd = vi.hoisted(() => vi.fn());
+vi.mock("../stream-side-channels", () => ({ readTranscriptToEnd: readToEnd }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { AgentMoveHereCommand: moveHere } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/util/reveal-block", () => ({ revealBlock: vi.fn() }));
@@ -93,6 +95,23 @@ describe("Move here", () => {
         moved({ from_block: "blk-old" });
         await move;
         expect([atSend, working(), a.model.state.currentTool]).toEqual([false, false, null]);
+    });
+
+    // The old turn can end by itself while srv waits for it. This pane reads that end by a poll, or with its own first line.
+    it.each([["a good end", false], ["an error", true]])("keeps its own new turn running when the turn there ended with %s", async (_, failed) => {
+        moveHere.mockResolvedValue({ from_block: "blk-old" });
+        const a = actions();
+        let read = false;
+        const readTheEndThere = () => {
+            if (!read) a.model.dispatchPane({ type: "TurnEnd", stats: null, ...(failed ? { failed: true } : {}) });
+            read = true;
+        };
+        readToEnd.mockImplementation(async () => readTheEndThere());
+        sendRefused.mockImplementation(async () => a.model.dispatchPane({ type: "TurnStart", at: Date.now() }));
+        await a.onMoveHere();
+        readTheEndThere();
+        expect(readToEnd).toHaveBeenCalledWith("blk-me");
+        expect(workingFromPhase(a.model.state.turnPhase)).toBe(true);
     });
 
     it("leaves a turn that has started in this pane meanwhile running", async () => {

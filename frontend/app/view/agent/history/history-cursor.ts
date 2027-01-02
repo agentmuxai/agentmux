@@ -33,6 +33,7 @@ export function createHistoryCursor(p: {
                 stream: resp?.stream,
                 gen: resp?.gen,
                 genMismatch: resp?.gen_mismatch,
+                offset: resp?.offset,
             };
         },
         log: (message, level) => {

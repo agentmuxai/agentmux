@@ -14,6 +14,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { revealBlock } from "@/app/util/reveal-block";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
+import { readTranscriptToEnd } from "../stream-side-channels";
 import { closeHolderAfterMove, closeHolderPane } from "./open-here";
 import { refusedSendOf, sendRefused } from "./refused-send";
 
@@ -44,6 +45,8 @@ export function openInOtherPaneActions(opts: {
             opts.log("agent", "Move here — asking the other pane to let this agent go");
             const r = await RpcApi.AgentMoveHereCommand(TabRpcClient, { block_id: opts.blockId }, { timeout: MOVE_HERE_TIMEOUT_MS });
             opts.log("agent", r.from_block ? `Move here — released by ${r.from_block}` : "Move here — nobody else was running it");
+            // The end of the turn there, read after the message is sent, would end this pane's own turn.
+            if (r.from_block) await readTranscriptToEnd(opts.blockId);
             otherPanesTurnIsOver(opts.model);
             // Opened here from the picker: the pane that held the agent is not wanted any more.
             if (closeHolderAfterMove(opts.blockId) && r.from_block) {
