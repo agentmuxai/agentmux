@@ -20,10 +20,8 @@ name: CI — nightly cross-platform build + test
 # only LARGER runners are billed — invariant CI-1). Run on demand via the
 # Actions tab.
 #
-# --test-threads=1: accumulated test-isolation flakes (process-shared in-memory
-# FileStore, a focus-flag global) flake under parallel runs; serial is
-# deterministic. Follow-up to fix isolation + drop this (SPEC_CI_TEST_RUNNER §6.4).
-# The Linux test leg runs that way; macOS and Windows run nextest, one process per test.
+# Every test leg runs nextest, one process per test, as pull requests and releases do. No job runs the workspace in one
+# process: the release waits for the Linux leg, and state shared between tests must not block one.
 
 on:
   schedule:
@@ -72,7 +70,7 @@ jobs:
         # The macOS and Windows test legs are two legs each, split by crate group so that each one's compile fits its
         # step's cap (see the compile steps below): `srv` builds and runs agentmux-srv-core and agentmux-srv, whose test
         # binaries are the wall; `rest` builds and runs everything else. They run in parallel, on their own runner,
-        # with their own cache (macOS; Windows keeps none). The Linux test leg is one `cargo test --workspace`.
+        # with their own cache (macOS; Windows keeps none). The Linux test leg is one nextest run of the whole workspace.
         # macOS: 12-10, the workspace phase was still compiling srv when the single step was cut at 240 minutes.
         # Windows: one `cargo test --workspace` leg reached its 150 minutes (102 to 106 of compile, about 48 of tests
         # run one after another) and was cut with no test failing, three of four runs on 12-26.
@@ -319,26 +317,14 @@ jobs:
         if: matrix.mode == 'release'
         run: cargo build --release --workspace
 
-      # Serial (--test-threads=1) for determinism; see note above. It is also the only run of the tests in one process:
-      # pull requests and releases run one process per test, so the release skill (step 4a) reads this job before a release.
-      # --no-fail-fast: every test binary runs and every failure is listed.
-      # Without it cargo stops at the first failing binary, and on macOS one
-      # failing remote test kept srv's whole suite from running for six nights.
-      #
-      # One rustc at a time (CARGO_BUILD_JOBS=1): the server core's unit test binary alone takes most of the runner's
-      # memory, so no second one fits beside it (the Linux nightly of 12-25 died compiling with three at once).
-      # Everything is built in one call with the run's own selection, so nothing is compiled twice: cargo resolves
-      # features per call, and a call that names one crate builds the server core with other features than the
-      # workspace run, which then builds it again. A [resources] line every 5 seconds (memory, swap, free disk, biggest
-      # process) goes to the log, so if a runner still goes the log says why.
-      #
-      # The macOS leg's steps are cut before the job is, so the cache is saved. A job that reaches its own timeout is cancelled
-      # in the middle of its cache upload (12-03: the macOS test leg compiled for the whole 240 minutes, the post step sent the
-      # 1 GB cache to 100% and the runner was taken away before it was committed: no cache, and the next night builds from
-      # nothing again). A step that times out ends alone and the job goes on to its post steps with the minutes left. 170 and
-      # 25 leave 45 minutes of the 240 for the upload (about 10) and the rest of the job. A cold leg gets further each night.
-      # scripts/workflow-nightly-cache-save.test.mjs keeps the sum under the job's limit.
-      - name: cargo test --workspace
+      # The release gate (check 7) waits for this job. One rustc at a time (CARGO_BUILD_JOBS=1): the server core's test
+      # binary takes most of the runner's memory. The [resources] lines say why if a runner goes.
+      # `test-authfile` is on for the whole run, so agentmux-cef needs no step of its own here.
+      # nextest runs no doctests, so they follow, with the same features.
+      - name: Install cargo-nextest (Linux)
+        if: matrix.mode == 'test' && matrix.os == 'ubuntu-latest'
+        uses: taiki-e/install-action@nextest
+      - name: cargo nextest (Linux, the whole workspace)
         if: matrix.mode == 'test' && matrix.os == 'ubuntu-latest'
         timeout-minutes: 150
         shell: bash
@@ -351,8 +337,11 @@ jobs:
           done) &
           monitor=$!
           trap 'kill $monitor 2>/dev/null' EXIT
-          cargo test --workspace --no-run
-          cargo test --workspace --no-fail-fast -- --test-threads=1
+          cargo nextest run --no-run --workspace --features agentmux-cef/test-authfile
+          status=0
+          cargo nextest run --workspace --features agentmux-cef/test-authfile --no-fail-fast --profile ci || status=$?
+          cargo test --doc --workspace --features agentmux-cef/test-authfile || status=$?
+          exit $status
 
       # macOS and Windows: the compile and the run are two steps, and the run is nextest (as the PR lane's is), not
       # `cargo test`. Windows keeps no cache, so there a compile cut at its limit means the build itself is too slow.
@@ -462,16 +451,15 @@ jobs:
       # count, and every one of them passed the Windows leg because the code
       # was never compiled. Review caught them; CI could not have.
       #
-      # On Linux and macOS the CEF build is already paid for by the steps above, so this is
-      # near-zero marginal cost, and nightly is the lane that owns
-      # agentmux-cef coverage. On Windows this step is where the crate is built.
+      # On macOS the CEF build is already paid for by the steps above; on Windows this step is where the crate is built.
+      # Linux runs these tests in its nextest step.
       #
       # A separate suite, so it runs even when the workspace step above failed.
-      # On macOS and Windows it runs on the `rest` leg only. On macOS it does not run after a compile that
+      # It runs on the `rest` leg only. On macOS it does not run after a compile that
       # failed or was cut: the cold build of the CEF crates would take its whole limit, and the time is what the cache
       # upload needs.
       - name: cargo test -p agentmux-cef --features test-authfile
-        if: ${{ !cancelled() && matrix.mode == 'test' && matrix.group != 'srv' && !(matrix.os == 'macos-latest' && steps.compile-rest.outcome == 'failure') }}
+        if: ${{ !cancelled() && matrix.mode == 'test' && matrix.os != 'ubuntu-latest' && matrix.group != 'srv' && !(matrix.os == 'macos-latest' && steps.compile-rest.outcome == 'failure') }}
         timeout-minutes: ${{ matrix.os == 'macos-latest' && 25 || 60 }}
         shell: bash
         run: |
@@ -490,9 +478,8 @@ jobs:
       # agentmux-srv, which this job already has, so it belongs here rather
       # than in the `gates` job. Ubuntu only: the generated output is
       # platform-independent (.gitattributes normalizes to LF). The
-      # `cargo test --workspace` above already ran the export tests, so
-      # --check-only only checks the result instead of relinking srv's test
-      # binary for a second run.
+      # nextest run above already ran the export tests, so --check-only only
+      # checks the result.
       #
       # Ubuntu-only is only sound because the ubuntu leg BLOCKS — see the
       # `continue-on-error` note on this job. If that is ever loosened back to

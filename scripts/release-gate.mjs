@@ -49,8 +49,8 @@
 //   7. the nightly's Linux test job (`cargo test (ubuntu-latest)` of ci-nightly-build.yml) has passed on the release
 //      commit or on the commit directly under it, which by check 4 differs from it only in what a release changes.
 //      Of the runs on those two commits, the one that finished last decides; a cancelled or skipped one does not count.
-// Why 7: it is the only place the server tests run in one process. Pull requests and the suite of check 6 run one
-// process per test, so a test that depends on what an earlier one left behind shows nowhere else.
+// Why 7: it is the only run before a release of the whole workspace on Linux, agentmux-cef and its authfile tests
+// included; check 6's suite leaves CEF out. Like that suite, it runs one process per test.
 // A release that is refused for it: run ci-nightly-build.yml on the tag, then "Re-run failed jobs".
 //
 // Exits non-zero with every reason on stderr when any check fails: a commit
@@ -64,24 +64,6 @@ export const VERSION_FILES = ["Cargo.lock", "Cargo.toml", "VERSION_HISTORY.md", 
 
 export const NIGHTLY_WORKFLOW = "ci-nightly-build.yml";
 export const NIGHTLY_JOB = "cargo test (ubuntu-latest)";
-export const RELEASE_WORKFLOW = "release.yml";
-export const RELEASE_SUITE_JOB = "Release / Full test suite on the tagged commit (ubuntu-latest)";
-
-// One-release exceptions to check 7: one tag, commit and job each, no wildcards. An entry only counts while the
-// release run's own Linux suite on that commit reads as green. It does not look at which nightly tests failed.
-export const NIGHTLY_EXCEPTIONS = [
-    {
-        tag: "v0.60.105",
-        sha: "52b9287bb21e287a329bcb6ce8f9635bac11d10f",
-        job: NIGHTLY_JOB,
-        tests: [
-            "server::jekt_start::tests::from_the_cloud_a_signed_review_notice_starts_the_agent",
-            "server::jekt_start::tests::from_the_cloud_an_own_message_a_row_cannot_hold_whole_wakes_the_agent_and_waits_at_the_relay",
-        ],
-        reason: "run in one process, these two tests share a start limit with the tests before them and wait longer than they watch; the release's own suite passed on this commit",
-        fix: "#11977",
-    },
-];
 
 const TAG_RE = /^v(\d+\.\d+\.\d+)$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
@@ -120,9 +102,8 @@ export const JOB_RESULTS = ["success", "failure", "cancelled", "skipped"];
  * With `requireNightly`, `nightlyJobs` is what readNightlyJobs() found, or `undefined` when it could not be read.
  * Returns { ok, version, reasons }.
  */
-export function evaluateGate({ refType, refName, sha, commit, versions, pushRun, suiteResult, suiteCheckedLater, requireNightly, nightlyJobs, suiteJobs, exceptions = NIGHTLY_EXCEPTIONS }) {
+export function evaluateGate({ refType, refName, sha, commit, versions, pushRun, suiteResult, suiteCheckedLater, requireNightly, nightlyJobs }) {
     const reasons = [];
-    let exception = null;
     const tag = TAG_RE.exec(refName ?? "");
     if (refType !== "tag") reasons.push(`the run is for a ${refType || "unknown"} ref, not a tag`);
     if (!tag) reasons.push(`'${refName}' is not a tag named vMAJOR.MINOR.PATCH`);
@@ -171,25 +152,9 @@ export function evaluateGate({ refType, refName, sha, commit, versions, pushRun,
     }
     if (requireNightly) {
         const reason = nightlyReason(nightlyJobs);
-        if (reason) exception = nightlyException({ tag: refName, sha, nightlyJobs, suiteJobs, exceptions });
-        if (reason && !exception) reasons.push(reason);
+        if (reason) reasons.push(reason);
     }
-    return { ok: reasons.length === 0, version, reasons, ...(exception && { exception }) };
-}
-
-const lastFinished = (jobs) =>
-    jobs
-        .filter((j) => j.status === "completed" && !["cancelled", "skipped"].includes(j.conclusion))
-        .sort((a, b) => String(a.completedAt).localeCompare(String(b.completedAt)))
-        .at(-1);
-
-/** The entry that excuses a red nightly job for this tag and commit, or null. Anything unread refuses. */
-export function nightlyException({ tag, sha, nightlyJobs, suiteJobs, exceptions = NIGHTLY_EXCEPTIONS }) {
-    const entry = exceptions.find((e) => e.tag === tag && e.sha === sha && e.job === NIGHTLY_JOB);
-    if (!entry || !nightlyJobs || !suiteJobs) return null;
-    // Only a red result is excused, not a missing one.
-    if (lastFinished(nightlyJobs)?.conclusion !== "failure") return null;
-    return lastFinished(suiteJobs)?.conclusion === "success" ? entry : null;
+    return { ok: reasons.length === 0, version, reasons };
 }
 
 /** Why a commit's push run does not allow a release, or "" when it finished green. */
@@ -208,7 +173,10 @@ export function pushRunReason(pushRun) {
 export function nightlyReason(jobs) {
     const where = `the nightly job '${NIGHTLY_JOB}' on this commit or the one under it`;
     if (jobs === undefined) return `${where} could not be read`;
-    const last = lastFinished(jobs);
+    const finished = jobs
+        .filter((j) => j.status === "completed" && !["cancelled", "skipped"].includes(j.conclusion))
+        .sort((a, b) => String(a.completedAt).localeCompare(String(b.completedAt)));
+    const last = finished[finished.length - 1];
     if (last?.conclusion === "success") return "";
     const fix = `run ${NIGHTLY_WORKFLOW} on the tag, then "Re-run failed jobs"`;
     if (!last) return `${where} has no finished result: ${fix} once it is green`;
@@ -294,18 +262,6 @@ export function readNightlyJobs(repo, shas, read = readActions) {
     return jobs;
 }
 
-/** The release run's own Linux suite job on `sha`, in every run and attempt for `tag`. */
-export function readSuiteJobs(repo, tag, sha, read = readActions) {
-    const jobs = [];
-    const runs = read(`repos/${repo}/actions/workflows/${RELEASE_WORKFLOW}/runs?head_sha=${sha}&per_page=30`).workflow_runs;
-    for (const run of runs.filter((r) => r.head_sha === sha && r.head_branch === tag)) {
-        for (const j of read(`repos/${repo}/actions/runs/${run.id}/jobs?filter=all&per_page=100`).jobs) {
-            if (j.name === RELEASE_SUITE_JOB) jobs.push({ status: j.status, conclusion: j.conclusion, completedAt: j.completed_at });
-        }
-    }
-    return jobs;
-}
-
 /**
  * `--suite-proof <value>` is how a reusable workflow passes what release-core.yml told it, through one input: an empty
  * value is no proof (check 6 is the push run, as for a run outside release-core), `later` is --suite-checked-later,
@@ -357,7 +313,6 @@ export function main(argv) {
     let versions;
     let pushRun; // undefined stays "could not be read", which is refused
     let nightlyJobs; // the same
-    let suiteJobs; // the same; read only when an exception could apply
     if (refType === "tag" && TAG_RE.test(refName ?? "") && SHA_RE.test(sha ?? "")) {
         try {
             commit = readCommit(repo, sha);
@@ -380,27 +335,15 @@ export function main(argv) {
             } catch (e) {
                 console.error(`::warning::could not read the nightly runs: ${e.message.split("\n")[0]}`);
             }
-            if (nightlyReason(nightlyJobs) && NIGHTLY_EXCEPTIONS.some((e) => e.tag === refName && e.sha === sha)) {
-                try {
-                    suiteJobs = readSuiteJobs(repo, refName, sha);
-                } catch (e) {
-                    console.error(`::warning::could not read the release run: ${e.message.split("\n")[0]}`);
-                }
-            }
         }
     }
-    const result = evaluateGate({ refType, refName, sha, commit, versions, pushRun, suiteResult, suiteCheckedLater, requireNightly, nightlyJobs, suiteJobs });
+    const result = evaluateGate({ refType, refName, sha, commit, versions, pushRun, suiteResult, suiteCheckedLater, requireNightly, nightlyJobs });
     if (!result.ok) {
         for (const r of result.reasons) console.error(`::error::release gate: ${r}`);
         console.error(`::error::refusing to build, sign or publish ${refName} at ${sha}`);
         return 1;
     }
     console.log(`release gate: ${refName} at ${sha} is the chore: release commit on main for ${result.version}`);
-    if (result.exception) {
-        const { job, tests, reason, fix } = result.exception;
-        console.log(`::warning::release gate: EXCEPTION USED for check 7: the nightly job '${job}' is red: ${reason}. Fixed by ${fix}.`);
-        for (const t of tests) console.log(`release gate: excused test ${t}`);
-    }
     if (suiteCheckedLater) console.log("release gate: the test suite is checked later, by the jobs that need it");
     if (out) appendFileSync(out, `version=${result.version}\nsha=${sha}\n`);
     return 0;
