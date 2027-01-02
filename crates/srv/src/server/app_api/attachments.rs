@@ -100,7 +100,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         move |req: CommandAttachmentsInfoData, _ctx| {
             let svc = info_svc.clone();
             async move {
-                let all = |items: &Vec<_>| req.ids.iter().all(|id| items.iter().any(|item| &item.id == id));
+                let all = |items: &Vec<crate::backend::rpc_types::AttachmentInfo>| req.ids.iter().all(|id| items.iter().any(|item| &item.id == id));
                 let items = once_carried(|| svc.info(&req.ids), all, crate::backend::old_versions_service::attachments_pending).await;
                 Ok(AttachmentsInfoResult { items })
             }
