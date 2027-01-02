@@ -25,31 +25,29 @@ pub(crate) async fn note_floater(state: &AppState, block_id: &str, tab_id: &str,
     redock_origin::store(state, &[block_id.to_string()], &rec).await;
 }
 
-/// A floating pane's contents: the workspace is marked, or, for one floated before agents' panes were marked, it is one
-/// pane an agent opened or one kept on top, and no window's place was saved for it. Docked panes carry those keys too.
-fn is_floaters(ws: &Workspace, blocks: &[Block], placed: bool) -> bool {
-    let floated = |b: &Block| ["pane:openedbyagent", "pane:floating_ontop"].iter().any(|k| b.meta.get(*k).is_some_and(|v| !v.is_null()));
-    meta_get_bool(&ws.meta, super::pin::FLOATING_WORKSPACE_META, false) || (!placed && matches!(blocks, [one] if floated(one)))
-}
-
 /// An agent's page is its own only while the record says it holds the pane: a Take over drops that.
 fn disposable(block: &Block) -> bool {
     let view = meta_get_string(&block.meta, "view", "");
     NOTHING_OF_THEIRS.contains(&view.as_str()) || (view == "browser" && crate::server::pane_openers::opener_of(&block.oid).is_some())
 }
 
-/// The tab a left-over pane goes to: the one it left, if a window has it or will, else the tab shown in `main`.
-fn home(store: &Store, block: &Block, main: &str, shown: &HashSet<String>) -> Option<(String, String)> {
+/// The tab a left-over pane goes to: the one it left, in its own user workspace, open or not. With that window gone it is
+/// the tab shown in `main`, unless nothing says which user workspace it was and there are others: then none.
+fn home(store: &Store, block: &Block, main: &str, shown: &HashSet<String>, elsewhere: &HashSet<String>) -> Option<(String, String)> {
     let origin = block.meta.get(redock_origin::META_KEY).and_then(|v| serde_json::from_value::<OriginRecord>(v.clone()).ok());
-    if let Some(rec) = origin.filter(|rec| shown.contains(&rec.workspace_id)) {
-        let has_tab = store.get::<Workspace>(&rec.workspace_id).ok().flatten().is_some_and(|ws| ws.tabids.contains(&rec.tab_id));
-        if has_tab && store.get::<Tab>(&rec.tab_id).ok().flatten().is_some() {
-            return Some((rec.tab_id, rec.workspace_id));
+    let left = origin.as_ref().and_then(|rec| store.get::<Workspace>(&rec.workspace_id).ok().flatten());
+    if let (Some(rec), Some(ws)) = (&origin, &left) {
+        if (shown.contains(&ws.oid) || elsewhere.contains(&ws.oid)) && ws.tabids.contains(&rec.tab_id) {
+            return Some((rec.tab_id.clone(), ws.oid.clone()));
         }
     }
-    let ws = store.get::<Workspace>(main).ok().flatten()?;
-    let tab = Some(ws.activetabid).filter(|t| !t.is_empty()).or_else(|| ws.tabids.first().cloned())?;
-    Some((tab, main.to_string()))
+    let to = match left {
+        Some(ws) if elsewhere.contains(&ws.oid) => ws,
+        None if !elsewhere.is_empty() => return None,
+        _ => store.get::<Workspace>(main).ok().flatten()?,
+    };
+    let tab = Some(to.activetabid).filter(|t| !t.is_empty()).or_else(|| to.tabids.first().cloned())?;
+    Some((tab, to.oid))
 }
 
 fn first_leaf(node: LayoutNode) -> Option<LayoutNodeData> {
@@ -85,8 +83,8 @@ async fn dock(state: &AppState, ws_id: &str, tab_id: &str, blocks: &[Block], tar
 
 /// Cold start, after the restore, with `main` the first window's workspace: every floating pane's contents no window
 /// shows goes back into a tab. One already listed as a closed window is old, and goes if nothing in it is the person's.
-/// One that can't be docked, or whose agents are parked, is left as it is. So is a background session, which no screen
-/// shows: those the last run left close by themselves (`browser_session_close`).
+/// Only a workspace marked as a floating pane's is taken for one: a stray row is a smaller fault than a lost window.
+/// A listing with a window's place is one the person closed, and stays. So do parked agents and background sessions.
 pub(crate) async fn settle(state: &AppState, main: &str) {
     let store = &state.mstore;
     let mut shown = super::session_closed::open_workspaces(store);
@@ -106,12 +104,13 @@ pub(crate) async fn settle(state: &AppState, main: &str) {
         let listed = super::session_closed::listed_as(store, &ws.oid);
         let (parked, placed) = listed.unwrap_or_default();
         let background = blocks.iter().any(|b| crate::server::pane_openers::is_background(&b.oid));
-        if background || parked > 0 || !is_floaters(&ws, &blocks, placed) {
+        let floater = meta_get_bool(&ws.meta, super::pin::FLOATING_WORKSPACE_META, false);
+        if !floater || placed || background || parked > 0 {
             continue;
         }
         let goes = blocks.is_empty() || (listed.is_some() && blocks.iter().all(disposable));
         if !goes {
-            let Some(target) = home(store, &blocks[0], main, &shown) else { continue };
+            let Some(target) = home(store, &blocks[0], main, &shown, &elsewhere) else { continue };
             dock(state, &ws.oid, tab_id, &blocks, target).await;
             if !super::window_close::store_block_ids(store, &ws.oid).is_empty() {
                 continue;

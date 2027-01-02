@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use super::{note_floater, settle};
 use crate::backend::obj::{Tab, Window, Workspace};
 use crate::backend::service::WebCallType;
+use crate::backend::storage::user_workspaces::UserWorkspaceRow;
 use crate::server::service::layout_helpers::setup_torn_off_stack_layout;
 use crate::server::service::session_closed::{closed_entries, list_orphaned};
 use crate::server::service::window_create::handle_create_window;
@@ -115,18 +116,16 @@ async fn a_background_session_is_never_brought_onto_the_screen() {
 }
 
 #[tokio::test]
-async fn a_closed_window_of_docked_agent_panes_stays_listed() {
+async fn a_lost_window_with_a_docked_agent_page_is_not_deleted() {
     let state = test_state();
     let (ws, _) = main_window(&state, "main").await;
     let (other, other_tab) = main_window(&state, "window-2").await;
     let mut emptied = state.mstore.get::<Tab>(&other_tab).unwrap().unwrap();
     emptied.blockids.clear();
     state.mstore.update(&mut emptied).unwrap();
-    for _ in 0..2 {
-        let meta = json!({ "view": "browser", "pane:openedbyagent": "a" });
-        crate::server::service::create_block_in_tab(&state, &other_tab, meta, "test").await.unwrap();
-    }
-    assert_eq!(state.mstore.get::<Tab>(&other_tab).unwrap().unwrap().blockids.len(), 2);
+    let meta = json!({ "view": "browser", "pane:openedbyagent": "a" });
+    let page = crate::server::service::create_block_in_tab(&state, &other_tab, meta, "test").await.unwrap();
+    crate::server::pane_openers::record(&page, "a", false);
     let mut client = state.mstore.get_all::<crate::backend::obj::Client>().unwrap().remove(0);
     client.windowids.retain(|id| state.mstore.get::<Window>(id).unwrap().is_some_and(|w| w.workspaceid != other));
     state.mstore.update(&mut client).unwrap();
@@ -134,7 +133,7 @@ async fn a_closed_window_of_docked_agent_panes_stays_listed() {
 
     settle(&state, &ws).await;
 
-    assert!(listed(&state, &other));
+    assert!(in_tab(&state, &other_tab, &page) && listed(&state, &other));
 }
 
 #[tokio::test]
@@ -152,4 +151,43 @@ async fn an_ordinary_closed_window_stays_listed() {
     settle(&state, &ws).await;
 
     assert!(listed(&state, &other));
+}
+
+#[tokio::test]
+async fn a_floating_pane_the_person_closed_stays_a_closed_window() {
+    let state = test_state();
+    let (ws, tab) = main_window(&state, "main").await;
+    let (block, floating) = floated(&state, &ws, &tab, json!({ "view": "editor" })).await;
+    let call = |method: &str, args: Vec<Value>| WebCallType { service: "window".to_string(), method: method.to_string(), uicontext: None, args };
+    let open = call("CreateWindow", vec![Value::Null, json!(floating), json!("floating-1")]);
+    let win: Window = serde_json::from_value(handle_create_window(&state, &open).await.data.expect("CreateWindow")).unwrap();
+    assert_eq!(win.workspaceid, floating);
+    let close = call("CloseWindow", vec![json!(win.oid)]);
+    assert!(crate::server::service::window::handle_window_service(&state, &close).await.success);
+    assert!(listed(&state, &floating));
+
+    settle(&state, &ws).await;
+
+    assert!(!in_tab(&state, &tab, &block), "what the person closed is back on screen");
+    assert!(listed(&state, &floating));
+}
+
+#[tokio::test]
+async fn a_pane_floated_in_another_user_workspace_goes_back_there() {
+    let state = test_state();
+    let (home_ws, home_tab) = main_window(&state, "main").await;
+    let (block, _) = floated(&state, &home_ws, &home_tab, json!({ "view": "editor" })).await;
+    let (open_ws, open_tab) = main_window(&state, "window-2").await;
+    // The user workspace that was switched away from names its window; a floating pane is in no record.
+    let record = json!({ "windows": [{ "workspaceid": home_ws, "state": "open", "tabs": [] }] }).to_string();
+    let left = UserWorkspaceRow { id: "left".into(), name: "Left".into(), record: Some(record), ..Default::default() };
+    state.mstore.user_workspace_insert(&left).unwrap();
+    let mut client = state.mstore.get_all::<crate::backend::obj::Client>().unwrap().remove(0);
+    client.windowids.retain(|id| state.mstore.get::<Window>(id).unwrap().is_some_and(|w| w.workspaceid == open_ws));
+    state.mstore.update(&mut client).unwrap();
+
+    settle(&state, &open_ws).await;
+
+    assert!(!in_tab(&state, &open_tab, &block), "moved into the open workspace");
+    assert!(in_tab(&state, &home_tab, &block));
 }
