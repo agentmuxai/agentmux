@@ -127,13 +127,13 @@ pub(super) fn mark_behind(written: &[Deferred], was_active: bool) {
 }
 
 impl PersistentInner {
-    /// The person pressed Stop. While the program starts, what waits for that start ends as stopped too.
+    /// The person pressed Stop. A job's waiting message ends as stopped; while the program starts, all that waits does.
     pub(super) fn stopped_by_signal(&mut self) {
-        if self.spawning_in_progress || !self.sent.has_begun_a_turn() {
-            let queued = self.pending_send_messages.iter().filter_map(|m| m.record.as_ref());
-            let all = queued.chain(self.deferred_deliveries.iter().map(|d| &d.record));
-            all.for_each(|record| record.origin.copy.undelivered(Undelivered::Stopped));
-        }
+        let starting = self.spawning_in_progress || !self.sent.has_begun_a_turn();
+        let queued = self.pending_send_messages.iter().filter_map(|m| m.record.as_ref());
+        let all = queued.chain(self.deferred_deliveries.iter().map(|d| &d.record));
+        all.filter(|record| starting || record.origin.copy.is_of_a_job())
+            .for_each(|record| record.origin.copy.undelivered(Undelivered::Stopped));
         self.sent.stopped();
     }
 

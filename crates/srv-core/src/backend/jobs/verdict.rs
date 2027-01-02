@@ -11,11 +11,22 @@ use crate::backend::storage::job_runs::{reason, state, JobRun};
 /// Infrastructure statuses that fail a run (§3.4).
 const FAILED_INFRA: &[&str] = &["error", "timeout", "over_budget", "interrupted"];
 
+/// A run a person stopped, or the job's next run replaced (`cancel_other`), says nothing about the job unless its agent
+/// reported: no incident, whose note would start a stopped agent again.
+fn ended_on_purpose(run: &JobRun) -> bool {
+    let why = run.reason.as_str();
+    (run.infra == "interrupted" && (why == reason::STOPPED || why == reason::OVERLAP)) || (run.state == state::MISSED && why == reason::STOPPED)
+}
+
 /// Whether `run` failed (§3.4): its infrastructure status is `error`,
 /// `timeout`, `over_budget` or `interrupted`, it was `missed` or `lost`, or
 /// it concluded `failed`. A pending fire that expired was never delivered:
-/// a miss. `findings` is no failure, and neither is a skip.
+/// a miss. `findings` is no failure, and neither is a skip. A run ended on
+/// purpose fails only by its own verdict.
 pub fn run_failed(run: &JobRun) -> bool {
+    if ended_on_purpose(run) {
+        return run.outcome == "failed";
+    }
     FAILED_INFRA.contains(&run.infra.as_str())
         || run.state == state::MISSED
         || run.state == "lost"
@@ -28,7 +39,8 @@ pub fn run_failed(run: &JobRun) -> bool {
 /// The store's `job_run_last_decisive` picks the newest such run in SQL.
 #[cfg(test)]
 fn decisive(run: &JobRun) -> bool {
-    (run.state == state::FINISHED || run_failed(run)) && run.links.get("retried_by").is_none()
+    let silent = ended_on_purpose(run) && !matches!(run.outcome.as_str(), "ok" | "findings" | "failed");
+    !silent && (run.state == state::FINISHED || run_failed(run)) && run.links.get("retried_by").is_none()
 }
 
 /// Whether a job is failing, from its newest decisive run
@@ -115,6 +127,9 @@ mod tests {
             run("pending", "", "unknown", "superseded"),
             run("pending", "", "unknown", "target_stopped"),
             run("running", "", "unknown", ""),
+            run("missed", "", "unknown", "stopped"),
+            run("finished", "interrupted", "unknown", "stopped"),
+            run("finished", "interrupted", "unknown", "overlap"),
         ] {
             assert!(!run_failed(&fine), "{fine:?}");
         }
@@ -140,6 +155,12 @@ mod tests {
             run("running", "", "unknown", ""),
             run("running", "interrupted", "unknown", ""),
             run("running", "", "failed", ""),
+            run("missed", "", "unknown", "stopped"),
+            run("finished", "interrupted", "unknown", "stopped"),
+            run("finished", "interrupted", "unknown", "overlap"),
+            run("finished", "interrupted", "ok", "overlap"),
+            run("finished", "interrupted", "failed", "stopped"),
+            run("finished", "timeout", "unknown", "timeout"),
         ];
         for (i, shape) in shapes.iter().enumerate() {
             let mut r = shape.clone();

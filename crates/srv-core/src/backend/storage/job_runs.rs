@@ -338,7 +338,9 @@ const DECISIVE: &str = "((state IN ('finished','missed','lost')
                              OR (state = 'pending' AND reason = 'expired')
                              OR infra IN ('error','timeout','over_budget','interrupted')
                              OR outcome = 'failed')
-                            AND NOT (json_valid(links) AND json_extract(links, '$.retried_by') IS NOT NULL))";
+                            AND NOT (json_valid(links) AND json_extract(links, '$.retried_by') IS NOT NULL)
+                            AND NOT (((infra = 'interrupted' AND reason IN ('stopped','overlap')) OR (state = 'missed' AND reason = 'stopped'))
+                                     AND outcome NOT IN ('ok','findings','failed')))";
 
 /// Insert one run row, ignoring a duplicate id or slot. Returns the number of rows inserted (0 or 1).
 pub(super) fn insert_run_row(conn: &rusqlite::Connection, run: &JobRun) -> Result<usize, StoreError> {
@@ -644,7 +646,7 @@ impl Store {
         let n = conn.execute(
             &format!(
                 "UPDATE db_job_runs
-                    SET state = ?2, reason = '', block_id = ?3,
+                    SET state = ?2, reason = CASE WHEN reason = 'stopped' THEN reason ELSE '' END, block_id = ?3,
                         account_id = CASE WHEN ?4 <> '' THEN ?4 ELSE account_id END, provider = ?5,
                         target_agent_uid = CASE WHEN ?6 <> '' THEN ?6 ELSE target_agent_uid END,
                         links = CASE WHEN state = 'pending' AND json_valid(links)
@@ -809,6 +811,15 @@ impl Store {
     /// Close a still-open run that something stopped (the timeout, a
     /// `cancel_other` overlap): `finished` with `infra`, `why` as its reason
     /// and `summary`. `false` when it was already closed.
+    /// A person stopped the agent in `block_id`: its running runs say so, however their turns then end.
+    pub fn job_runs_note_stopped(&self, block_id: &str) -> Result<usize, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE db_job_runs SET reason = ?2 WHERE block_id = ?1 AND block_id <> '' AND state = 'running' AND ended_at_ms IS NULL",
+            params![block_id, reason::STOPPED],
+        )?)
+    }
+
     pub fn job_run_stop(&self, id: &str, infra_status: &str, why: &str, summary: &str, now_ms: i64) -> Result<bool, StoreError> {
         let conn = self.conn().lock().unwrap();
         let n = conn.execute(

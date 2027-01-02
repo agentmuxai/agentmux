@@ -263,6 +263,10 @@ pub fn stop_asked_now(block_id: &str, graceful: bool) -> Result<(), String> {
 pub async fn stop(state: &AppState, block_id: &str, graceful: bool, stop_background: Option<bool>) -> Result<TeardownReport, String> {
     // Said before the run ends, so the turn end it causes is never judged or continued.
     crate::backend::user_stop::note_user_stop(block_id);
+    // An agent's stop of another is named; a person's is not.
+    if crate::backend::user_stop::stopped_by(block_id).is_none() {
+        crate::server::job_actions::person_stopped(state, block_id);
+    }
     end_run(state, block_id, stop_policy(state, graceful, stop_background), None).await
 }
 

@@ -475,6 +475,19 @@ async fn a_pending_fire_being_delivered_holds_its_place() {
 
 /// A retry re-delivers a fire that was already counted: it doesn't count again,
 /// so a job with `max_fires` and retries isn't stopped early.
+/// A person's Stop: the run is no failure and is not tried again, though its turn ends as interrupted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_a_person_stopped_is_neither_retried_nor_counted() {
+    let rig = rig();
+    let job = make(&rig, "j-person-stop", |j| j.policy.retries = 2);
+    let first = rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
+    let block = rig.store.job_run_get(&first).unwrap().unwrap().block_id;
+    rig.ledger.person_stopped(&block);
+    rig.ledger.turn_finished(&first, infra::INTERRUPTED, None, "");
+    assert_eq!(states(&rig, "j-person-stop"), [(state::FINISHED.to_string(), reason::STOPPED.to_string())]);
+    assert!(rig.store.job_run_last_decisive("j-person-stop").unwrap().is_none());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_retry_does_not_count_as_another_fire() {
     let rig = rig();

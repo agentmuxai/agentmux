@@ -314,9 +314,12 @@ pub fn register_agent_input_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
     // agentstop → stop the running agent subprocess
     let state_stop = state.clone();
     engine.register_typed(COMMAND_AGENT_STOP, move |cmd: CommandAgentStopData, ctx| {
-        let mstore = state_stop.mstore.clone();
+        let state = state_stop.clone();
         async move {
-            crate::server::pane_caller::agent_acts_on_own_pane(&mstore, &ctx, &cmd.blockid, "stopping an agent")?;
+            crate::server::pane_caller::agent_acts_on_own_pane(&state.mstore, &ctx, &cmd.blockid, "stopping an agent")?;
+            if super::window_only(&ctx).is_ok() {
+                crate::server::job_actions::person_stopped(&state, &cmd.blockid);
+            }
             agent_stop(cmd)
         }
     });

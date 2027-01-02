@@ -282,6 +282,13 @@ pub(crate) fn held_send(state: &AppState, row: &HeldJekt) -> crate::backend::cro
     }
 }
 
+/// A person stopped the agent in `block_id`: the job runs it works on are no failure, and are not tried again.
+pub(crate) fn person_stopped(state: &AppState, block_id: &str) {
+    if let Some(runs) = state.cron_scheduler.runs() {
+        runs.person_stopped(block_id);
+    }
+}
+
 /// A held message was delivered: the job run that waited for it, when one did, is running now.
 pub(crate) fn held_landed(state: &AppState, row: &HeldJekt) {
     if !is_a_jobs(row) {
