@@ -145,15 +145,16 @@ export function createWindowsDriver({ exec = execProgram, now = () => Date.now()
         firstEcho: (options) => watcher.firstEcho(options),
         echoNote: () => watcher.echoNote(),
 
+        // `exit 0` in the next two: PowerShell exits 1, with no text, for a process that has gone meanwhile, as Warp's helper shells do.
         /** Asks the windows of the given processes to close, and waits up to `waitMs` for the processes to leave; true when they did. */
         async quit(pids, waitMs = 15000) {
-            await run(`Get-Process -Id ${pids.map(Number).join(",")} -ErrorAction SilentlyContinue | ForEach-Object { [void]$_.CloseMainWindow() }`);
+            await run(`Get-Process -Id ${pids.map(Number).join(",")} -ErrorAction SilentlyContinue | ForEach-Object { [void]$_.CloseMainWindow() }; exit 0`);
             return waitGone({ pids, snapshot, now, sleep, waitMs });
         },
 
         /** Ends the given processes, the deepest in the tree first, and waits until none of them is left. */
         async terminate(pids) {
-            await endAll({ pids, snapshot, sleep, kill: (ordered) => run(`Stop-Process -Id ${ordered.map(Number).join(",")} -Force -ErrorAction SilentlyContinue`) });
+            await endAll({ pids, snapshot, sleep, kill: (ordered) => run(`Stop-Process -Id ${ordered.map(Number).join(",")} -Force -ErrorAction SilentlyContinue; exit 0`) });
         },
     };
 }

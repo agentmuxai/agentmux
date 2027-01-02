@@ -263,7 +263,8 @@ async function print(run, id) {
     return { printMs: done ? done.t - t0 : null, whiteBefore: before, grid, ...(done ? {} : { error: "the printed text was not seen" }) };
 }
 
-const shellsIn = (list) => list.filter((m) => SHELLS.test(m.name)).length;
+/** Warp on Windows runs many short helper shells beside its terminals, but one OpenConsole.exe per terminal: count those where there are any. */
+const shellsIn = (list) => list.filter((m) => /^OpenConsole\.exe$/i.test(m.name)).length || list.filter((m) => SHELLS.test(m.name)).length;
 
 async function warmRun(p, seq) {
     const id = `warm-${String(seq).padStart(2, "0")}-${p.id}`;
