@@ -74,6 +74,27 @@ describe("failedTests", () => {
         expect(failedTests(line)).toEqual(["agentmux-cef (did not compile)"]);
     });
 
+    it("names what nextest failed, through its colours, and not what a retry passed", () => {
+        // From nightly 51890887798; the name is coloured in pieces.
+        const name = (binary, test) => `\u001b[35;1m${binary}\u001b[0m \u001b[34;1m${test}\u001b[0m`;
+        const status = (word, count, binary, test) =>
+            `2026-12-20T07:00:00.0Z \u001b[31;1m  ${word}\u001b[0m [   0.012s] (${count}) ${name(binary, test)}`;
+        const log = [
+            status("TRY 1 FAIL", "─────────", "agentmux-common", "a::fails_twice"),
+            "2026-12-20T07:00:00.0Z     test a::fails_twice ... FAILED",
+            status("TRY 1 FAIL", "─────────", "agentmux-common", "a::flaky"),
+            status("TRY 1 TMT", "─────────", "agentmux-srv::bin/agentmux-srv", "b::hangs"),
+            status("TRY 2 FAIL", "2446/4207", "agentmux-common", "a::fails_twice"),
+            status("TRY 2 PASS", "2447/4207", "agentmux-common", "a::flaky"),
+            status("SIGSEGV", "2448/4207", "agentmux-cef", "c::crashes"),
+        ].join("\n");
+        expect(failedTests(log)).toEqual([
+            "agentmux-common a::fails_twice",
+            "agentmux-srv::bin/agentmux-srv b::hangs",
+            "agentmux-cef c::crashes",
+        ]);
+    });
+
     it("names failing vitest files", () => {
         expect(failedTests("2026-10-18T12:00:00.0Z  FAIL  frontend/app/store/recycle.test.ts > recycleWindow > abandons")).toEqual([
             "frontend/app/store/recycle.test.ts > recycleWindow > abandons",

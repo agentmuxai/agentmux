@@ -64,7 +64,7 @@ async fn an_agents_call_is_recorded_as_that_agent_with_its_target() {
     engine.set_rpc_context(RpcContext { agent_id: "agent-attr".into(), ..Default::default() });
     // A pane id of its own: the reactive handler is process-wide, and a test that registers an agent on a shared
     // id such as "no-such-pane" (http_pty_shell_tests) would otherwise name that agent as the target when every
-    // test of the crate runs in one process (`cargo test`, the nightly) rather than one per process (nextest).
+    // test of the crate runs in one process (`cargo test`) rather than one per process (nextest).
     let pane = format!("no-such-pane-{}", uuid::Uuid::new_v4());
     let reqid = call(&engine, &mut rx, "agent.kill-tree", json!({"blockid": pane, "agentid": "victim"})).await;
     let lines = recorded(&reqid);

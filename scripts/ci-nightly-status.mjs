@@ -49,21 +49,24 @@ export function verdict(jobs) {
     return "unknown";
 }
 
+// nextest's status line: "TRY 2 FAIL [ 0.012s] (3/42) <binary> <test>". The count is dashes until a retried run ends.
+const NEXTEST = /^\s*(?:TRY \d+ )?(PASS|FLAKY \d+\/\d+|(?:EXEC |LEAK-|LK|X)?FAIL(?: \+ LEAK)?|FL\+LK|TIMEOUT|TMT|ABORT|ABRT|SIG[A-Z0-9]+)\s+\[[^\]]*\]\s+(?:\([^)]*\)\s+)?(\S+ \S+)\s*$/;
+
 /** The first failing tests (or compile errors) named in a job's raw log. */
 export function failedTests(log, max = MAX_TESTS) {
-    const found = [];
-    const add = (s) => {
-        if (!found.includes(s) && found.length < max) found.push(s);
-    };
+    const found = new Set();
+    const add = (s) => found.add(s);
     for (const raw of log.split(/\r?\n/)) {
         // eslint-disable-next-line no-control-regex -- cargo colours its errors in CI logs
         const line = raw.replace(/\x1b\[[0-9;]*m/g, "").replace(/^\S+Z /, "");
         let m;
-        if ((m = /^test (\S+) \.\.\. FAILED/.exec(line))) add(m[1]);
+        // A retry that passes takes the test off again.
+        if ((m = NEXTEST.exec(line))) /^(PASS|FLAKY)/.test(m[1]) ? found.delete(m[2]) : add(m[2]);
+        else if ((m = /^test (.+?) \.\.\. FAILED/.exec(line))) add(m[1]);
         else if ((m = /^error: could not compile `([^`]+)`/.exec(line))) add(`${m[1]} (did not compile)`);
         else if ((m = /^\s*(?:FAIL|×)\s+(\S+\.test\.\S+.*)$/.exec(line))) add(m[1].trim());
     }
-    return found;
+    return [...found].slice(0, max);
 }
 
 /**
