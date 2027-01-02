@@ -260,11 +260,11 @@ fn address_is_here(block_id: &str, store: &Store) {
     }
 }
 
-/// Whether `refusal` says that the agent is open in another pane. It is told in the refused pane's notice ([`tell`]) and not
-/// written into the history, which every pane of the agent reads: the pane that has the agent would say that it is open
-/// elsewhere, and a line that comes in shows an idle pane at work.
+/// Whether `refusal` is told by the pane's recovery notice alone, not as a line in the history.
+/// Open in another pane: every pane of the agent reads the history, and a line shows an idle pane at work.
+/// No account linked yet: a first start is not an error, and the sign-in banner says what to do.
 pub fn only_in_the_notice(refusal: &str) -> bool {
-    crate::agents::failure::open_in_other_pane_holder(refusal).is_some()
+    crate::agents::failure::open_in_other_pane_holder(refusal).is_some() || crate::identity::resolver::errors::is_never_linked(refusal)
 }
 
 /// Say `refusal` in pane `block_id`: the notice with Go there and Move here, stored and live.

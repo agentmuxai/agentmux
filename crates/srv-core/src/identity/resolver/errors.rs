@@ -195,6 +195,11 @@ pub(super) fn refusal_linked(identity_store: &crate::backend::storage::store::St
     }
 }
 
+/// Whether `refusal` is the `linked: false` one: no account was ever linked, as on a first start.
+pub fn is_never_linked(refusal: &str) -> bool {
+    refusal.contains(" account is linked to this agent. ")
+}
+
 /// Errors specific to the resolver. Every variant is recoverable
 /// (the spawn proceeds with whatever env vars resolved successfully)
 /// — they exist for tracing visibility, not control flow.

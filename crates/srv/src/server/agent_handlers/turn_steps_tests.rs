@@ -388,6 +388,24 @@ async fn a_refusal_for_an_agent_open_in_another_pane_reaches_the_recovery_row_an
     }
 }
 
+/// Signed out on a first start is normal: the sign-in banner says so. An account that went missing is a fault.
+#[tokio::test]
+async fn only_a_never_linked_refusal_stays_out_of_the_conversation() {
+    for (linked, in_history) in [(false, false), (true, true)] {
+        let state = test_state();
+        let deps = AgentTurnDeps::from_state(&state);
+        let mut block = block_with(&[]);
+        state.mstore.insert(&mut block).unwrap();
+        let refusal = crate::identity::resolver::SpawnGateError::MissingCredentials { provider: "codex".into(), linked }.to_string();
+
+        surface_refusal(&deps, &block.oid, &refusal);
+
+        assert_eq!(output_of(&state, &block.oid).contains("no credentials for codex"), in_history, "linked: {linked}");
+        let stored: Block = state.mstore.must_get(&block.oid).unwrap();
+        assert!(stored.meta.contains_key(crate::backend::blockcontroller::core::META_LAST_FAILURE), "the banner still gets it");
+    }
+}
+
 #[tokio::test]
 async fn a_pane_bound_by_open_here_keeps_every_other_refusal_in_its_history() {
     let state = test_state();
