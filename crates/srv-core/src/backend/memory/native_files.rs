@@ -700,6 +700,16 @@ pub enum MemoryDirProvenance {
     /// `identity_id` behind it once read another agent's files — so it is
     /// read-only and never swept for drift.
     Unverified,
+    /// A container agent with no recorded host working directory and no
+    /// launch on record: the folder its container will mount, from the
+    /// registry record bound to its definition or the same default
+    /// working directory `agent.open` substitutes for a blank field.
+    /// A container records no host working directory by design — its
+    /// workspace is `/workspace` inside the container, shared by every
+    /// container agent — so the blank-working-dir guess for host agents
+    /// (read-only) left its writes refused forever (wish#126). This
+    /// folder is the one the launch itself will use, so it is verified.
+    Container,
     /// The folder is under the machine's default config folder only because the agent's own sealed environment (which may
     /// name another account's folder) can't be opened. Readable; never written, never swept for drift.
     ConfigDirUnreadable,
@@ -708,7 +718,7 @@ pub enum MemoryDirProvenance {
 impl MemoryDirProvenance {
     /// Whether the folder is known for certain, so AgentMux may write to it and watch it.
     pub fn is_verified(self) -> bool {
-        matches!(self, Self::Spawn | Self::WorkingDirectory)
+        matches!(self, Self::Spawn | Self::WorkingDirectory | Self::Container)
     }
 }
 
@@ -750,6 +760,34 @@ pub fn resolve_memory_dir_by_id(
 ) -> Option<ResolvedMemoryDir> {
     let gfs = crate::backend::agent_session::global_transcript_store().map(|a| a.as_ref());
     resolve_memory_dir_with(mstore, agent, gfs)
+}
+
+/// The memory folder of a container agent that records no host working
+/// directory and has no launch on record to learn one from: the folder
+/// its container will mount, which `personal_memory_host_dir` derives
+/// from the working directory the launch gives the pane. That directory
+/// is the registry record bound to this definition when one exists,
+/// else the same default `agent.open` substitutes for a blank field
+/// (`default_agent_working_dir(name)`) — never the definition slug,
+/// which names a different folder for names such as `Zed #2`, renamed
+/// agents and collision-suffixed slugs. `None` only when the agent has
+/// no name to derive the default from.
+pub fn container_memory_dir(
+    mstore: &crate::backend::storage::store::Store,
+    agent: &crate::backend::storage::AgentDefinition,
+) -> Option<std::path::PathBuf> {
+    if !agent.slug.is_empty() {
+        if let Some(rec) = crate::backend::agent_registry_lookup::find_active_record_by_slug_and_definition(&agent.slug, &agent.id) {
+            if let Some(dir) = memory_dir_for_registry_record(&rec) {
+                return Some(dir);
+            }
+        }
+    }
+    if agent.name.is_empty() {
+        return None;
+    }
+    let config_dir = agent_claude_config_dir(mstore, &agent.id);
+    Some(memory_dir_for_cwd(&config_dir, &crate::backend::storage::agents::default_agent_working_dir(&agent.name)))
 }
 
 pub fn resolve_memory_dir_with(
@@ -849,6 +887,11 @@ pub fn legacy_memory_dir_by_id(
             Err(_) => (agent_claude_config_dir(mstore, &agent.id), MemoryDirProvenance::ConfigDirUnreadable),
         };
         return Some((memory_dir_for_cwd(&config_dir, &agent.working_directory), provenance));
+    }
+    if agent.runtime().is_container() {
+        if let Some(dir) = container_memory_dir(mstore, agent) {
+            return Some((dir, MemoryDirProvenance::Container));
+        }
     }
     memory_dir_for_blank_working_dir(mstore, &agent.id, &agent.name, &agent.slug)
         .map(|dir| (dir, MemoryDirProvenance::Unverified))
