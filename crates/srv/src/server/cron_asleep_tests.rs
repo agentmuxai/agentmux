@@ -130,6 +130,11 @@ async fn a_schedule_starts_an_agent_agentmux_stopped_and_it_gets_one_message() {
     assert!(run.state != run_state::PENDING && run.state != run_state::MISSED, "{run:?}");
     let job = agent.state.mstore.cron_get(&job_id).unwrap().unwrap();
     assert_eq!((job.fire_count, job.missed_count), (1, 0), "one fire, counted when it arrived");
+    // The drone's own run says it too: it only held the message when it ended.
+    use crate::backend::storage::drone_store::DroneStore;
+    let drone_run = agent.state.mstore.drone_run_get(run.links["drone_run_id"].as_str().unwrap()).unwrap().unwrap();
+    assert_eq!((drone_run.status.as_str(), drone_run.error.as_str()), ("done", ""), "{drone_run:?}");
+    assert!(drone_run.block_states.values().all(|step| step.status != "error"), "{drone_run:?}");
 }
 
 /// An agent a person stopped stays stopped, and nothing is kept for it. The run is missed; with `catch_up` latest it waits,

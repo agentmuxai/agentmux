@@ -539,6 +539,11 @@ fn finish_job_outcome(tx: &mut Option<tokio::sync::oneshot::Sender<RunOutcome>>,
     let _ = tx.send(RunOutcome { delivered, block_id, error });
 }
 
+/// Whether a run failed only because its message is held until the agent, which isn't running, starts.
+fn waits_for_its_agents_start(error: &str) -> bool {
+    error.contains(crate::drone::executor::blocks::message::HELD_MARK) && error.contains("held (not_running)")
+}
+
 /// Drain a run's events on a background task; on completion, UPDATE the
 /// placeholder row in place and close the run ledger's row.
 pub(crate) fn spawn_run_drain(
@@ -623,8 +628,11 @@ pub(crate) fn spawn_run_drain(
                         "drone_run_update failed"
                     ),
                 }
-                // A drone that is a member of a chat conversation says there how the run ended.
-                crate::server::chat_drones::run_ended(&state_for_chat, &drone_id_for_drain, &run_id_for_drain, last_status, &output, &error, reads_vault);
+                // A drone that is a member of a chat conversation says there how the run ended. One whose message waits for
+                // its agent to start has not: it says so when the message arrives (`job_actions::held_landed`).
+                if !(one_step_message && waits_for_its_agents_start(&error)) {
+                    crate::server::chat_drones::run_ended(&state_for_chat, &drone_id_for_drain, &run_id_for_drain, last_status, &output, &error, reads_vault);
+                }
                 close_ledger_run(spends, &ledger_run, &row, last_status, one_step_message, one_step_spawn);
                 finish_job_outcome(&mut job_outcome, &row, last_status);
             }

@@ -299,6 +299,33 @@ pub(crate) fn held_landed(state: &AppState, row: &HeldJekt) {
     }
     let block = state.reactive_handler.block_for_uid(&row.target_uid).unwrap_or_default();
     state.cron_scheduler.held_landed(&row.request_id, &block, row.claimed_at_ms);
+    drone_run_delivered(state, &row.request_id);
+}
+
+/// A Drone run that only held its message was stored as failed. The message has arrived: the run says so, for the drone's
+/// card, whoever reads its runs, and a chat the drone is in.
+fn drone_run_delivered(state: &AppState, job_run_id: &str) {
+    use crate::backend::storage::drone_store::DroneStore;
+    use crate::drone::types::RunStatus;
+    let Ok(Some(job_run)) = job_run(state, job_run_id) else { return };
+    let Some(id) = job_run.links.get("drone_run_id").and_then(|v| v.as_str()) else { return };
+    let Ok(Some(mut row)) = state.mstore.drone_run_get(id) else { return };
+    let held = |error: &str| error.contains(crate::drone::executor::blocks::message::HELD_MARK);
+    let mut steps = row.block_states.values().filter(|step| step.status == "error").peekable();
+    if row.status != RunStatus::Failed.as_str() || steps.peek().is_none() || !steps.all(|step| step.error.as_deref().is_some_and(held)) {
+        return;
+    }
+    for step in row.block_states.values_mut().filter(|step| step.status == "error") {
+        step.status = "done".to_string();
+        step.error = None;
+        step.output = Some(serde_json::json!({ "delivered": true, "held": false, "after_hold": true, "id": job_run_id }));
+    }
+    row.status = RunStatus::Done.as_str().to_string();
+    row.error.clear();
+    match state.mstore.drone_run_update(&row) {
+        Ok(_) => crate::server::chat_drones::run_ended(state, &row.drone_id, &row.id, RunStatus::Done, &row.output, "", false),
+        Err(e) => tracing::warn!(run_id = %row.id, error = %e, "jobs: couldn't record a held message's Drone run as done"),
+    }
 }
 
 /// What a job hands the drone it runs, read as `{{trigger.*}}`: how the run
