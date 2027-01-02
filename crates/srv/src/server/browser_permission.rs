@@ -416,7 +416,7 @@ mod tests {
     async fn a_standing_grant_writes_one_audit_row_flagged_standing() {
         let state = crate::server::tests::test_state();
         // Counted by this test's own agent, not by the log's length: the log keeps only its newest rows,
-        // so after earlier tests in one process (the nightly's `--test-threads=1`) its length no longer grows.
+        // so after earlier tests in one process (`cargo test`) its length no longer grows.
         let agent = format!("bp-agent-{}", uuid::Uuid::new_v4().simple());
         audit_standing_allow(&state, &agent, "https://standing.example", &["camera", "microphone"], "https://standing.example asked to use the camera and the microphone", false);
         let mine: Vec<_> = state.reactive_handler.get_audit_log(200).into_iter().filter(|r| r.target_agent == agent).collect();
