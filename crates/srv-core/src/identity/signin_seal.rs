@@ -198,6 +198,11 @@ pub fn ensure_file_store(dir: &Path) {
     }
 }
 
+/// Whether this provider's sign-in is sealed at rest, so its account home may hold no file.
+pub fn seals(provider: &str) -> bool {
+    FILES.iter().any(|f| f.provider == provider)
+}
+
 /// Whether `provider` has any sealed sign-in for `account_id`.
 pub fn is_sealed(store: &Store, provider: &str, account_id: &str) -> bool {
     store.sealed_signin_any(provider, account_id).unwrap_or(false)

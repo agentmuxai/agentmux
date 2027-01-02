@@ -71,7 +71,7 @@ export async function persistSeededAccount(
     accountId: string,
     dir: string,
     log: LogFn,
-): Promise<boolean> {
+): Promise<MintedAccountDir | null> {
     try {
         await RpcApi.UpsertIdentityAccountCommand(TabRpcClient, {
             id: accountId,
@@ -88,18 +88,21 @@ export async function persistSeededAccount(
             `credential seeded but the account couldn't be registered in Connectors → Accounts: ${e?.message ?? String(e)}`,
             "error",
         );
-        return false;
+        return null;
     }
     // Every caller persists only after its poll confirmed the login, so the
     // account works again: its agents stop showing "signed out" and their held
     // messages replay (#2237). Best-effort: the account is saved either way,
     // and the agent's next clean turn clears it too.
+    // It answers with the login that holds the sign-in: the one already held, when this account was.
     try {
-        await RpcApi.IdentityAccountSignedInCommand(TabRpcClient, { account_id: accountId });
+        const res = await RpcApi.IdentityAccountSignedInCommand(TabRpcClient, { account_id: accountId });
+        if (res?.not_moved) log("auth", "signed in, but the new login couldn't be moved to the one your agents use yet; AgentMux will try again", "warn");
+        if (res?.account_id && res.config_dir) return { accountId: res.account_id, dir: res.config_dir };
     } catch (e: any) {
         log("auth", `couldn't tell AgentMux the account is signed in again: ${e?.message ?? String(e)}`, "warn");
     }
-    return true;
+    return { accountId, dir };
 }
 
 // `registerSeededAccount` (steps 1+2+3 composed) REMOVED 2026-08-31 along with

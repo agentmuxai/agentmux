@@ -4,11 +4,12 @@
 //!
 //! Signing in again to an account used to add a second login slot, and two logins of one account
 //! share a refresh token, so using one signed the other out. Each pass finds the logins of one
-//! account, keeps the one with a valid sign-in (the newest, if several) and removes the others:
+//! account, keeps the one its agents are on, with a newer sign-in moved into it (`renew`), and removes the others:
 //!
 //! - the agents on a removed login move to the one kept, after their turn, like any account switch
 //!   (`AfterTurn`): an agent in a turn is never restarted under it;
-//! - the removed login goes only once no agent is linked to it and no pane runs on it. Until then it
+//! - the removed login goes only once no agent is linked to it, no pane runs on it and no newest
+//!   sign-in is still to be moved out of it (`renew`). Until then it
 //!   stays, and the next pass finishes the job;
 //! - nothing is revoked at the provider: a copy of a login shares the refresh token, so revoking the
 //!   copy would sign the login kept out;
@@ -16,14 +17,28 @@
 //!   sign-in, through the same containment-guarded cleanup an account delete uses, which keeps the
 //!   conversation history. Nothing here prints a path from the credential store.
 
+use std::sync::Mutex;
+
 use crate::backend::storage::store::{IdentityAccount, SecretRef};
 use crate::identity::account_merge::{plan, Merge};
-use crate::identity::account_email::merge_key_from_oauth_dir;
+use crate::identity::account_email::{merge_key_from_oauth_dir, refresh_account_email};
 use crate::server::AppState;
 
 use super::key_account::is_link_of;
+use super::renew;
 use super::switch::AccountSwitchWhen;
 use super::{canonical, fresh, moves::signed_in, tab_blocks};
+
+/// The logins removed since srv started, each with the login kept for it.
+static FOLDED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+/// One pass at a time: the episodes' pass and a sign-in both run one.
+static PASS: Mutex<()> = Mutex::new(());
+
+/// The login that stands for `id` now: itself, or the one it was folded into.
+pub(super) fn kept_for(id: &str) -> String {
+    let folded = FOLDED.lock().unwrap_or_else(|e| e.into_inner());
+    folded.iter().rev().find(|(gone, _)| gone == id).map_or_else(|| id.to_string(), |(_, kept)| kept.clone())
+}
 
 /// Recorded as the one who moved the agents (`agent.account.switch` audit).
 pub(super) const ACTOR: &str = "account merge";
@@ -34,10 +49,23 @@ pub(super) fn is_actor(actor: &str) -> bool {
     actor == ACTOR
 }
 
-fn key_of(a: &IdentityAccount) -> Option<String> {
+pub(super) fn key_of(a: &IdentityAccount) -> Option<String> {
     match &a.secret_ref {
         SecretRef::OAuthConfigDir { dir } => merge_key_from_oauth_dir(&canonical(&a.provider), dir),
         _ => None,
+    }
+}
+
+/// A sign-in's CLI records the address in its folder. The account's row has none until something reads it, and
+/// logins are paired by it: read it now.
+pub(super) fn read_address(state: &AppState, id: &str) {
+    let Some(mut account) = state.id_store.identity_get(id).ok().flatten() else { return };
+    if let Some(email) = refresh_account_email(&mut account) {
+        for store in [&state.id_store, &state.identity_store] {
+            if let Err(e) = store.identity_set_context_email(id, &email) {
+                tracing::warn!(target: "identity", error = %e, "identity.merge: could not save a login's address");
+            }
+        }
     }
 }
 
@@ -60,20 +88,27 @@ fn planned(state: &AppState) -> (Vec<IdentityAccount>, Vec<Merge>) {
 }
 
 /// One pass. BLOCKING (store and file reads). Safe to run again at any time: it does what is left.
-pub(super) fn run(state: &AppState) {
+/// Answers, for each login left as it is because a newer sign-in could not be moved, the login to stay on.
+pub(super) fn run(state: &AppState) -> Vec<(String, String)> {
     let root = agentmux_common::DataPaths::from_env().map(|p| p.identities_dir());
-    run_in(state, root.as_deref());
+    run_in(state, root.as_deref())
 }
 
 /// [`run`], with the folder a removed login's credentials must be inside (`None`: none is removed).
-pub(super) fn run_in(state: &AppState, identities_root: Option<&std::path::Path>) {
-    let (all, merges) = planned(state);
+pub(super) fn run_in(state: &AppState, identities_root: Option<&std::path::Path>) -> Vec<(String, String)> {
+    let _pass = PASS.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut all, merges) = planned(state);
+    let mut waiting = Vec::new();
     for m in merges {
-        merge(state, identities_root, &all, &m);
+        match renew::in_place(state, &mut all, m) {
+            renew::Plan::Keep(m, hold) => merge(state, identities_root, &all, &m, hold.as_deref()),
+            renew::Plan::Wait { kept, logins } => waiting.extend(logins.into_iter().map(|login| (login, kept.clone()))),
+        }
     }
+    waiting
 }
 
-fn merge(state: &AppState, root: Option<&std::path::Path>, all: &[IdentityAccount], m: &Merge) {
+fn merge(state: &AppState, root: Option<&std::path::Path>, all: &[IdentityAccount], m: &Merge, hold: Option<&str>) {
     let Some(keep) = all.iter().find(|a| a.id == m.keep) else { return };
     let provider = canonical(&keep.provider);
     let same_provider: Vec<IdentityAccount> = all.iter().filter(|a| canonical(&a.provider) == provider).cloned().collect();
@@ -107,8 +142,8 @@ fn merge(state: &AppState, root: Option<&std::path::Path>, all: &[IdentityAccoun
             }
         }
         settle_pinned(state, all, dup, &provider);
-        // Still wanted: an agent not moved yet (its turn runs), or a pane launched on it.
-        if !agents_on(state, &dup.id).is_empty() || pane_runs_on(state, &dup.id) {
+        // Still wanted: a sign-in not moved yet, an agent not moved yet (its turn runs), or a pane launched on it.
+        if hold == Some(dup.id.as_str()) || !agents_on(state, &dup.id).is_empty() || pane_runs_on(state, &dup.id) {
             continue;
         }
         remove(state, root, keep, dup, &provider, moved.len());
@@ -116,7 +151,7 @@ fn merge(state: &AppState, root: Option<&std::path::Path>, all: &[IdentityAccoun
 }
 
 /// The agents linked to account `id`.
-fn agents_on(state: &AppState, id: &str) -> Vec<String> {
+pub(super) fn agents_on(state: &AppState, id: &str) -> Vec<String> {
     let mut agents: Vec<String> =
         state.identity_store.agent_identity_list_all().unwrap_or_default().into_iter().filter(|l| l.account_id == id).map(|l| l.agent_id).collect();
     agents.sort();
@@ -253,7 +288,7 @@ fn settle_pinned(state: &AppState, all: &[IdentityAccount], dup: &IdentityAccoun
 }
 
 /// Whether a pane that may run launched on account `id` (`agent:run_account`).
-fn pane_runs_on(state: &AppState, id: &str) -> bool {
+pub(super) fn pane_runs_on(state: &AppState, id: &str) -> bool {
     tab_blocks(&state.mstore)
         .iter()
         .filter(|b| !stopped(b))
@@ -294,6 +329,7 @@ fn remove(state: &AppState, root: Option<&std::path::Path>, keep: &IdentityAccou
             return;
         }
     }
+    FOLDED.lock().unwrap_or_else(|e| e.into_inner()).push((dup.id.clone(), keep.id.clone()));
     let email = dup.context.get("email").and_then(|e| e.as_str()).unwrap_or("");
     tracing::info!(
         target: "identity",
