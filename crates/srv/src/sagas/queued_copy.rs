@@ -53,6 +53,11 @@ pub(crate) fn forget(block_id: &str, message_id: &str) {
     copies.gone.push_back((block_id.to_string(), message_id.to_string()));
 }
 
+/// The panes whose window holds something as queued.
+pub(crate) fn blocks() -> Vec<String> {
+    copies().held.keys().cloned().collect()
+}
+
 /// What the window of `block_id` still held, oldest first; it is held here no more.
 pub(crate) fn take(block_id: &str) -> Vec<Typed> {
     copies().held.remove(block_id).unwrap_or_default().into_iter().map(|(_, message)| message).collect()

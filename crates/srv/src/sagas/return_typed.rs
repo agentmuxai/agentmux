@@ -66,6 +66,19 @@ pub(crate) fn return_waiting_typed(state: &AppState, block_id: &str) -> Returned
     returned
 }
 
+/// For app exit. A quit can end the app without closing any window (macOS Dock Quit), so what was queued for `block_id`
+/// goes into the agent's draft here. Nothing unless a quit is under way: a srv that restarts under a page that stays leaves
+/// the page to send it. What is held for an outage stays on its block, for the next start to send.
+pub(crate) fn return_queued_at_quit(state: &AppState, block_id: &str) {
+    if !crate::server::service::session_closed::quit_under_way(&state.mstore) {
+        return;
+    }
+    let Some(block) = state.mstore.get::<Block>(block_id).ok().flatten() else { return };
+    let queued = crate::backend::blockcontroller::get_controller(block_id).map(|c| c.take_waiting_typed()).unwrap_or_default();
+    let messages = gather(queued, super::queued_copy::take(block_id), Vec::new());
+    save(&state.mstore, &meta_get_string(&block.meta, "agentId", ""), &messages, "");
+}
+
 /// `ctrl` was on `block_id` and its process is gone: what that was given and never began with goes into the agent's draft too. It
 /// was typed before what `waited` and is there already, so it goes in front of that. What became of all of them.
 pub(crate) async fn return_left_by_process(state: &AppState, block_id: &str, ctrl: Option<Arc<dyn Controller>>, waited: Returned) -> Returned {

@@ -405,3 +405,25 @@ async fn a_quit_returns_what_the_window_still_held_and_nothing_that_was_sent() {
     assert_eq!(return_waiting_typed(&state, &block).saved, 0);
     assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("waiting first\n\nwaiting second"));
 }
+
+/// macOS Dock Quit closes no window, so app exit is the only thing that reads the queue. What is held for an outage is not
+/// its business: that stays on the block and is sent after the next start.
+#[tokio::test]
+async fn a_quit_that_closes_no_window_still_returns_what_was_queued() {
+    use crate::sagas::queued_copy::{blocks, keep};
+    let state = test_state();
+    define_agent(&state);
+    let block = block_holding(&state, serde_json::json!([{ "id": "h1", "text": "held", "heldAt": 1 }]));
+    keep(&block, "m1", Typed { text: "queued".into(), ..Default::default() });
+
+    return_queued_at_quit(&state, &block);
+    assert_eq!(state.mstore.input_draft_get("uid-r").unwrap(), None, "no quit: the page still has it");
+    assert!(blocks().contains(&block));
+
+    let quit = serde_json::json!({ "saved_for": "quit", "saved_at_ms": agentmux_common::time::now_ms() });
+    crate::server::service::session_restore::save_last_session_snapshot(&state.mstore, quit);
+    return_queued_at_quit(&state, &block);
+    assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("queued"));
+    assert!(!blocks().contains(&block));
+    assert_eq!(held_input::held_typed(&state.mstore.get::<Block>(&block).unwrap().unwrap().meta).len(), 1);
+}
